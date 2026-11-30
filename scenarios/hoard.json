@@ -1,0 +1,31 @@
+{
+  "comment": "hoard: position cap and band rejects",
+  "seed": 3003,
+  "parametersRef": "phase0-parameters.json",
+  "npcDriftDirections": [1, 1, 1, 1, 1, 1, 1],
+  "categories": ["grain", "cloth", "iron"],
+  "players": [
+    {
+      "id": "hoarder",
+      "initialCash": 500000,
+      "openingDay": 1,
+      "initialInventory": { "grain": 8 },
+      "initialInventoryCostPerUnit": 9500,
+      "skills": { "commerce": 0, "negotiation": 0, "craft": 0, "finance": 0, "management": 0 }
+    },
+    {
+      "id": "counter",
+      "initialCash": 200000,
+      "openingDay": 1,
+      "initialInventory": { "grain": 5 },
+      "initialInventoryCostPerUnit": 9500,
+      "skills": { "commerce": 0, "negotiation": 0, "craft": 0, "finance": 0, "management": 0 }
+    }
+  ],
+  "schedule": [
+    { "type": "buyFromNpc", "tick": 2, "playerId": "hoarder", "category": "grain", "quantity": 1 },
+    { "type": "placeOrder", "tick": 3, "playerId": "hoarder", "side": "buy", "category": "grain", "limitPriceFen": 5000, "quantity": 2 },
+    { "type": "placeOrder", "tick": 4, "playerId": "hoarder", "side": "sell", "category": "grain", "limitPriceFen": 10000, "quantity": 2 },
+    { "type": "placeOrder", "tick": 4, "playerId": "counter", "side": "buy", "category": "grain", "limitPriceFen": 10000, "quantity": 2 }
+  ]
+}

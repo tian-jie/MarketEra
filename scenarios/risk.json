@@ -1,0 +1,24 @@
+{
+  "comment": "risk: deterministic losses with fixed seed",
+  "seed": 9009,
+  "parametersRef": "phase0-parameters.json",
+  "npcDriftDirections": [1, 1, 1, 1, 1, 1, 1],
+  "categories": ["grain", "cloth", "iron"],
+  "players": [
+    {
+      "id": "risky",
+      "initialCash": 600000,
+      "openingDay": 1,
+      "initialInventory": {},
+      "initialInventoryCostPerUnit": 0,
+      "skills": { "commerce": 0, "negotiation": 0, "craft": 0, "finance": 0, "management": 0 }
+    }
+  ],
+  "schedule": [
+    { "type": "buyInsurance", "tick": 4, "playerId": "risky", "riskType": "inventoryMarkdown" },
+    { "type": "buyFromNpc", "tick": 8, "playerId": "risky", "category": "grain", "quantity": 8 },
+    { "type": "invest", "tick": 10, "playerId": "risky", "principalFen": 30000 },
+    { "type": "acceptNpcContract", "tick": 12, "playerId": "risky", "category": "grain", "quantity": 2, "contractCostFen": 21000, "dueTick": 108 },
+    { "type": "sellToNpc", "tick": 44, "playerId": "risky", "category": "grain", "quantity": 8 }
+  ]
+}

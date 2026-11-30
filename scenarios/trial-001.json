@@ -1,0 +1,107 @@
+{
+  // trial-001: unfrozen trial parameters — not frozen balance values.
+  "comment": "trial-001 unfrozen trial scenario",
+  "seed": 424242,
+  "categories": ["grain", "cloth", "iron"],
+  "parameters": {
+    "loanBookEndowment": 500000,
+    "tradeTaxBps": 300,
+    "rentPerDay": 1200,
+    "loanInterestBpsPerDay": 50,
+    "loanPrincipalCap": 200000,
+    "insurancePremium": 800,
+    "npcSpreadBps": 200,
+    "npcDriftBpsPerDay": 25,
+    "bandLowBps": 8500,
+    "bandHighBps": 11500,
+    "categoryPositionCap": 500,
+    "mitigationCapBps": 3000,
+    "reserveThreshold": 50000,
+    "reserve_hedge_bps": 500,
+    "diversifyMinCategories": 2,
+    "diversify_hedge_bps": 500,
+    "lossCapBps": 2500,
+    "newbieDays": 2,
+    "newbieProbabilityFactorBps": 5000,
+    "orderMargin": 5000,
+    "npcBasePrice": {
+      "grain": 10000,
+      "cloth": 15000,
+      "iron": 20000
+    },
+    "insuranceHedgeBps": {
+      "inventoryMarkdown": 800,
+      "investmentLoss": 500
+    },
+    "npcDriftDirections": [1, -1, 1, 1, -1, -1, 1],
+    "skillTrainCost": {
+      "1": 2000,
+      "2": 4000
+    },
+    "processLossBps": {
+      "0": 1500,
+      "1": 1200,
+      "2": 900
+    },
+    "loanRateReductionBps": {
+      "1": 10,
+      "2": 20
+    },
+    "financeMitigationBps": {
+      "1": 200,
+      "2": 400
+    },
+    "managementMitigationBps": {
+      "1": 150,
+      "2": 300
+    },
+    "inventoryRisk": { "baseProbabilityBps": 800 },
+    "orderDefaultRisk": { "baseProbabilityBps": 0 },
+    "investmentRisk": { "baseProbabilityBps": 1200 },
+    "processingRecipe": {
+      "inputCategory": "grain",
+      "inputQuantity": 10,
+      "outputCategory": "cloth",
+      "outputPerInput": 1
+    }
+  },
+  "players": [
+    {
+      "id": "alice",
+      "initialCash": 80000,
+      "openingDay": 1,
+      "initialInventory": { "grain": 20 },
+      "initialInventoryCostPerUnit": 9000,
+      "skills": { "commerce": 0, "negotiation": 0, "craft": 1, "finance": 0, "management": 0 }
+    },
+    {
+      "id": "bob",
+      "initialCash": 80000,
+      "openingDay": 1,
+      "initialInventory": { "cloth": 15 },
+      "initialInventoryCostPerUnit": 14000,
+      "skills": { "commerce": 0, "negotiation": 0, "craft": 0, "finance": 1, "management": 0 }
+    },
+    {
+      "id": "cara",
+      "initialCash": 5000,
+      "openingDay": 1,
+      "initialInventory": { "iron": 5 },
+      "initialInventoryCostPerUnit": 19000,
+      "skills": { "commerce": 0, "negotiation": 0, "craft": 0, "finance": 0, "management": 0 }
+    }
+  ],
+  "schedule": [
+    { "type": "placeOrder", "tick": 2, "playerId": "alice", "side": "sell", "category": "grain", "limitPriceFen": 9900, "quantity": 5 },
+    { "type": "placeOrder", "tick": 2, "playerId": "bob", "side": "buy", "category": "grain", "limitPriceFen": 10000, "quantity": 5 },
+    { "type": "buyFromNpc", "tick": 3, "playerId": "bob", "category": "iron", "quantity": 3 },
+    { "type": "sellToNpc", "tick": 5, "playerId": "alice", "category": "grain", "quantity": 3, "lotId": "alice-grain-init" },
+    { "type": "drawLoan", "tick": 6, "playerId": "cara", "amount": 10000 },
+    { "type": "invest", "tick": 8, "playerId": "bob", "principalFen": 5000 },
+    { "type": "buyInsurance", "tick": 9, "playerId": "bob", "riskType": "inventoryMarkdown" },
+    { "type": "completeNpcContract", "tick": 12, "playerId": "alice", "category": "grain", "quantity": 2, "payoutFen": 19600 },
+    { "type": "trainSkill", "tick": 15, "playerId": "alice", "skill": "craft", "destinationLevel": 2 },
+    { "type": "processCraft", "tick": 16, "playerId": "alice", "runs": 1 },
+    { "type": "repayLoan", "tick": 48, "playerId": "cara", "principalAmount": 5000, "interestAmount": 0 }
+  ]
+}

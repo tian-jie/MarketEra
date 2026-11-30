@@ -1,0 +1,15 @@
+.DS_Store
+bin/
+obj/
+node_modules/
+TestResults/
+.env
+.env.*
+!.env.example
+appsettings.Local.json
+appsettings.Development.json
+*.user
+*.db
+*.db-shm
+*.db-wal
+/client/minigame/assets/**/*.meta

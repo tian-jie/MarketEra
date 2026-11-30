@@ -1,0 +1,22 @@
+{
+  "comment": "distress: rent exceeds cash, sale still works",
+  "seed": 5005,
+  "parametersRef": "phase0-parameters.json",
+  "npcDriftDirections": [1, 1, 1, 1, 1, 1, 1],
+  "categories": ["grain", "cloth", "iron"],
+  "players": [
+    {
+      "id": "strained",
+      "initialCash": 0,
+      "openingDay": 1,
+      "initialInventory": { "grain": 8 },
+      "initialInventoryCostPerUnit": 9000,
+      "skills": { "commerce": 0, "negotiation": 0, "craft": 0, "finance": 0, "management": 0 }
+    }
+  ],
+  "schedule": [
+    { "type": "invest", "tick": 49, "playerId": "strained", "principalFen": 50000 },
+    { "type": "sellToNpc", "tick": 50, "playerId": "strained", "category": "grain", "quantity": 1, "lotId": "strained-grain-init" },
+    { "type": "sellToNpc", "tickOfDay": 12, "days": [3, 4, 5, 6, 7], "playerId": "strained", "category": "grain", "quantity": 1 }
+  ]
+}

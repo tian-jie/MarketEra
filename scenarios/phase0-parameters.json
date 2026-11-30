@@ -1,0 +1,71 @@
+{
+  "loanBookEndowment": 500000,
+  "tradeTaxBps": 300,
+  "rentPerDay": 1200,
+  "loanInterestBpsPerDay": 50,
+  "loanPrincipalCap": 200000,
+  "insurancePremium": 800,
+  "npcSpreadBps": 200,
+  "npcDriftBpsPerDay": 0,
+  "bandLowBps": 8500,
+  "bandHighBps": 11500,
+  "categoryPositionCap": 8,
+  "mitigationCapBps": 3000,
+  "reserveThreshold": 50000,
+  "reserve_hedge_bps": 500,
+  "diversifyMinCategories": 2,
+  "diversify_hedge_bps": 500,
+  "lossCapBps": 2500,
+  "newbieDays": 0,
+  "newbieProbabilityFactorBps": 10000,
+  "orderMargin": 5000,
+  "npcContractMarginBps": 2500,
+  "npcBasePrice": {
+    "grain": 10000,
+    "cloth": 15000,
+    "iron": 20000
+  },
+  "insuranceHedgeBps": {
+    "inventoryMarkdown": 800,
+    "orderDefault": 400,
+    "investmentLoss": 500
+  },
+  "skillTrainCost": {
+    "1": 2000,
+    "2": 4000
+  },
+  "insightRevealBps": {
+    "1": 200,
+    "2": 400
+  },
+  "quoteExtraBandBps": {
+    "1": 100,
+    "2": 200
+  },
+  "processLossBps": {
+    "0": 1500,
+    "1": 1200,
+    "2": 900
+  },
+  "loanRateReductionBps": {
+    "1": 10,
+    "2": 20
+  },
+  "financeMitigationBps": {
+    "1": 200,
+    "2": 400
+  },
+  "managementMitigationBps": {
+    "1": 150,
+    "2": 300
+  },
+  "inventoryRisk": { "baseProbabilityBps": 10000 },
+  "orderDefaultRisk": { "baseProbabilityBps": 10000 },
+  "investmentRisk": { "baseProbabilityBps": 10000 },
+  "processingRecipe": {
+    "inputCategory": "grain",
+    "inputQuantity": 10,
+    "outputCategory": "cloth",
+    "outputPerInput": 1
+  }
+}

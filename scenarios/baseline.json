@@ -1,0 +1,35 @@
+{
+  "comment": "baseline unfrozen trial — not a frozen parameter table",
+  "seed": 1001,
+  "parametersRef": "phase0-parameters.json",
+  "npcDriftDirections": [1, 1, 1, 1, 1, 1, 1],
+  "categories": ["grain", "cloth", "iron"],
+  "players": [
+    {
+      "id": "ada",
+      "initialCash": 300000,
+      "openingDay": 1,
+      "initialInventory": { "grain": 10 },
+      "initialInventoryCostPerUnit": 9500,
+      "skills": { "commerce": 0, "negotiation": 0, "craft": 0, "finance": 0, "management": 0 }
+    },
+    {
+      "id": "bob",
+      "initialCash": 300000,
+      "openingDay": 1,
+      "initialInventory": {},
+      "initialInventoryCostPerUnit": 0,
+      "skills": { "commerce": 0, "negotiation": 0, "craft": 0, "finance": 0, "management": 0 }
+    }
+  ],
+  "schedule": [
+    { "type": "placeOrder", "tick": 6, "playerId": "ada", "side": "sell", "category": "grain", "limitPriceFen": 10000, "quantity": 5 },
+    { "type": "placeOrder", "tick": 6, "playerId": "bob", "side": "buy", "category": "grain", "limitPriceFen": 10000, "quantity": 5 },
+    { "type": "sellToNpc", "tick": 20, "playerId": "ada", "category": "grain", "quantity": 5, "lotId": "ada-grain-init" },
+    { "type": "sellToNpc", "tick": 21, "playerId": "bob", "category": "grain", "quantity": 5 },
+    { "type": "buyFromNpc", "tickOfDay": 3, "days": [2, 3, 4, 5, 6, 7], "playerId": "ada", "category": "grain", "quantity": 4 },
+    { "type": "completeNpcContract", "tickOfDay": 12, "days": [2, 3, 4, 5, 6, 7], "playerId": "ada", "category": "grain", "quantity": 4, "payoutUsesAskMargin": true },
+    { "type": "buyFromNpc", "tickOfDay": 3, "days": [2, 3, 4, 5, 6, 7], "playerId": "bob", "category": "grain", "quantity": 4 },
+    { "type": "completeNpcContract", "tickOfDay": 12, "days": [2, 3, 4, 5, 6, 7], "playerId": "bob", "category": "grain", "quantity": 4, "payoutUsesAskMargin": true }
+  ]
+}
