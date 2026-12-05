@@ -229,7 +229,7 @@ public sealed partial class TradingWorld
         public long UpperLimit { get; private set; }
         private long? Open { get; set; }
         private long? Close { get; set; }
-        private long _dayPreviousClose;
+        private long? _dayPreviousClose;
         private TradingTurnover? _turnover;
         private readonly long? _unknownIntradayHour;
         private readonly List<TradingIntradayPoint> _intraday;
@@ -245,11 +245,13 @@ public sealed partial class TradingWorld
             Close = snapshot.Close;
             // Legacy saves already roll the quote anchor at 22:00. The 06:00 sample predates all fills.
             var hourOfDay = hour % 24;
-            _dayPreviousClose = snapshot.DayPreviousClose ?? (hourOfDay >= CloseHour
-                ? History.FirstOrDefault(point => point.Hour == hour - hourOfDay + AuctionHour)?.Price ?? PreviousClose
-                : PreviousClose);
+            var day = hour / 24;
+            _dayPreviousClose = snapshot.DayPreviousClose ?? (hourOfDay >= CloseHour ? OpeningReference(day) : PreviousClose);
             _intraday = new(snapshot.Intraday ?? []);
-            _candles = new(snapshot.Candles ?? []);
+            _candles = (snapshot.Candles ?? []).Select(candle => candle.PreviousClose is not null ? candle : candle with
+            {
+                PreviousClose = candle.Day == day ? _dayPreviousClose : OpeningReference(candle.Day)
+            }).ToList();
             _turnover = snapshot.Turnover;
             // Before the auction uncrosses, Open can still refer to yesterday's session.
             var hasPriorFills = (hourOfDay >= ContinuousHour && Open is not null) ||
@@ -294,7 +296,11 @@ public sealed partial class TradingWorld
         public TradingMarketSnapshot Capture() => new(Category, Price, 0, 0, 0, History.ToArray(), PreviousClose, Open, Close,
             _dayPreviousClose, _intraday.ToArray(), _candles.ToArray(), _turnover);
 
-        public TradingChart Chart(long day) => new(Category, day, _dayPreviousClose, _intraday.ToArray(), _candles.ToArray(), _turnover);
+        public TradingChart Chart(long day) => new(Category, day, _dayPreviousClose ?? PreviousClose,
+            _intraday.ToArray(), _candles.ToArray(), _turnover);
+
+        private long? OpeningReference(long day) =>
+            History.FirstOrDefault(point => point.Hour / 24 == day && point.Hour % 24 == AuctionHour)?.Price;
 
         public void StartDay(long day)
         {
@@ -330,7 +336,7 @@ public sealed partial class TradingWorld
             else if (Open is null)
             {
                 // A legacy day with fills already recorded in the quote cannot yield a complete candle.
-                _candles.Add(new(day, price, price, price, price, _turnover));
+                _candles.Add(new(day, price, price, price, price, _turnover, _dayPreviousClose));
             }
 
             Open ??= price;

@@ -8,7 +8,8 @@ public sealed record TradingHistoryPoint(long Hour, long Price);
 public sealed record TradingChart(string Category, long Day, long PreviousClose,
     TradingIntradayPoint[] Intraday, TradingCandle[] Candles, TradingTurnover? Turnover = null);
 public sealed record TradingIntradayPoint(int Hour, long Price, TradingTurnover? Turnover = null);
-public sealed record TradingCandle(long Day, long Open, long High, long Low, long Close, TradingTurnover? Turnover = null);
+public sealed record TradingCandle(long Day, long Open, long High, long Low, long Close,
+    TradingTurnover? Turnover = null, long? PreviousClose = null);
 public readonly record struct TradingTurnover(Int128 Buy, Int128 Sell, Int128 Auction);
 public sealed record TradingHolding(string Category, int Quantity, decimal? CostBasis = null);
 public sealed record TradingPortfolio(long Cash, TradingHolding[] Holdings);
@@ -24,7 +25,7 @@ public sealed record TradingFillPage(TradingFill[] Trades, int? NextOffset);
 
 public sealed record TradingSnapshot(
     long Hour, TradingMarketSnapshot[] Markets, TradingPlayerSnapshot[] Players, TradingPortfolio[] Bots,
-    TradingOrderSnapshot[]? Orders = null, long LastOrderId = 0);
+    TradingOrderSnapshot[]? Orders = null, long LastOrderId = 0, bool BotStartingInventoryApplied = false);
 
 // Legacy mid and volume fields remain readable; new snapshots store the last price in MidFen.
 public sealed record TradingMarketSnapshot(

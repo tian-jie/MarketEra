@@ -46,15 +46,15 @@ internal sealed class TradingApiTestEnvironment : IDisposable
 
         protected override IHost CreateHost(IHostBuilder builder)
         {
-            // Program reads the connection string before Build(), so supply it as a startup argument too.
+
             var settings = new Dictionary<string, string?>
             {
-                ["ConnectionStrings:Postgres"] = "",
+                ["Trading:UseFileSnapshots"] = "true",
                 ["Trading:SnapshotPath"] = snapshotPath,
                 ["Trading:TimeZone"] = "UTC",
                 ["Logging:LogLevel:Default"] = "Warning",
             };
-            builder.ConfigureHostConfiguration(config => config.AddInMemoryCollection(settings));
+
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings));
             return base.CreateHost(builder);
         }

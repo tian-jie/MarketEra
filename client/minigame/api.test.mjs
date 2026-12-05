@@ -94,7 +94,12 @@ test("chart validation distinguishes empty series from missing or invalid data",
     { intraday: [point, point] }, { intraday: [point, { ...point, hour: 6 }] },
     { candles: [{ ...candle, day: 2 }] }, { candles: [{ ...candle, high: 1000 }] },
     { candles: [{ ...candle, low: 1001 }] }, { candles: [candle, candle] },
+    { candles: [{ ...candle, previousClose: -1 }] }, { candles: [{ ...candle, previousClose: 1000.5 }] },
+    { candles: [{ ...candle, previousClose: "1000" }] },
   ]) assert.equal(isMarketChart({ ...empty, ...changes }), false);
+  for (const previousClose of [undefined, null, 1000]) {
+    assert.equal(isMarketChart({ ...empty, candles: [{ ...candle, previousClose }] }), true);
+  }
   for (const turnover of [null, undefined, { buy: 0, sell: 0, auction: 0 }, { buy: 2 ** 54, sell: 42, auction: 1 }]) {
     assert.equal(isMarketChart({ ...empty, turnover, intraday: [{ ...point, turnover }], candles: [{ ...candle, turnover }] }), true);
   }

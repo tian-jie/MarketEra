@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { GameNavigation, dailyCandleSelection, dailyChart, depthRows, errorMessage, estimateHolding, formatAverageCost, formatGameHour, formatMoney, formatSignedMoney, formatSignedPercent, formatTurnoverScale, intradayChart, parseLimitPrice, parseQuantity, turnoverLabels } from "./assets/scripts/view.ts";
+import { GameNavigation, dailyCandleChange, dailyCandleSelection, dailyChart, depthRows, errorMessage, estimateHolding, formatAverageCost, formatGameHour, formatMoney, formatSignedMoney, formatSignedPercent, formatTurnoverScale, intradayChart, parseLimitPrice, parseQuantity, percentScale, turnoverLabels } from "./assets/scripts/view.ts";
 
 test("home remains the default when an account is restored or created", () => {
   const nav = new GameNavigation();
@@ -35,6 +35,24 @@ test("portfolio returns to its entry page and redirects home if the session expi
     assert.equal(nav.page, origin);
   }
   assert.equal(nav.openPortfolio(true), true);
+  nav.syncAccount(false);
+  assert.equal(nav.page, "home");
+});
+
+test("portfolio sale is signed-in only and returns to holdings without changing their origin", () => {
+  const nav = new GameNavigation();
+  assert.equal(nav.openPortfolioSale(true), false);
+  nav.openMarket();
+  assert.equal(nav.openPortfolioSale(true), false);
+  nav.openPortfolio(true);
+  assert.equal(nav.openPortfolioSale(false), false);
+  assert.equal(nav.openPortfolioSale(true), true);
+  assert.equal(nav.page, "portfolioSale");
+  assert.equal(nav.backPage, "portfolio");
+  nav.back();
+  assert.equal(nav.page, "portfolio");
+  assert.equal(nav.backPage, "market");
+  nav.openPortfolioSale(true);
   nav.syncAccount(false);
   assert.equal(nav.page, "home");
 });
@@ -182,6 +200,37 @@ test("daily selection defaults to latest, navigates across missing days, and sho
   });
 });
 
+test("each selected candle reports close versus its own previous close rather than open or today's reference", () => {
+  const candles = [
+    { day: 0, open: 109, high: 109, low: 105, close: 105, previousClose: 100 },
+    { day: 2, open: 96, high: 100, low: 96, close: 100, previousClose: 105 },
+    { day: 3, open: 102, high: 102, low: 100, close: 100, previousClose: 100 },
+  ];
+  const series = dailyChart(candles);
+  assert.deepEqual(series.bars.map(({ direction }) => direction), ["down", "up", "down"]);
+  assert.deepEqual(candles.map(({ day }) => {
+    const { candle } = dailyCandleSelection(candles, day);
+    return formatSignedPercent(dailyCandleChange(candle, 3, 100).percent);
+  }), ["+5.00%", "-4.76%", "0.00%"]);
+  assert.equal(percentScale(series.min, series.max, dailyCandleChange(candles[0], 3, 100).previousClose).at(-1).label, "+9.00%");
+  assert.equal(percentScale(series.min, series.max, dailyCandleChange(candles[1], 3, 100).previousClose).at(-1).label, "+3.81%");
+  const old = { ...candles[1], previousClose: undefined };
+  assert.deepEqual(dailyCandleChange(old, 3, 100), { previousClose: null, percent: null });
+  assert.deepEqual(dailyCandleChange(old, 2, 100), { previousClose: 100, percent: 0 });
+  assert.equal(dailyCandleChange({ ...old, previousClose: null }, 2, 100).percent, null);
+});
+
+test("percent ticks align to the price grid and handle flat or unavailable references", () => {
+  assert.deepEqual(percentScale(90, 110, 100), [
+    { y: 0, label: "-10.00%" }, { y: 0.5, label: "0.00%" }, { y: 1, label: "+10.00%" },
+  ]);
+  assert.deepEqual(percentScale(100, 100, 100), [{ y: 0.5, label: "0.00%" }]);
+  assert.deepEqual(percentScale(115, 115, 100), [{ y: 0.5, label: "+15.00%" }]);
+  for (const previousClose of [null, 0]) {
+    assert.deepEqual(percentScale(100, 110, previousClose).map(({ label }) => label), ["—", "—", "—"]);
+  }
+});
+
 test("turnover keeps zero, unavailable history, and unsafe amounts distinct", () => {
   for (const turnover of [undefined, null]) {
     assert.deepEqual(turnoverLabels(turnover), { buy: "主动买入 —", sell: "主动卖出 —", auction: "集合竞价 —" });
@@ -195,7 +244,7 @@ test("intraday uses hourly positions, breaks missing hours, and scales the previ
   const points = [{ hour: 7, price: 110 }, { hour: 8, price: 115 }, { hour: 22, price: 120 }];
   const series = intradayChart(points, 100);
   assert.equal(series.latest, points[2]);
-  assert.deepEqual([series.min, series.max, series.previousCloseY], [100, 120, 0]);
+  assert.deepEqual([series.min, series.max, series.previousCloseY, series.latestChangePercent], [100, 120, 0, 20]);
   assert.deepEqual(series.ticks.map(({ hour }) => hour), [7, 12, 17, 22]);
   assert.deepEqual(series.points, [
     { x: 0.5 / 16, y: 0.5, joinsPrevious: false }, { x: 1.5 / 16, y: 0.75, joinsPrevious: true },
@@ -204,6 +253,9 @@ test("intraday uses hourly positions, breaks missing hours, and scales the previ
   const auction = intradayChart([{ hour: 6, price: 100 }], 100);
   assert.equal(auction.ticks[0].hour, 6);
   assert.deepEqual(auction.points, [{ x: 0.5 / 17, y: 0.5, joinsPrevious: false }]);
+  assert.equal(intradayChart([{ hour: 7, price: 95 }], 100).latestChangePercent, -5);
+  const unknown = intradayChart(points, 0);
+  assert.deepEqual([unknown.min, unknown.max, unknown.previousCloseY, unknown.latestChangePercent], [110, 120, null, null]);
   assert.equal(intradayChart([], 100), null);
 });
 

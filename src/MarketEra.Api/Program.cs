@@ -1,12 +1,13 @@
+using MarketEra.Api.Configuration;
 using MarketEra.Api.Data;
 using MarketEra.Api.Services;
 using MarketEra.Economy.Trading;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
-var postgres = builder.Configuration.GetConnectionString("Postgres");
-if (!string.IsNullOrWhiteSpace(postgres))
-    builder.Services.AddDbContext<WorldDbContext>(options => options.UseNpgsql(postgres));
+builder.Services.AddDbContext<WorldDbContext>((services, options) => options.UseNpgsql(
+    PostgresConfiguration.GetConnectionString(services.GetRequiredService<IConfiguration>(),
+        services.GetRequiredService<IHostEnvironment>().ContentRootPath)));
 
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
     policy.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
@@ -16,7 +17,7 @@ builder.Services.AddSingleton<TradingHost>();
 builder.Services.AddHostedService<TradingWorker>();
 
 var app = builder.Build();
-if (!string.IsNullOrWhiteSpace(postgres))
+if (!app.Configuration.GetValue<bool>("Trading:UseFileSnapshots"))
 {
     await using var scope = app.Services.CreateAsyncScope();
     await scope.ServiceProvider.GetRequiredService<WorldDbContext>().Database.EnsureCreatedAsync();

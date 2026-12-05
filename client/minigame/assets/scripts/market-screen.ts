@@ -32,13 +32,14 @@ export class MarketScreen {
   chart: MarketChart | null = null;
   chartError = "";
   orderSide: Side = "buy";
-  pendingOrder: OrderTerms | null = null;
+  get pendingOrder() { return this.orderReview?.terms ?? null; }
   orderBusy = false;
   orderError = "";
   lastOrder: Order | null = null;
   orders: Order[] | null = null;
   ordersError = "";
 
+  private orderReview: { terms: OrderTerms; fromPortfolio: boolean } | null = null;
   private token = "";
   private disposed = false;
   private stream?: ConnectMarketStream;
@@ -223,10 +224,8 @@ export class MarketScreen {
     this.tradeHistoryBusy = false;
     this.tradeHistoryError = "";
     this.orderSide = "buy";
-    this.pendingOrder = null;
     this.orderBusy = false;
-    this.orderError = "";
-    this.lastOrder = null;
+    this.clearOrderReview();
     this.orders = null;
     this.ordersError = "";
     this.changed();
@@ -447,44 +446,63 @@ export class MarketScreen {
   }
 
   private clearOrderReview() {
-    this.pendingOrder = null;
+    this.orderReview = null;
     this.orderError = "";
     this.lastOrder = null;
   }
 
-  private validationError(category: Category, limitPrice: number) {
+  portfolioSellAvailable(category: Category) {
+    if (!this.account || this.portfolioError || !this.portfolio) return null;
+    return this.portfolio.holdings.find((holding) => holding.category === category)?.availableQuantity ?? 0;
+  }
+
+  private validationError({ category, quantity, limitPrice }: OrderTerms, fromPortfolio: boolean) {
     const quote = quoteFor(this.market, category);
     if (this.marketError || !quote) return "market_unavailable";
     if (limitPrice < quote.lowerLimit || limitPrice > quote.upperLimit) return "price_out_of_band";
+    if (fromPortfolio) {
+      const available = this.portfolioSellAvailable(category);
+      if (available === null) return "portfolio_unavailable";
+      if (quantity > available) return "insufficient_inventory";
+    }
     return "";
   }
 
   reviewOrder(priceInput: string, quantityInput: string) {
+    this.reviewTerms(this.category, this.orderSide, priceInput, quantityInput, false);
+  }
+
+  reviewPortfolioSale(category: Category, priceInput: string, quantityInput: string) {
+    this.reviewTerms(category, "sell", priceInput, quantityInput, true);
+  }
+
+  private reviewTerms(category: Category, side: Side, priceInput: string, quantityInput: string, fromPortfolio: boolean) {
     if (!this.token || this.orderBusy) return;
     const limitPrice = parseLimitPrice(priceInput);
     const quantity = parseQuantity(quantityInput);
-    this.lastOrder = null;
-    this.pendingOrder = null;
-    this.orderError = limitPrice === undefined || quantity === undefined ? "invalid_input"
-      : this.validationError(this.category, limitPrice);
-    if (!this.orderError && limitPrice !== undefined && quantity !== undefined) {
-      this.pendingOrder = { category: this.category, side: this.orderSide, quantity, limitPrice };
+    this.clearOrderReview();
+    if (limitPrice === undefined || quantity === undefined) {
+      this.orderError = "invalid_input";
+    } else {
+      const terms = { category, side, quantity, limitPrice };
+      this.orderError = this.validationError(terms, fromPortfolio);
+      if (!this.orderError) this.orderReview = { terms, fromPortfolio };
     }
     this.changed();
   }
 
   confirmOrder() {
-    const order = this.pendingOrder;
-    if (!this.token || !order || this.orderBusy) return;
-    this.pendingOrder = null;
-    this.orderError = this.validationError(order.category, order.limitPrice);
+    const review = this.orderReview;
+    if (!this.token || !review || this.orderBusy) return;
+    this.orderReview = null;
+    this.orderError = this.validationError(review.terms, review.fromPortfolio);
     if (this.orderError) { this.changed(); return; }
-    return this.sendOrderAction((token, time) => this.api.placeOrder(token, { ...order, ...time }));
+    return this.sendOrderAction((token, time) => this.api.placeOrder(token, { ...review.terms, ...time }));
   }
 
   cancelOrder(id: OrderId) {
     if (!this.token || this.orderBusy || this.ordersError || !this.orders?.some((order) => order.id === id)) return;
-    this.pendingOrder = null;
+    this.orderReview = null;
     return this.sendOrderAction((token, time) => this.api.cancelOrder(token, id, time));
   }
 

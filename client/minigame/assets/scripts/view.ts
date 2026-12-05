@@ -10,12 +10,13 @@ export const orderStatusName: Record<OrderStatus, string> = {
 type EntryPage = "home" | "market";
 
 export class GameNavigation {
-  private current: EntryPage | "portfolio" | "orders" | "commodity" | "depth" = "home";
+  private current: EntryPage | "portfolio" | "portfolioSale" | "orders" | "commodity" | "depth" = "home";
   private portfolioOrigin: EntryPage = "home";
 
   get page() { return this.current; }
-  get backPage(): EntryPage | "commodity" {
+  get backPage(): EntryPage | "commodity" | "portfolio" {
     if (this.current === "depth") return "commodity";
+    if (this.current === "portfolioSale") return "portfolio";
     if (this.current === "orders" || this.current === "commodity") return "market";
     return this.current === "portfolio" ? this.portfolioOrigin : "home";
   }
@@ -41,6 +42,12 @@ export class GameNavigation {
     return true;
   }
 
+  openPortfolioSale(signedIn: boolean) {
+    if (!signedIn || this.current !== "portfolio") return false;
+    this.current = "portfolioSale";
+    return true;
+  }
+
   openOrders(signedIn: boolean) {
     if (!signedIn || this.current !== "market") return false;
     this.current = "orders";
@@ -51,7 +58,7 @@ export class GameNavigation {
 
   syncAccount(signedIn: boolean) {
     if (signedIn) return;
-    if (this.current === "portfolio") this.current = "home";
+    if (this.current === "portfolio" || this.current === "portfolioSale") this.current = "home";
     if (this.current === "orders") this.current = "market";
   }
 }
@@ -128,6 +135,21 @@ export function depthRows(quote: Quote | undefined, side: Side) {
 
 export type ChartTab = "daily" | "intraday";
 
+function priceChangePercent(price: number, previousClose: number | null): number | null {
+  return previousClose !== null && previousClose > 0 ? (price - previousClose) * 100 / previousClose : null;
+}
+
+export function dailyCandleChange(candle: DailyCandle, chartDay: number, todayPreviousClose: number) {
+  const previousClose = candle.previousClose === undefined && candle.day === chartDay
+    ? todayPreviousClose : candle.previousClose ?? null;
+  return { previousClose, percent: priceChangePercent(candle.close, previousClose) };
+}
+
+export function percentScale(min: number, max: number, previousClose: number | null) {
+  const ticks = min === max ? [0.5] : [0, 0.5, 1];
+  return ticks.map((y) => ({ y, label: formatSignedPercent(priceChangePercent(min + (max - min) * y, previousClose)) }));
+}
+
 export function turnoverLabels(turnover?: DailyTurnover | null) {
   const amount = (fen?: number) => fen !== undefined && Number.isSafeInteger(fen) ? formatMoney(fen) : "—";
   return {
@@ -201,14 +223,16 @@ export function intradayChart(points: IntradayPoint[], previousClose: number) {
   const start = Math.min(7, points[0].hour);
   const end = Math.max(22, latest.hour);
   const prices = points.map(({ price }) => price);
-  const { min, max, y } = priceScale(Math.min(previousClose, ...prices), Math.max(previousClose, ...prices));
+  if (previousClose > 0) prices.push(previousClose);
+  const { min, max, y } = priceScale(Math.min(...prices), Math.max(...prices));
   const slots = end - start + 1;
   const x = (hour: number) => (hour - start + 0.5) / slots;
   const plotted = points.map(({ hour, price }, i) => ({
     x: x(hour), y: y(price), joinsPrevious: i > 0 && hour === points[i - 1].hour + 1,
   }));
   return {
-    min, max, latest, previousCloseY: y(previousClose),
+    min, max, latest, previousCloseY: previousClose > 0 ? y(previousClose) : null,
+    latestChangePercent: priceChangePercent(latest.price, previousClose),
     ticks: [start, 12, 17, end].map((hour) => ({ hour, x: x(hour) })),
     points: plotted, turnover: turnoverChart(plotted, points, slots),
   };
@@ -221,6 +245,7 @@ const errors: Record<string, string> = {
   price_out_of_band: "限价超出当前涨跌停区间，请调整后重新确认。",
   order_not_found: "订单已不在活动列表，请核对订单和成交记录。",
   market_unavailable: "暂时没有最新行情，请刷新后再试。",
+  portfolio_unavailable: "暂时没有可用持仓数据，请刷新后再试。",
   stale_request: "请求已跨过游戏日且超时，请查看最新行情后重新确认操作。",
   insufficient_cash: "可用余额不足，无法下单。",
   insufficient_inventory: "可用持仓不足，无法卖出。",
