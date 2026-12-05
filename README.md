@@ -29,14 +29,14 @@ MarketEra.sln                .NET solution
 - **.NET 10 SDK** for the API, simulator, and backend tests.
 - **Cocos Creator 3.x** for the game client.
 - **Node.js 22.18.0 or later** for client script tests.
-- Optional: **PostgreSQL** for trading snapshots instead of the default local file.
+- **PostgreSQL** at `192.168.31.250:5432` for trading snapshots via repository-root `.env`; the local JSON snapshot fallback remains available for test/development environments.
 - For WeChat builds: WeChat Developer Tools, a Mini Game AppID, and an allowed HTTPS API domain.
 
-No database or WeChat credentials are required for local trading API development.
+The API requires database credentials by default. Local file-mode development and automated tests do not require database or WeChat credentials.
 
 ## Quick start: API
 
-Run these commands from the repository root:
+Create the `marketera` database on PostgreSQL and fill `POSTGRES_USER` and `POSTGRES_PASSWORD` in the repository-root `.env` (copy `.env.example` if needed). Then run these commands from the repository root:
 
 ```sh
 dotnet restore MarketEra.sln
@@ -216,19 +216,30 @@ ASP.NET Core environment variables use `__` in place of `:`:
 | Setting | Environment variable | Default / purpose |
 | --- | --- | --- |
 | `Trading:TimeZone` | `Trading__TimeZone` | `Asia/Shanghai`; server clock zone |
-| `Trading:SnapshotPath` | `Trading__SnapshotPath` | `App_Data/trading-world.json` under the API content root |
-| `ConnectionStrings:Postgres` | `ConnectionStrings__Postgres` | Optional PostgreSQL snapshot storage instead of the local file |
+| `Trading:UseFileSnapshots` | `Trading__UseFileSnapshots` | `false`; set to `true` for local development without PostgreSQL |
+| `Trading:SnapshotPath` | `Trading__SnapshotPath` | File mode only: `App_Data/trading-world.json` under the API content root |
+| `ConnectionStrings:Postgres` | `ConnectionStrings__Postgres` | PostgreSQL snapshot storage instead of the local file |
+| PostgreSQL fields | `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DATABASE`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | `.env` settings; the repository uses `192.168.31.250:5432` and database `marketera` by default |
 
 The server advances one game hour per minute from 08:01 through 22:00, then one per 25 minutes from 22:25 through 08:00, in the configured time zone. There is no public manual advance. The world does not advance while the process is offline; it resumes at the next scheduled slot without catching up.
 
-For example, after creating a PostgreSQL database and configuring its user:
+Trading snapshots are stored in PostgreSQL. Configure the database credentials in the repository-root `.env`; `.env` is ignored by Git:
+
+```dotenv
+POSTGRES_HOST=192.168.31.250
+POSTGRES_PORT=5432
+POSTGRES_DATABASE=marketera
+POSTGRES_USER=YOUR_USERNAME
+POSTGRES_PASSWORD=YOUR_PASSWORD
+```
+
+Then start the API normally:
 
 ```sh
-ConnectionStrings__Postgres='Host=localhost;Port=5432;Database=marketera;Username=marketera;Password=YOUR_PASSWORD' \
 dotnet run --project src/MarketEra.Api --no-launch-profile --urls http://127.0.0.1:5000
 ```
 
-Replace `YOUR_PASSWORD` with your local credential; do not commit it. The order book can load snapshots from the earlier instant-trading version. Trading snapshots are separate from the older shop-world snapshots (a separate row in PostgreSQL), which are left untouched. Account credentials, portfolios, fills, and active orders persist, but session tokens live in process memory. Sign in again after expiry or an API restart.
+Do not commit real credentials. Process environment variables override `.env` fields; a full `ConnectionStrings__Postgres` overrides both. PostgreSQL mode fails to start if credentials are missing or the connection fails. Use a dedicated database and give the configured user permission to create the snapshot table on first run. An existing local JSON snapshot is not imported automatically; back it up before switching. The order book can load snapshots from the earlier instant-trading version. Trading snapshots are separate from the older shop-world snapshots (a separate row in PostgreSQL), which are left untouched. Account credentials, portfolios, fills, and active orders persist, but session tokens live in process memory. Sign in again after expiry or an API restart.
 
 On first load of an unmigrated trading snapshot, each existing bot's holdings are set to exactly 1,000 units of every commodity. Balances, player holdings, and active orders are preserved. The snapshot records a migration marker so later loads keep the quantities resulting from trading. Any bots created to fill missing slots also start with 1,000 units of every commodity.
 

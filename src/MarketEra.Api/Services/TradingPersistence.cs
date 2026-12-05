@@ -9,7 +9,7 @@ public sealed class TradingPersistence(IServiceScopeFactory scopes, IConfigurati
     // Row 1 belongs to the retired shop simulation. Do not overwrite or import it.
     private const int TradingRow = 2;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private readonly bool _useDatabase = !string.IsNullOrWhiteSpace(config.GetConnectionString("Postgres"));
+    private readonly bool _useDatabase = !config.GetValue<bool>("Trading:UseFileSnapshots");
     private readonly string _path = Path.GetFullPath(config["Trading:SnapshotPath"] ?? "App_Data/trading-world.json", environment.ContentRootPath);
 
     public async Task<TradingSave?> LoadAsync()

@@ -80,17 +80,19 @@
 
 ## 运行与持久化
 
-后端使用 ASP.NET Core / .NET 10，客户端使用 Cocos Creator 3.x。无需 PostgreSQL 即可本地运行交易版。
+后端使用 ASP.NET Core / .NET 10，客户端使用 Cocos Creator 3.x。部署数据库使用 `192.168.31.250:5432` 上的 PostgreSQL；凭据在仓库根目录 `.env` 配置。本地测试仍可使用文件快照。
 
 | 配置项 | 环境变量 | 默认值 / 用途 |
 |---|---|---|
 | `Trading:TimeZone` | `Trading__TimeZone` | `Asia/Shanghai`；服务端推进时区 |
-| `Trading:SnapshotPath` | `Trading__SnapshotPath` | `App_Data/trading-world.json`；相对路径从 API 内容根目录解析 |
-| `ConnectionStrings:Postgres` | `ConnectionStrings__Postgres` | 可选；配置后用 PostgreSQL 保存交易快照 |
+| `Trading:UseFileSnapshots` | `Trading__UseFileSnapshots` | 默认 `false`（PostgreSQL）；设为 `true` 可在本地开发和测试中使用文件 |
+| `Trading:SnapshotPath` | `Trading__SnapshotPath` | 仅文件模式使用；默认 `App_Data/trading-world.json`，相对路径从 API 内容根目录解析 |
+| `ConnectionStrings:Postgres` | `ConnectionStrings__Postgres` | 用 PostgreSQL 保存交易快照；直接配置时优先于 `.env` |
+| PostgreSQL 字段 | `POSTGRES_HOST`、`POSTGRES_PORT`、`POSTGRES_DATABASE`、`POSTGRES_USER`、`POSTGRES_PASSWORD` | 仓库根目录 `.env`；主机默认 `192.168.31.250:5432`，数据库默认为 `marketera` |
 
 服务端本地时间从 08:01 到 22:00 每分钟推进一个游戏小时，从 22:25 到次日 08:00 每 25 分钟推进一个游戏小时。交易不推进时钟，也没有公开的手动推进接口。API 进程离线或机器休眠期间世界不推进；重启或从长时间休眠唤醒后，从下一个计划时刻继续，不补跑错过的时段。
 
-默认快照文件保存在 API 内容根目录下。限价订单簿可以读取旧的即时报价交易快照，但不会读取或覆盖更早的店铺世界快照；使用 PostgreSQL 时，交易快照写入单独的数据库行。账号凭据、余额、持仓、成交记录和活动订单随交易快照持久化；恢复时按订单余量和累计成交额重建冻结额。会话令牌和行情 `revision` 仅保存在进程内存中；令牌过期或 API 重启后需用原账号重新登录。
+进程环境变量优先于 `.env` 的同名字段；完整的 `ConnectionStrings__Postgres` 优先于两者。缺少凭据或连接失败时 API 启动失败，不会回退到文件模式。请先创建专用数据库，并给 API 用户首次建表所需的权限。已有本地 JSON 快照不会自动导入 PostgreSQL。限价订单簿可以读取旧的即时报价交易快照，但不会读取或覆盖更早的店铺世界快照；使用 PostgreSQL 时，交易快照写入单独的数据库行。账号凭据、余额、持仓、成交记录和活动订单随交易快照持久化；恢复时按订单余量和累计成交额重建冻结额。会话令牌和行情 `revision` 仅保存在进程内存中；令牌过期或 API 重启后需用原账号重新登录。
 
 首次加载没有机器人库存迁移标记的旧交易快照时，将每个已有机器人的每种商品总持仓设为恰好 1,000 件（覆盖旧数量，不是增发 1,000 件）。余额、真人持仓和活动订单保持不变。迁移完成标记 `BotStartingInventoryApplied` 随快照持久化；之后恢复时保留已有机器人交易后的实际数量，不再重置。恢复时补建的机器人也以每种商品各 1,000 件起步。
 

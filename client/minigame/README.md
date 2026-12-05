@@ -38,7 +38,7 @@ In-place edits affect both paths. Atomic saves, Git operations, and copy tools m
 3. Select Canvas or one of its child nodes and choose **Inspector → Add Component → PlayScreen**. The UI is centered on Canvas regardless of the child node's position. Add only one instance.
 4. Set **Api Base Url** as described below. `PlayScreen` creates its own UI at runtime; there are no label or input fields to assign in the Inspector.
 5. Configure a portrait design resolution, for example **390 × 780**, in Project Settings. `PlayScreen` fits its centered design surface to the available Canvas without cropping it. Menu labels may vary with Creator version and language.
-6. Save the scene, start the trading API, and use Creator's **Preview / Play** control to open browser preview.
+6. Save the scene, [configure and start the trading API](../../README.md#quick-start-api), then use Creator's **Preview / Play** control to open browser preview. PostgreSQL credentials are set on the API server, not in the Creator project.
 
 The scene editor does not show the layout before running. Preview starts on the orange-red `MarketEra` home screen, even when restoring a valid session. Guests see **登录** / **创建账号** and can open **浏览交易市场** without signing in. Import only the scripts under `assets/scripts/`, not the Node test files.
 

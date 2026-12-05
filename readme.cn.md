@@ -29,14 +29,14 @@ MarketEra.sln                .NET 解决方案
 - **.NET 10 SDK**：运行 API、模拟器和后端测试。
 - **Cocos Creator 3.x**：运行游戏客户端。
 - **Node.js 22.18.0 或更高版本**：运行客户端脚本测试。
-- 可选：**PostgreSQL** 可替代默认的本地交易快照文件。
+- **PostgreSQL**：交易快照默认存入 `192.168.31.250:5432`，本地开发和测试可显式启用文件模式。
 - 微信构建还需要微信开发者工具、小游戏 AppID 和已配置的 HTTPS API 合法域名。
 
-本地交易 API 开发不需要数据库或微信凭据。
+API 默认需要数据库凭据；本地文件模式和自动化测试不需要数据库或微信凭据。
 
 ## 快速启动 API
 
-在仓库根目录执行：
+先在 PostgreSQL 中创建 `marketera` 数据库，再填写仓库根目录 `.env` 中的 `POSTGRES_USER` 和 `POSTGRES_PASSWORD`（没有 `.env` 时可复制 `.env.example`）。然后在仓库根目录执行：
 
 ```sh
 dotnet restore MarketEra.sln
@@ -216,19 +216,30 @@ ASP.NET Core 环境变量使用 `__` 替代配置路径中的 `:`：
 | 配置项 | 环境变量 | 默认值 / 用途 |
 | --- | --- | --- |
 | `Trading:TimeZone` | `Trading__TimeZone` | `Asia/Shanghai`；服务端推进时区 |
-| `Trading:SnapshotPath` | `Trading__SnapshotPath` | API 内容根目录下的 `App_Data/trading-world.json` |
-| `ConnectionStrings:Postgres` | `ConnectionStrings__Postgres` | 可选；用 PostgreSQL 替代本地快照文件 |
+| `Trading:UseFileSnapshots` | `Trading__UseFileSnapshots` | 默认 `false`；无 PostgreSQL 的本地开发可显式设为 `true` |
+| `Trading:SnapshotPath` | `Trading__SnapshotPath` | 仅文件模式使用：API 内容根目录下的 `App_Data/trading-world.json` |
+| `ConnectionStrings:Postgres` | `ConnectionStrings__Postgres` | 用 PostgreSQL 替代本地快照文件；直接配置时优先于 `.env` |
+| PostgreSQL 字段 | `POSTGRES_HOST`、`POSTGRES_PORT`、`POSTGRES_DATABASE`、`POSTGRES_USER`、`POSTGRES_PASSWORD` | 仓库根目录 `.env`；主机默认 `192.168.31.250:5432`，数据库默认为 `marketera` |
 
 在配置的时区内，服务端从 08:01 到 22:00 每分钟推进一个游戏小时，从 22:25 到次日 08:00 每 25 分钟推进一个游戏小时。没有公开的手动推进接口。进程离线期间世界不推进，重启后从下一个计划时刻继续，不补跑。
 
-例如，先创建 PostgreSQL 数据库并配置用户，再执行：
+交易快照存入 PostgreSQL。先在仓库根目录的 `.env` 中填入你自己的数据库用户名和密码；该文件已被 Git 忽略：
+
+```dotenv
+POSTGRES_HOST=192.168.31.250
+POSTGRES_PORT=5432
+POSTGRES_DATABASE=marketera
+POSTGRES_USER=你的用户名
+POSTGRES_PASSWORD=你的密码
+```
+
+然后正常启动 API：
 
 ```sh
-ConnectionStrings__Postgres='Host=localhost;Port=5432;Database=marketera;Username=marketera;Password=YOUR_PASSWORD' \
 dotnet run --project src/MarketEra.Api --no-launch-profile --urls http://127.0.0.1:5000
 ```
 
-将 `YOUR_PASSWORD` 替换为本地凭据，不要提交到仓库。限价订单簿可读取此前的即时报价交易快照。交易快照与更早的店铺世界快照分开保存（在 PostgreSQL 中使用单独的行），不改动店铺世界数据。账号凭据、持仓、成交记录和活动订单会持久化，但会话令牌只保存在进程内存中。令牌过期或 API 重启后，请用原账号重新登录。
+不要提交真实凭据。进程环境变量优先于 `.env` 字段，完整的 `ConnectionStrings__Postgres` 优先于两者。PostgreSQL 模式下缺少凭据或连接失败会阻止 API 启动。建议使用专用数据库，账号首次启动需有创建快照表的权限。已有本地 JSON 快照不会自动导入，切换前请备份。限价订单簿可读取此前的即时报价交易快照。交易快照与更早的店铺世界快照分开保存（在 PostgreSQL 中使用单独的行），不改动店铺世界数据。账号凭据、持仓、成交记录和活动订单会持久化，但会话令牌只保存在进程内存中。令牌过期或 API 重启后，请用原账号重新登录。
 
 首次加载尚未迁移的旧交易快照时，将每个已有机器人的每种商品持仓设为恰好 1,000 件；余额、真人持仓和活动订单保持不变。迁移标记随快照保存，之后恢复时保留交易后的实际数量。为补足数量新建的机器人也持有每种商品各 1,000 件。
 
