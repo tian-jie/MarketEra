@@ -11,9 +11,6 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.0" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.0" />
-    <PackageReference Include="StackExchange.Redis" Version="2.8.16" />
-  </ItemGroup>
-  <ItemGroup>
-    <Content Include="..\..\scenarios\phase0-parameters.json" Link="scenarios\phase0-parameters.json" CopyToOutputDirectory="PreserveNewest" />
+
   </ItemGroup>
 </Project>

@@ -1,0 +1,260 @@
+# MarketEra
+
+English | [简体中文](readme.cn.md)
+
+MarketEra is a commodity trading game with a server-run market and a portrait Cocos Creator client targeting WeChat Mini Games. [User requirements](docs/user-rq.md) is the sole requirements source. The former shop-management specs are [historical](docs/README.md#历史文档).
+
+## Features
+
+- View quotes, up to 30 game days of daily candlesticks, and today's hourly intraday chart for `grain`, `cloth`, and `iron` without signing in.
+- Create an account or sign in with a username and password to trade and view your cash and holdings. New player accounts start with `1000000` fen.
+- Place limit orders on the central order book, cancel unfilled quantities, and view available cash, available holdings, and fills. Orders match by price then time, with commissions charged on fills. There are no direct NPC trades.
+- The server advances game time automatically. Each game day has an opening auction at 07:00, continuous trading until 22:00, and overnight order entry for the next session. A fresh world has 10,000 bots that follow the same trading rules. Prices and balances use integer fen in the API.
+
+## Repository layout
+
+```text
+src/MarketEra.Economy/       Trading rules and legacy economy simulation
+src/MarketEra.Api/           ASP.NET Core HTTP API and world worker
+src/MarketEra.Sim/           Legacy command-line scenario runner
+client/minigame/             Cocos Creator scripts and Node.js tests
+scenarios/                   Legacy simulation scenarios and parameters
+tests/                       .NET economy and API tests
+docs/                        Product, architecture, economy, and compliance docs
+MarketEra.sln                .NET solution
+```
+
+## Requirements
+
+- **.NET 10 SDK** for the API, simulator, and backend tests.
+- **Cocos Creator 3.x** for the game client.
+- **Node.js 22.18.0 or later** for client script tests.
+- Optional: **PostgreSQL** for trading snapshots instead of the default local file.
+- For WeChat builds: WeChat Developer Tools, a Mini Game AppID, and an allowed HTTPS API domain.
+
+No database or WeChat credentials are required for local trading API development.
+
+## Quick start: API
+
+Run these commands from the repository root:
+
+```sh
+dotnet restore MarketEra.sln
+dotnet build MarketEra.sln --no-restore
+dotnet run --project src/MarketEra.Api --no-launch-profile --urls http://127.0.0.1:5000
+```
+
+The API runs in the foreground. Open another terminal to view public quotes and price history:
+
+```sh
+curl http://127.0.0.1:5000/market
+curl 'http://127.0.0.1:5000/market/chart?category=grain'
+```
+
+### Create an account and trade
+
+```sh
+curl -X POST http://127.0.0.1:5000/accounts \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"demo","password":"local-demo-password"}'
+```
+
+Use `POST /sessions` with the same username and password to log in again. Copy `token` from the `{username,token}` response and replace `TOKEN` below.
+
+```sh
+curl http://127.0.0.1:5000/session -H 'Authorization: Bearer TOKEN'
+curl http://127.0.0.1:5000/portfolio -H 'Authorization: Bearer TOKEN'
+curl http://127.0.0.1:5000/market
+```
+
+Fetch `/market` just before submitting. Use `hour` and `serverTime` from that snapshot, and choose a limit in fen within the `grain` quote's `lowerLimit`–`upperLimit` range. This example uses `lowerLimit` so it does not need an ask. Using the snapshot's `serverTime` as `sentAt` is a shortcut; send promptly. The game client estimates server time at the moment of sending.
+
+```sh
+market_hour=REPLACE_WITH_HOUR
+limit_price=REPLACE_WITH_GRAIN_LOWER_LIMIT
+sent_at=REPLACE_WITH_SERVER_TIME
+curl -i -X POST http://127.0.0.1:5000/market/orders \
+  -H 'Authorization: Bearer TOKEN' \
+  -H 'Content-Type: application/json' \
+  -d "{\"category\":\"grain\",\"side\":\"buy\",\"quantity\":1,\"limitPrice\":$limit_price,\"gameDay\":$((market_hour / 24)),\"sentAt\":$sent_at}"
+```
+
+The response includes the order `id`, `status`, and `remaining` quantity. It may rest without filling. List active orders and check executions separately:
+
+```sh
+curl http://127.0.0.1:5000/market/orders -H 'Authorization: Bearer TOKEN'
+curl http://127.0.0.1:5000/portfolio/trades -H 'Authorization: Bearer TOKEN'
+```
+
+If the order is still active, replace `ORDER_ID` with its numeric `id` and refresh `market_hour` and `sent_at` from `/market` before cancelling:
+
+```sh
+curl -i -X POST http://127.0.0.1:5000/market/orders/ORDER_ID/cancel \
+  -H 'Authorization: Bearer TOKEN' \
+  -H 'Content-Type: application/json' \
+  -d "{\"gameDay\":$((market_hour / 24)),\"sentAt\":$sent_at}"
+```
+
+HTTP 409 `stale_request` means the request was over 1000 ms old **and** from an earlier game day. HTTP 400 `price_out_of_band` means the limit is outside the current band. Refresh and review before resubmitting; if the outcome is unknown, check active orders and fills instead of retrying automatically. See the [trading reference](docs/trading.md#http-接口) for endpoint details.
+
+## Frontend: import and run in Cocos Creator
+
+The frontend is written in **TypeScript for Cocos Creator 3.x**. `client/minigame/` contains source scripts, **not a complete Creator project**: it has no ready-made scene or Creator project configuration. Do not open this directory as an existing Creator project. `npm install` does not build or launch the game.
+
+### 1. Create a Creator project
+
+1. Install **Cocos Dashboard**, then install a **Cocos Creator 3.x** editor through it. This repository does not pin a particular 3.x patch version.
+2. In Dashboard, choose **New Project**, select a basic **2D** template, and create a project in a separate directory. If you already have a Creator 3.x project, open that instead.
+3. Open the project in Creator. The project created by Creator supplies the scene, project settings, and asset metadata that this repository does not include.
+
+Menu labels can vary slightly with the editor version and language.
+
+### 2. Import the frontend scripts
+
+Copy **everything inside** `client/minigame/assets/scripts/` into the Creator project's `assets/scripts/`. You can use Finder / File Explorer or run this command from the repository root:
+
+```sh
+rsync -rc --exclude='*.meta' client/minigame/assets/scripts/ /path/to/creator-project/assets/scripts/
+```
+
+Replace the destination with your actual Creator project path; create its `assets/scripts/` folder first if needed. On Windows without `rsync`, use File Explorer to merge the folders. The result should be:
+
+```text
+<creator-project>/assets/scripts/
+├── PlayScreen.ts       UI entry component; creates the interface at runtime
+├── api.ts              HTTP API requests via fetch or wx.request
+├── market-screen.ts    Session, market, portfolio, and trade state
+├── market-stream.ts    Browser and WeChat WebSocket transport
+└── view.ts             Quote, chart, and message helpers
+```
+
+Import all five scripts as regular files, not symlinks, and leave the Node test files out of Creator. Keep existing `.meta` files for the current scripts so component references remain valid. If you imported the old shop client, back up your changes and remove its obsolete `menu.ts` and `locale/` from Creator; the copy command does not delete them. Wait for imports and compilation to finish; resolve any errors in the **Console** before proceeding.
+
+#### Alternative: import with hard links
+
+For local development, you can **hard-link the script files** instead of copying them. Hard links are not symbolic links (`ln -s`): both paths refer to the same underlying file, while Creator sees a regular file. The repository and Creator project must be on the **same filesystem/volume**, with hard-link support. Directories themselves are not hard-linked.
+
+Close Creator first. From the repository root, replace `/path/to/creator-project` with your actual project path and run:
+
+```sh
+mkdir -p "/path/to/creator-project/assets/scripts"
+ln client/minigame/assets/scripts/PlayScreen.ts client/minigame/assets/scripts/api.ts client/minigame/assets/scripts/market-screen.ts client/minigame/assets/scripts/market-stream.ts client/minigame/assets/scripts/view.ts "/path/to/creator-project/assets/scripts/"
+```
+
+These macOS/Linux commands do **not overwrite existing files**. For an already imported project, back up its scripts and deliberately remove only the corresponding destination `.ts` files before linking; preserve every `.meta` file. Never use `ln -f` to overwrite work blindly. Reopen Creator and wait for asset import. On Windows, use file hard links such as `mklink /H` with the same constraints, or use the copy method above.
+
+Important limitations:
+
+- In-place edits through either path affect both projects. This is shared file storage, **not a one-way sync**.
+- Editor atomic saves, Git operations, or copy tools can replace a file and break the link. After such operations, verify and recreate links as needed; do not assume permanent synchronization.
+- Link only source `.ts` files. Creator owns its `.meta` files; keep them local to the Creator project.
+- New source files need new hard links. Saving a copy of the Creator project does not automatically preserve this relationship.
+- To return to ordinary copies, back up any edits, remove only the linked destination script files, then run the copy command above. Copying directly over a still-linked file may modify the repository source.
+
+On macOS/Linux, verify a pair with `ls -li`:
+
+```sh
+ls -li client/minigame/assets/scripts/PlayScreen.ts "/path/to/creator-project/assets/scripts/PlayScreen.ts"
+```
+
+On the same filesystem, both paths should show the same inode number and a link count of at least two. This verifies the filesystem link, not Creator compatibility; check imports and preview in your editor.
+
+### 3. Create the scene and attach `PlayScreen`
+
+1. Create or open a scene in Creator, then save it—for example as `assets/scenes/Main.scene` in your Creator project.
+2. In the **Hierarchy**, use the create-node menu to add a **UI → Canvas** if the scene does not already contain one. Keep its UI camera and make sure the Canvas is active.
+3. Select **Canvas**. In the **Inspector**, choose **Add Component**, search for `PlayScreen`, and add it. The component can also live on a child node under Canvas; the UI still centers on Canvas. Add only one instance.
+4. In the `PlayScreen` component, set **Api Base Url** to `http://127.0.0.1:5000` for local browser preview.
+5. The component generates its own interface. You do not need to assign labels or inputs in the Inspector or manually create buttons or prefabs.
+6. Configure a portrait design resolution in the project's **Project Settings** (for example **390 × 780**, the UI design size), and use a portrait preview window.
+7. Save the scene. The interface is generated in `start()`, so it appears when running the scene, not as a prebuilt layout in the scene editor.
+
+### 4. Connect to the API and preview
+
+1. Start `MarketEra.Api` using the API quick-start command above and leave it running.
+2. With your scene open, use Creator's **Preview / Play** control to launch browser preview.
+3. Preview starts on the `MarketEra` home screen. Open **浏览交易市场** (browse market) or **进入交易市场** (enter market) to see the quote list. Tap **粮食** (grain), **布匹** (cloth), or **铁料** (iron) to open its details, where daily candlesticks, hourly intraday charts, and five-level depth are available even without signing in.
+4. Enter **用户名** (username) and **密码** (password), then click **创建账号** (create account) or **登录** (sign in). The client remembers the token for that API URL when local storage is available and validates it on startup.
+5. After signing in, open the commodity details from the market list, choose buy or sell, and enter a limit price in gold and a quantity. Click **核对订单** (review order), then **确认下单** (place order). Check your active orders, holdings, and fills; use **撤单** (cancel) to cancel an unfilled remainder. **刷新** (refresh) fetches data but does not advance time.
+
+The UI uses Simplified Chinese with no language switcher. Guests poll about every 15 seconds. Signed-in clients connect to `/market/stream` using browser `WebSocket` or WeChat `wx.connectSocket`. The first text message is `{"token":"TOKEN"}`. The server sends an initial snapshot and publishes updates on each game hour and on successful order placement or cancellation. Snapshots have the same `{hour,quotes,serverTime,phase,revision}` shape as `GET /market`. `serverTime` is Unix milliseconds; `revision` is process-local and resets on restart. If push is unavailable, the client polls and attempts to reconnect while signed in.
+
+For device testing, use an API address reachable from the device—`127.0.0.1` refers to the device itself. A LAN API must listen on a reachable interface and be allowed through the host firewall. For WeChat release, use HTTPS instead of a local HTTP URL.
+
+### 5. Build for WeChat Mini Games
+
+1. Install **WeChat Developer Tools** and obtain your Mini Game AppID.
+2. Change `PlayScreen`'s **Api Base Url** to your allowed HTTPS API domain and save the scene.
+3. Open Creator's **Project → Build** panel, create a build task for **WeChat Mini Game**, include your scene, and select it as the start scene. Set the AppID and portrait orientation in the platform settings.
+4. Build, then import the generated platform output directory into WeChat Developer Tools—not this repository's `client/minigame/` source directory. Use the output location shown by Creator rather than assuming a fixed path.
+5. Configure the HTTPS request domain and WSS socket domain in the WeChat Mini Game console. Test username/password sign-in, API requests, and push/reconnect in Developer Tools, then verify on a real device. The client uses `wx.request` for HTTP; it does not use `wx.login()`.
+
+See [WeChat and public deployment](#wechat-and-public-deployment) for persistence and security prerequisites; a successful build does not make the development API safe to expose.
+
+### Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Dashboard cannot open `client/minigame/` | Create a separate Creator project and copy the scripts into it; this is a source-only directory |
+| `PlayScreen` missing from Add Component or module-not-found errors | Copy all five scripts, including `market-stream.ts`; check the Console, restart Creator, wait for reimport, and launch a new preview. Browser refresh alone does not rescan scripts |
+| Blank scene / no buttons | Open the correct scene; ensure one enabled `PlayScreen` is on an active Canvas with a UI camera; run preview because UI is generated at runtime |
+| Requests fail | Check `/market`, the component's API URL, server logs, and browser network errors; check HTTPS request-domain settings for WeChat |
+| Quotes poll but do not update by push after sign-in | Check the WebSocket connection to `/market/stream`, proxy upgrade forwarding, and the WeChat WSS socket domain |
+| Device cannot reach `127.0.0.1` | Use a device-reachable server address, not the phone's loopback address |
+| Asked to sign in again after an API restart | Tokens are in-memory. Sign in with the same credentials; if the account is missing, check the configured snapshot location and permissions |
+
+See the [client setup guide](client/minigame/README.md) for client-specific notes.
+
+## Configuration and persistence
+
+ASP.NET Core environment variables use `__` in place of `:`:
+
+| Setting | Environment variable | Default / purpose |
+| --- | --- | --- |
+| `Trading:TimeZone` | `Trading__TimeZone` | `Asia/Shanghai`; server clock zone |
+| `Trading:SnapshotPath` | `Trading__SnapshotPath` | `App_Data/trading-world.json` under the API content root |
+| `ConnectionStrings:Postgres` | `ConnectionStrings__Postgres` | Optional PostgreSQL snapshot storage instead of the local file |
+
+The server advances one game hour per minute from 08:01 through 22:00, then one per 25 minutes from 22:25 through 08:00, in the configured time zone. There is no public manual advance. The world does not advance while the process is offline; it resumes at the next scheduled slot without catching up.
+
+For example, after creating a PostgreSQL database and configuring its user:
+
+```sh
+ConnectionStrings__Postgres='Host=localhost;Port=5432;Database=marketera;Username=marketera;Password=YOUR_PASSWORD' \
+dotnet run --project src/MarketEra.Api --no-launch-profile --urls http://127.0.0.1:5000
+```
+
+Replace `YOUR_PASSWORD` with your local credential; do not commit it. The order book can load snapshots from the earlier instant-trading version. Trading snapshots are separate from the older shop-world snapshots (a separate row in PostgreSQL), which are left untouched. Account credentials, portfolios, fills, and active orders persist, but session tokens live in process memory. Sign in again after expiry or an API restart.
+
+### WeChat and public deployment
+
+- Run only **one active API instance per world/snapshot**, even with PostgreSQL. Do not have multiple replicas serve the same world.
+- Use HTTPS for requests and WSS for push in public deployments. Configure the reverse proxy to forward WebSocket upgrades for `/market/stream`. For WeChat, allowlist both the request and socket domains and test on a real device.
+- The AppID is for the platform build. The trading client uses username/password with the API, not WeChat identity credentials.
+- A successful build is not a production-readiness check. Before exposing the API, review authentication, rate limiting, CORS, and snapshot access and backups. Do not expose the legacy development routes.
+
+## Simulations and tests
+
+To run a legacy shop-economy scenario without starting the API:
+
+```sh
+dotnet run --project src/MarketEra.Sim -- scenarios/baseline.json
+```
+
+Other validation scenarios include `cold-start.json`, `hoard.json`, `risk.json`, and `distress.json`. The runner prints daily mint/burn flows, market and distress metrics, faucet/sink ratios, and conservation differences. A zero exit code means the runner completed, not that every economic acceptance criterion passed; see the [historical simulation criteria](docs/economy/simulation.md), which do not apply to the trading reset.
+
+```sh
+# Backend and economic tests
+dotnet test MarketEra.sln
+
+# Client script tests (no npm dependencies required)
+npm --prefix client/minigame test
+```
+
+Node tests cover client logic, not live Creator or WeChat behavior. Verify those platforms and PostgreSQL against your deployment separately.
+
+## Further reading
+
+- [User requirements](docs/user-rq.md) (sole requirements source)
+- [Trading reference](docs/trading.md): market rules, HTTP API, WebSocket push, clock, and storage
+- [Documentation index](docs/README.md): current references and historical specifications

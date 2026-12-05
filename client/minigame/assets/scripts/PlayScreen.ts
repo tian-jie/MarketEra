@@ -1,557 +1,748 @@
-import {
-  _decorator,
-  Button,
-  Canvas,
-  Color,
-  Component,
-  EditBox,
-  Graphics,
-  Label,
-  Layers,
-  Mask,
-  Node,
-  ScrollView,
-  sys,
-  UITransform,
-} from "cc";
-import {
-  advanceWorld,
-  buildAcceptNpcContractBody,
-  createDevSession,
-  createGuild,
-  createPlayer,
-  devPlayerStorageKey,
-  getLeaderboardAssets,
-  getLeaderboardReputation,
-  getLedger,
-  getMarket,
-  getOpsDaily,
-  getPlayer,
-  getWorld,
-  isWeChatGame,
-  joinGuild,
-  postAction,
-  postGuildMessage,
-  signInWithWeChat,
-} from "./api.ts";
-import { setLocale, t } from "./locale/index.ts";
-import {
-  type MenuCategory,
-  buttonsForLevel,
-} from "./menu.ts";
-import {
-  formatActionStatus,
-  formatBoard,
-  formatOpsDailyAppend,
-  ticksUntilDayEnd,
-  type BoardLedgerLine,
-  type BoardMarketCategory,
-  type BoardPlayer,
-} from "./view.ts";
+import { _decorator, Button, Canvas, Color, Component, EditBox, Graphics, Label, Layers, Mask, Node, screen, ScrollView, sys, UITransform, view } from "cc";
+import { categories, createApi, type Category, type MarketChart, type PortfolioTrade, type Quote, type Side, type Order, type TradePage } from "./api.ts";
+import { MarketScreen } from "./market-screen.ts";
+import { createMarketStream } from "./market-stream.ts";
+import { GameNavigation, categoryName, dailyChart, depthRows, errorMessage, estimateHolding, formatAverageCost, formatGameHour, formatHourOfDay, formatMoney, formatSignedMoney, formatSignedPercent, intradayChart, orderStatusName, phaseName, quoteFor, sideName, type ChartTab } from "./view.ts";
 
 const { ccclass, property } = _decorator;
+const W = 390;
+const H = 780;
+const ink = new Color(55, 30, 24);
+const muted = new Color(103, 65, 51);
+const accent = new Color(153, 43, 19);
+const pale = new Color(255, 224, 206);
+const surface = new Color(255, 241, 230);
+const paper = new Color(255, 250, 245);
+const white = new Color(255, 255, 255);
+const header = new Color(101, 29, 18);
+const inputBorder = new Color(156, 96, 75);
+const warning = new Color(146, 30, 36);
+const positive = new Color(39, 99, 66);
+const candleColor = { up: new Color(166, 43, 38), down: positive, flat: muted };
+const money = (fen: number | null | undefined) => fen == null ? "—" : formatMoney(fen);
+const pnlColor = (value: number | null) => value == null || value === 0 ? muted : value > 0 ? positive : warning;
 
 @ccclass("PlayScreen")
 export class PlayScreen extends Component {
-  @property(Label) statusLabel: Label | null = null;
-  @property(EditBox) baseUrlBox: EditBox | null = null;
-  @property(EditBox) tokenBox: EditBox | null = null;
-  @property(EditBox) playerIdBox: EditBox | null = null;
   @property apiBaseUrl = "http://127.0.0.1:5000";
 
-  private baseUrl = "";
-  private token = "";
-  private playerId = "";
-  private signingIn = false;
-  private loginIdInput: EditBox | null = null;
-  private uiRoot: Node = null!;
-  private layoutRoot: Node | null = null;
-  private boardLabel: Label | null = null;
-  private boardScroll: ScrollView | null = null;
-  private boardText = "";
-  private menuLevel: MenuCategory | "root" = "root";
+  private screen!: MarketScreen;
+  private canvas?: Canvas;
+  private root!: Node;
+  private signedIn = false;
+  private navigation = new GameNavigation();
+  private depthCategory: Category = "grain";
+  private chartTab: ChartTab = "daily";
+  private orderInputs?: { price: EditBox; quantity: EditBox };
+  private priceDraft = "";
+  private quantityDraft = "";
+  private updateUi: () => void = () => {};
+
+  private shownOrder: Order | null = null;
 
   start() {
-    this.node.layer = Layers.Enum.UI_2D;
-    this.ensureUi();
-    this.wireButtons();
-    this.uiRoot.on(Node.EventType.SIZE_CHANGED, this.resizeUi, this);
-    this.readInputs();
-    if (isWeChatGame() || this.savedPlayerId()) void this.login();
-    else void this.refreshBoard();
-    console.log("[PlayScreen] UI ready");
-    console.log(`[PlayScreen] canvas root: ${this.uiRoot.name}, layer: ${this.uiRoot.layer}`);
+    for (let node: Node | null = this.node; node; node = node.parent) {
+      const canvas = node.getComponent(Canvas);
+      if (canvas) {
+        this.canvas = canvas;
+        break;
+      }
+    }
+    if (!this.canvas) {
+      console.error("[PlayScreen] Attach this component to a Canvas or one of its descendants.");
+      return;
+    }
+
+    this.screen = new MarketScreen(createApi(this.apiBaseUrl), {
+      getItem: (key) => sys.localStorage.getItem(key),
+      setItem: (key, value) => sys.localStorage.setItem(key, value),
+      removeItem: (key) => sys.localStorage.removeItem(key),
+    }, this.apiBaseUrl, () => {
+      if (!this.isValid || !this.root?.isValid) return;
+      if (this.signedIn !== !!this.screen.account) this.build();
+      else this.updateUi();
+    }, createMarketStream(this.apiBaseUrl));
+    this.build();
+    view.on("canvas-resize", this.fit, this);
+    view.on("design-resolution-changed", this.fit, this);
+    void this.screen.start();
+    this.schedule(this.poll, 15);
   }
 
   onDestroy() {
-    this.uiRoot?.off(Node.EventType.SIZE_CHANGED, this.resizeUi, this);
+    view.off("canvas-resize", this.fit, this);
+    view.off("design-resolution-changed", this.fit, this);
+    this.unschedule(this.poll);
+    this.screen?.dispose();
+    if (this.root?.isValid) this.root.destroy();
   }
 
-  private getCanvasRoot(): Node {
-    let cur: Node | null = this.node;
-    while (cur) {
-      if (cur.getComponent(Canvas)) return cur;
-      cur = cur.parent;
-    }
-    const scene = this.node.scene;
-    const named = scene?.getChildByName("Canvas");
-    if (named) return named;
-    return this.node;
+  private poll() { void this.screen.poll(); }
+
+  private fit() {
+    if (!this.root?.isValid) return;
+    const { width, height } = screen.windowSize;
+    const units = view.getScaleY();
+    if (width <= 0 || height <= 0 || units <= 0) return;
+    // The screen-aligned Canvas camera measures its orthographic height in these units.
+    const scale = Math.min(width / W, height / H) / units;
+    this.root.setScale(scale, scale, 1);
   }
 
-  private applyUi2DLayer(node: Node) {
-    node.layer = Layers.Enum.UI_2D;
-  }
-
-  private resizeUi() {
-    const status = this.statusLabel?.string;
-    this.ensureUi();
-    this.wireButtons();
-    if (status) this.setStatus(status);
-  }
-
-  private styleLabel(label: Label, text: string, fontSize: number) {
-    label.string = text;
-    label.fontSize = fontSize;
-    label.lineHeight = fontSize + 6;
-    label.useSystemFont = true;
-    label.color = new Color(28, 42, 39, 255);
-    label.overflow = Label.Overflow.CLAMP;
-    label.horizontalAlign = Label.HorizontalAlign.LEFT;
-    label.verticalAlign = Label.VerticalAlign.CENTER;
-  }
-
-  private uiNode(parent: Node, name: string, width: number, height: number, x = 0, y = 0) {
+  // Coordinates use the top-left of the design surface (or the parent box).
+  private box(parent: Node, name: string, x: number, y: number, w: number, h: number, color?: Color) {
+    const size = parent.getComponent(UITransform)!.contentSize;
     const node = new Node(name);
-    this.applyUi2DLayer(node);
-    node.addComponent(UITransform)!.setContentSize(width, height);
-    node.setPosition(x, y, 0);
+    node.layer = Layers.Enum.UI_2D;
+    node.addComponent(UITransform).setContentSize(w, h);
+    node.setPosition(x + (w - size.width) / 2, (size.height - h) / 2 - y, 0);
     parent.addChild(node);
+    if (color) {
+      const g = node.addComponent(Graphics);
+      g.fillColor = color;
+      g.roundRect(-w / 2, -h / 2, w, h, 8);
+      g.fill();
+    }
     return node;
   }
 
-  private fill(node: Node, color: Color, radius = 0) {
-    const { width, height } = node.getComponent(UITransform)!.contentSize;
-    const graphics = node.addComponent(Graphics)!;
-    graphics.fillColor = color;
-    graphics.roundRect(-width / 2, -height / 2, width, height, radius);
-    graphics.fill();
-  }
-
-  private ensureUi() {
-    this.uiRoot = this.getCanvasRoot();
-    const loginDraft = this.loginIdInput?.string;
-    this.loginIdInput = null;
-    this.layoutRoot?.removeFromParent();
-    this.layoutRoot?.destroy();
-
-    const canvasSize = this.uiRoot.getComponent(UITransform)?.contentSize;
-    const canvasWidth = canvasSize?.width || 390;
-    const canvasHeight = canvasSize?.height || 844;
-    const scale = Math.min(canvasWidth / 390, canvasHeight / 620);
-    const width = Math.min(460, canvasWidth / scale);
-    const height = canvasHeight / scale;
-    const root = this.uiNode(this.uiRoot, "MobileLayout", width, height);
-    root.setScale(scale, scale, 1);
-    this.layoutRoot = root;
-    this.fill(root, new Color(232, 239, 234, 255));
-
-    const inset = 16;
-    const top = height / 2 - 52;
-    const bottom = -height / 2 + 32;
-    const innerWidth = width - inset * 2;
-    const gap = 8;
-    const buttonHeight = 54;
-    const buttonWidth = (innerWidth - gap) / 2;
-    const buttons = buttonsForLevel(this.menuLevel).filter(({ name }) => name !== "BtnNewPlayer" || !isWeChatGame());
-    const rows = Math.ceil(buttons.length / 2);
-    const actionsTop = bottom + rows * buttonHeight + (rows - 1) * gap;
-    const showLoginInput = this.menuLevel === "shop" && !isWeChatGame() && !this.playerIdBox;
-    const bodyTop = top - 108;
-    const boardTop = bodyTop - (showLoginInput ? 54 : 0);
-    const boardBottom = actionsTop + 16;
-
-    const header = this.uiNode(root, "Header", width, 148, 0, height / 2 - 74);
-    this.fill(header, new Color(24, 58, 51, 255));
-    const title = this.uiNode(root, "Title", innerWidth, 36, 0, top - 18).addComponent(Label)!;
-    this.styleLabel(title, "MarketEra", 28);
-    title.isBold = true;
-    title.color = new Color(250, 249, 240, 255);
-
-    const status = this.uiNode(root, "StatusLabel", innerWidth, 44, 0, top - 62).addComponent(Label)!;
-    this.styleLabel(status, "", 14);
-    status.enableWrapText = true;
-    status.color = new Color(218, 234, 221, 255);
-    this.statusLabel = status;
-
-    if (showLoginInput) {
-      const inputNode = this.uiNode(root, "LoginPlayerId", innerWidth, 46, 0, bodyTop - 23);
-      const inputBackground = this.uiNode(inputNode, "Background", innerWidth, 46);
-      this.fill(inputBackground, new Color(253, 252, 246, 255), 8);
-      const input = inputNode.addComponent(EditBox)!;
-      input.inputMode = EditBox.InputMode.SINGLE_LINE;
-      input.maxLength = 128;
-      const text = this.uiNode(inputNode, "Text", innerWidth - 24, 42).addComponent(Label)!;
-      this.styleLabel(text, "", 16);
-      const placeholder = this.uiNode(inputNode, "Placeholder", innerWidth - 24, 42).addComponent(Label)!;
-      this.styleLabel(placeholder, t("auth.playerId"), 16);
-      placeholder.color = new Color(73, 91, 85, 255);
-      input.textLabel = text;
-      input.placeholderLabel = placeholder;
-      input.string = loginDraft ?? (this.playerId || this.savedPlayerId());
-      this.loginIdInput = input;
-    }
-
-    const boardHeight = boardTop - boardBottom;
-    const board = this.uiNode(root, "Board", innerWidth, boardHeight, 0, (boardTop + boardBottom) / 2);
-    this.fill(board, new Color(253, 252, 246, 255), 8);
-    const scroll = board.addComponent(ScrollView)!;
-    scroll.horizontal = false;
-    const viewport = this.uiNode(board, "View", innerWidth - 24, boardHeight - 24);
-    viewport.addComponent(Mask)!;
-    const content = this.uiNode(viewport, "Content", innerWidth - 24, boardHeight - 24);
-    content.getComponent(UITransform)!.setAnchorPoint(0.5, 1);
-    content.setPosition(0, (boardHeight - 24) / 2, 0);
-    scroll.content = content;
-    this.boardScroll = scroll;
-    const boardNode = this.uiNode(content, "BoardLabel", innerWidth - 24, 22);
-    boardNode.getComponent(UITransform)!.setAnchorPoint(0.5, 1);
-    this.boardLabel = boardNode.addComponent(Label)!;
-    this.styleLabel(this.boardLabel, "", 16);
-    this.boardLabel.overflow = Label.Overflow.RESIZE_HEIGHT;
-    this.boardLabel.enableWrapText = true;
-    this.boardLabel.verticalAlign = Label.VerticalAlign.TOP;
-    this.setBoard(this.boardText);
-
-    for (const [index, { name, key }] of buttons.entries()) {
-      const x = (index % 2 === 0 ? -1 : 1) * (buttonWidth + gap) / 2;
-      const y = actionsTop - buttonHeight / 2 - Math.floor(index / 2) * (buttonHeight + gap);
-      const buttonNode = this.uiNode(root, name, buttonWidth, buttonHeight, x, y);
-      const secondary = name === "BtnBack" || name.startsWith("BtnLang");
-      this.fill(buttonNode, secondary ? new Color(207, 223, 212, 255) : new Color(33, 91, 77, 255), 8);
-      const caption = this.uiNode(buttonNode, "Caption", buttonWidth - 20, buttonHeight - 8);
-      const label = caption.addComponent(Label)!;
-      this.styleLabel(label, t(name === "BtnDevLogin" ? (isWeChatGame() ? "auth.wechat" : "auth.login") : key), 15);
-      label.enableWrapText = true;
-      label.horizontalAlign = Label.HorizontalAlign.CENTER;
-      if (!secondary) label.color = new Color(255, 255, 250, 255);
-      const button = buttonNode.addComponent(Button)!;
-      button.target = buttonNode;
-      button.transition = Button.Transition.SCALE;
-      button.zoomScale = 0.97;
-    }
-  }
-
-  private rebuildUi() {
-    this.ensureUi();
-    this.wireButtons();
-    void this.refreshBoard();
-  }
-
-  private goRoot() {
-    this.menuLevel = "root";
-    this.rebuildUi();
-  }
-
-  private openCategory(category: MenuCategory) {
-    this.menuLevel = category;
-    this.rebuildUi();
-  }
-
-  private wireButtons() {
-    const map: Record<string, () => void> = {
-      BtnLangZh: () => {
-        setLocale("zh-CN");
-        this.rebuildUi();
-      },
-      BtnLangEn: () => {
-        setLocale("en-US");
-        this.rebuildUi();
-      },
-      BtnBack: () => this.goRoot(),
-      BtnCatShop: () => this.openCategory("shop"),
-      BtnCatTrade: () => this.openCategory("trade"),
-      BtnCatProduce: () => this.openCategory("produce"),
-      BtnCatFinance: () => this.openCategory("finance"),
-      BtnCatGuild: () => this.openCategory("guild"),
-      BtnCatWorld: () => this.openCategory("world"),
-      BtnDevLogin: () => this.login(),
-      BtnRefreshPlayer: () => this.refreshPlayer(),
-      BtnLedger: () => this.refreshPlayer(),
-      BtnBuyNpc: () => this.act({ type: "buyFromNpc", category: "grain", quantity: 1 }),
-      BtnSellNpc: () => this.act({ type: "sellToNpc", category: "grain", quantity: 1 }),
-      BtnPlaceBuy: () =>
-        this.act({
-          type: "placeOrder",
-          region: "main",
-          side: "buy",
-          category: "grain",
-          limitPriceFen: 10_000,
-          quantity: 1,
-        }),
-      BtnPlaceSell: () =>
-        this.act({
-          type: "placeOrder",
-          region: "main",
-          side: "sell",
-          category: "grain",
-          limitPriceFen: 10_000,
-          quantity: 1,
-        }),
-      BtnAcceptContract: () => this.act(buildAcceptNpcContractBody("grain", 1)),
-      BtnCompleteContract: () => this.act({ type: "completeNpcContract", category: "grain", quantity: 1 }),
-      BtnCraft: () => this.act({ type: "processCraft", runs: 1 }),
-      BtnTrain: () => this.act({ type: "trainSkill", skill: "commerce", destinationLevel: 1 }),
-      BtnMarket: () => this.refreshPlayer(),
-      BtnCreateGuild: () => this.createGuildFlow(),
-      BtnJoinGuild: () => this.joinGuildFlow(),
-      BtnGuildMsg: () => this.guildMessage(),
-      BtnGuildDonate: () => this.act({ type: "guildDonate", amountFen: 1000 }),
-      BtnGuildBorrow: () => this.act({ type: "guildBorrow", amountFen: 1000 }),
-      BtnGuildRepay: () => this.act({ type: "guildRepay", principalAmountFen: 500, interestAmountFen: 0 }),
-      BtnInstallment: () => this.act({ type: "setInstallment", dailyAmountFen: 5000 }),
-      BtnDrawLoan: () => this.act({ type: "drawLoan", amount: 10_000 }),
-      BtnRepayLoan: () => this.act({ type: "repayLoan", principalAmount: 1000, interestAmount: 0 }),
-      BtnInsurance: () => this.act({ type: "buyInsurance", riskType: "inventoryMarkdown" }),
-      BtnInvest: () => this.act({ type: "invest", principalFen: 1000 }),
-      BtnAssetsBoard: () => this.leaderboards(true),
-      BtnRepBoard: () => this.leaderboards(false),
-      BtnAdvanceTick: () => this.advance(),
-      BtnSettleDay: () => this.settleDay(),
-      BtnOpsDaily: () => this.opsDaily(),
-      BtnNewPlayer: () => this.newPlayer(),
-    };
-
-    for (const [name, handler] of Object.entries(map)) {
-      const child = this.layoutRoot?.getChildByName(name);
-      if (!child?.getComponent(Button)) continue;
-      child.on(Button.EventType.CLICK, handler, this);
-    }
-  }
-
-  private readInputs() {
-    this.baseUrl = this.baseUrlBox?.string.trim() || this.apiBaseUrl.trim();
-    if (isWeChatGame()) return;
-    if (this.tokenBox?.string) this.token = this.tokenBox.string;
-    if (this.playerIdBox?.string) this.playerId = this.playerIdBox.string;
-  }
-
-  private savedPlayerId() {
-    try {
-      return sys.localStorage.getItem(devPlayerStorageKey(this.baseUrl)) ?? "";
-    } catch {
-      return "";
-    }
-  }
-
-  private rememberPlayerId(playerId: string) {
-    try {
-      sys.localStorage.setItem(devPlayerStorageKey(this.baseUrl), playerId);
-    } catch {
-      return;
-    }
-  }
-
-  private setStatus(text: string) {
-    if (this.statusLabel) this.statusLabel.string = text;
-  }
-
-  private setBoard(text: string) {
-    this.boardText = text;
-    const label = this.boardLabel;
-    const scroll = this.boardScroll;
-    const content = scroll?.content?.getComponent(UITransform);
-    const viewport = scroll?.content?.parent?.getComponent(UITransform);
-    if (!label || !scroll || !content || !viewport) return;
+  private label(parent: Node, text: string, x: number, y: number, w: number, h: number, size = 15, color = ink) {
+    const label = this.box(parent, "Label", x, y, w, h).addComponent(Label);
     label.string = text;
-    label.updateRenderData(true);
-    const labelSize = label.node.getComponent(UITransform)!.contentSize;
-    content.setContentSize(labelSize.width, Math.max(viewport.contentSize.height, labelSize.height));
-    scroll.scrollToTop();
+    label.fontSize = size;
+    label.lineHeight = size + 4;
+    label.color = color;
+    label.overflow = Label.Overflow.CLAMP;
+    label.horizontalAlign = Label.HorizontalAlign.LEFT;
+    label.verticalAlign = Label.VerticalAlign.CENTER;
+    label.enableWrapText = false;
+    return label;
   }
 
-  private isLoggedIn(): boolean {
-    return Boolean(this.token && this.playerId);
+  private button(text: string, x: number, y: number, w: number, h: number, action: () => void, primary = false) {
+    const node = this.box(this.root, text, x, y, w, h, primary ? accent : pale);
+    const label = this.label(node, text, 2, 0, w - 4, h, 15, primary ? white : accent);
+    label.horizontalAlign = Label.HorizontalAlign.CENTER;
+    const button = node.addComponent(Button);
+    button.target = node;
+    button.transition = Button.Transition.SCALE;
+    button.zoomScale = 0.96;
+    node.on(Button.EventType.CLICK, action, this);
+    return { button, label };
   }
 
-  private async refreshBoard() {
-    this.readInputs();
-    if (!this.isLoggedIn()) {
-      this.setBoard(t(isWeChatGame() ? "auth.wechat" : "auth.signedOut"));
-      return;
+  private input(placeholder: string, x: number, y: number, w: number, mode: EditBox["inputMode"], secret = false) {
+    const h = 44;
+    const node = this.box(this.root, placeholder, x, y, w, h, white);
+    const outline = node.getComponent(Graphics)!;
+    outline.strokeColor = inputBorder;
+    outline.lineWidth = 1.5;
+    outline.roundRect(1 - w / 2, 1 - h / 2, w - 2, h - 2, 7);
+    outline.stroke();
+    const edit = node.addComponent(EditBox);
+    edit.inputMode = mode;
+    edit.maxLength = -1;
+    if (secret) edit.inputFlag = EditBox.InputFlag.PASSWORD;
+    edit.textLabel = this.label(node, "", 10, 0, w - 20, h, 16);
+    edit.placeholderLabel = this.label(node, placeholder, 10, 0, w - 20, h, 16, muted);
+    edit.placeholder = placeholder;
+    return edit;
+  }
+
+  private openPortfolio() {
+    if (!this.navigation.openPortfolio(!!this.screen.account)) return;
+    this.build();
+    void this.screen.refreshAccountData();
+    void this.screen.refreshTradeHistory();
+  }
+
+  private build() {
+    if (!this.screen.account || !this.signedIn) {
+      this.priceDraft = this.quantityDraft = "";
+      this.shownOrder = null;
+    } else if (this.orderInputs) {
+      this.priceDraft = this.orderInputs.price.string;
+      this.quantityDraft = this.orderInputs.quantity.string;
     }
-    try {
-      const [world, playerRaw, marketRaw, ledgerRaw] = await Promise.all([
-        getWorld(this.baseUrl, this.token),
-        getPlayer(this.baseUrl, this.token, this.playerId),
-        getMarket(this.baseUrl, this.token, "main"),
-        getLedger(this.baseUrl, this.token, this.playerId),
-      ]);
-      const player = playerRaw as BoardPlayer & { cashFen: number };
-      const market = marketRaw as { categories?: BoardMarketCategory[] };
-      const ledger = ledgerRaw as BoardLedgerLine[];
-      this.setBoard(
-        formatBoard(t, {
-          loggedIn: true,
-          world,
-          player,
-          marketCategories: market.categories ?? [],
-          ledger,
-        }),
-      );
-    } catch (err) {
-      this.setBoard(t("auth.refreshFailed"));
-      console.warn("[PlayScreen] refreshBoard failed", err);
+    this.orderInputs = undefined;
+    this.root?.removeFromParent();
+    this.root?.destroy();
+
+    this.signedIn = !!this.screen.account;
+    this.navigation.syncAccount(this.signedIn);
+    const { page } = this.navigation;
+    const host = this.canvas!.node;
+    const { width, height } = host.getComponent(UITransform)!;
+    this.root = this.box(host, "MarketEra", (width - W) / 2, (height - H) / 2, W, H, surface);
+    this.fit();
+    this.box(this.root, "Header", 0, 0, W, 76, header);
+    const title = page === "home" ? "MarketEra" : page === "market" ? "交易市场" : page === "depth" ? "五档盘口"
+      : page === "commodity" ? `${categoryName[this.screen.category]}详情` : page === "orders" ? "活动订单" : "我的持仓";
+    this.label(this.root, title, 16, 7, 172, 34, 26, white).isBold = true;
+    const clock = this.label(this.root, "", 16, 43, 172, 24, 14, pale);
+    clock.overflow = Label.Overflow.SHRINK;
+    if (page !== "home") {
+      const back = this.navigation.backPage;
+      const backLabel = back === "commodity" ? "返回商品" : back === "market" ? "返回市场" : "返回首页";
+      this.button(backLabel, 188, 16, 102, 44, () => {
+        if (page === "commodity") this.screen.editOrder();
+        this.navigation.back();
+        this.build();
+      });
     }
+    this.button("刷新", 298, 16, 76, 44, () => {
+      void this.screen.refresh(true);
+      if (page === "portfolio") void this.screen.refreshTradeHistory();
+    });
+
+    const updates = page === "home" ? this.buildHome()
+      : page === "portfolio" ? [this.buildPortfolioDetail(), this.buildTradeHistory()]
+      : page === "orders" ? [this.buildOrders()]
+      : page === "depth" ? [this.buildDepth()] : page === "commodity" ? this.buildCommodity() : this.buildMarket();
+    this.updateUi = () => {
+      const { market, marketError } = this.screen;
+      clock.string = market ? `${formatGameHour(market.hour)}${marketError ? " · 更新失败" : ""}`
+        : marketError ? "行情加载失败 · 可刷新" : "正在加载行情…";
+      for (const update of updates) update();
+    };
+    this.updateUi();
   }
 
-  private async cashAfterRefresh(): Promise<number> {
-    if (!this.isLoggedIn()) return 0;
-    const player = (await getPlayer(this.baseUrl, this.token, this.playerId)) as { cashFen: number };
-    return player.cashFen;
+  private buildHome() {
+    const entry = this.box(this.root, "Market entry", 12, 92, 366, 196, pale);
+    this.label(entry, "游戏首页", 12, 12, 342, 24, 15, muted).isBold = true;
+    this.label(entry, "交易市场", 12, 42, 342, 37, 28).isBold = true;
+    this.label(entry, "查看实时行情、日 K 线与当日分时。", 12, 86, 342, 26, 16);
+    const mark = this.box(entry, "Market mark", 275, 30, 68, 52).addComponent(Graphics);
+    mark.strokeColor = accent;
+    mark.lineWidth = 3;
+    mark.moveTo(-28, -14);
+    mark.lineTo(-12, 1);
+    mark.lineTo(1, -5);
+    mark.lineTo(26, 16);
+    mark.stroke();
+    this.button(this.signedIn ? "进入交易市场" : "浏览交易市场", 24, 226, 342, 48, () => {
+      this.navigation.openMarket();
+      this.build();
+    }, true);
+
+    if (!this.signedIn) return [this.buildSignIn()];
+    const updateAccount = this.buildPortfolioPreview(300, true);
+    this.button("我的持仓 · 成交记录", 24, 402, 342, 48, () => this.openPortfolio());
+    return [updateAccount];
   }
 
-  private async login() {
-    if (this.signingIn) return;
-    this.readInputs();
-    if (isWeChatGame()) {
-      await this.completeLogin(() => signInWithWeChat(this.baseUrl));
-    } else {
-      const input = this.loginIdInput ?? this.playerIdBox;
-      const playerId = input ? input.string.trim() : this.savedPlayerId() || this.playerId;
-      if (!playerId) {
-        this.setStatus(t("auth.playerId"));
-        return;
+  private buildMarket() {
+    if (this.signedIn) return [this.buildPortfolioPreview(86, false), this.buildQuotes(183)];
+    this.box(this.root, "Guest access", 12, 86, 366, 60, paper);
+    this.label(this.root, "游客可浏览行情与图表", 24, 92, 342, 22, 16).isBold = true;
+    const hint = this.label(this.root, "", 24, 116, 342, 22, 14, muted);
+    return [() => {
+      hint.string = this.screen.authError === "session_expired" ? "登录已失效，请返回首页重新登录。" : "如需交易，请返回首页登录或创建账号。";
+    }, this.buildQuotes(155)];
+  }
+
+  private buildCommodity() {
+    const summary = this.box(this.root, "Commodity quote", 12, 88, 366, 126, paper);
+    this.label(summary, "最新 / 参考价 · 金币 / 件", 12, 5, 224, 24, 14, muted);
+    const price = this.label(summary, "—", 12, 29, 210, 44, 29, accent);
+    price.isBold = true;
+    price.overflow = Label.Overflow.SHRINK;
+    const book = this.label(summary, "", 12, 76, 342, 23, 15);
+    const band = this.label(summary, "", 12, 99, 342, 21, 13, muted);
+    book.overflow = band.overflow = Label.Overflow.SHRINK;
+    this.button("五档盘口 ›", 254, 107, 112, 44, () => {
+      if (!this.navigation.openDepth()) return;
+      this.depthCategory = this.screen.category;
+      this.build();
+    });
+    const updateQuote = () => {
+      const { market, category } = this.screen;
+      const quote = quoteFor(market, category);
+      price.string = money(quote?.price);
+      book.string = `买一 ${money(quote?.bid)}    卖一 ${money(quote?.ask)}`;
+      band.string = `${market ? phaseName[market.phase] : "—"} · 涨跌停 ${money(quote?.lowerLimit)} – ${money(quote?.upperLimit)}`;
+    };
+    if (this.signedIn) return [updateQuote, this.buildOrderForm(224), this.buildChart(400)];
+    const hint = this.label(this.root, "", 24, 220, 342, 32, 14, muted);
+    return [updateQuote, () => {
+      hint.string = this.screen.authError === "session_expired" ? "登录已失效，请返回首页重新登录。" : "登录后可以在这里下单。";
+    }, this.buildChart(260)];
+  }
+
+  private buildSignIn() {
+    this.box(this.root, "Sign in", 12, 300, 366, 286, paper);
+    this.label(this.root, "登录或创建账号", 24, 308, 342, 32, 20).isBold = true;
+    this.label(this.root, "用户名", 24, 345, 342, 20, 14);
+    const username = this.input("输入用户名", 24, 367, 342, EditBox.InputMode.SINGLE_LINE);
+    this.label(this.root, "密码", 24, 415, 342, 20, 14);
+    const password = this.input("输入密码", 24, 437, 342, EditBox.InputMode.SINGLE_LINE, true);
+    const submit = (kind: "login" | "register") => void this.screen.authenticate(kind, {
+      username: username.string, password: password.string,
+    });
+    const login = this.button("登录", 24, 489, 104, 44, () => submit("login"), true);
+    const register = this.button("创建账号", 136, 489, 104, 44, () => submit("register"));
+    const retry = this.button("重试会话", 248, 489, 118, 44, () => void this.screen.restoreSession());
+    const status = this.label(this.root, "", 24, 539, 342, 38, 14, muted);
+    status.enableWrapText = true;
+    return () => {
+      const { authBusy, authError, canRetrySession } = this.screen;
+      login.button.interactable = register.button.interactable = !authBusy;
+      retry.button.node.active = canRetrySession;
+      status.color = authError ? warning : muted;
+      status.string = authBusy ? "正在验证账号…" : authError ? errorMessage(authError) : "登录后即可交易并查看持仓。";
+    };
+  }
+
+  private buildPortfolioPreview(top: number, onHome: boolean) {
+    this.box(this.root, "Account overview", 12, top, 366, 88, paper);
+    const name = this.label(this.root, "", 24, top + 5, 232, 22, 16);
+    name.isBold = true;
+    if (onHome) this.button("退出登录", 266, top + 7, 100, 44, () => this.screen.signOut());
+    else {
+      this.button("我的持仓", 266, top + 7, 100, 38, () => this.openPortfolio());
+      this.button("活动订单", 266, top + 47, 100, 36, () => {
+        if (!this.navigation.openOrders(this.signedIn)) return;
+        this.build();
+        void this.screen.refreshAccountData();
+      });
+    }
+    const cash = this.label(this.root, "", 24, top + 29, 232, 24, 15);
+    const holdings = this.label(this.root, "", 24, top + 55, onHome ? 342 : 232, 25, 14);
+    cash.overflow = holdings.overflow = Label.Overflow.SHRINK;
+    return () => {
+      const { account, portfolio, portfolioError } = this.screen;
+      name.string = account?.username ?? "";
+      cash.string = portfolio ? `可用 ${formatMoney(portfolio.availableCash)} / 余额 ${formatMoney(portfolio.cash)}` : "可用 — / 余额 —";
+      holdings.string = portfolioError ? "未能刷新持仓，请重试。" : portfolio
+        ? categories.map((category) => `${categoryName[category]} ${portfolio.holdings.find((item) => item.category === category)?.quantity ?? 0}`).join("    ")
+        : "正在加载持仓…";
+    };
+  }
+
+  private buildPortfolioDetail() {
+    this.label(this.root, "持仓概览", 16, 84, 105, 27, 21).isBold = true;
+    const cash = this.label(this.root, "", 124, 84, 250, 27, 15);
+    cash.horizontalAlign = Label.HorizontalAlign.RIGHT;
+    cash.overflow = Label.Overflow.SHRINK;
+    const note = this.label(this.root, "", 16, 114, 358, 26, 13, muted);
+    const cards = categories.map((_, i) => {
+      const card = this.box(this.root, "Holding", 12, 150 + 89 * i, 366, 84, paper);
+      const name = this.label(card, "", 12, 2, 160, 21, 17);
+      name.isBold = true;
+      const quantity = this.label(card, "", 181, 2, 173, 21);
+      const avg = this.label(card, "", 12, 23, 164, 19, 13);
+      const bid = this.label(card, "", 181, 23, 173, 19, 13);
+      const cost = this.label(card, "", 12, 42, 164, 19, 13);
+      const value = this.label(card, "", 181, 42, 173, 19, 13);
+      const pnl = this.label(card, "", 12, 61, 342, 21, 15);
+      pnl.isBold = true;
+      for (const label of [quantity, avg, bid, cost, value, pnl]) label.overflow = Label.Overflow.SHRINK;
+      return { card, name, quantity, avg, bid, cost, value, pnl };
+    });
+    return () => {
+      const { portfolio, portfolioError, market, marketError } = this.screen;
+      cash.string = portfolio ? `可用 ${formatMoney(portfolio.availableCash)} / 余额 ${formatMoney(portfolio.cash)}` : "可用 — / 余额 —";
+      const holdings = portfolio?.holdings.filter(({ quantity }) => quantity > 0) ?? [];
+      note.color = portfolioError ? warning : muted;
+      note.string = portfolioError ? (portfolio ? "持仓刷新失败，显示上次数据 · 可重试" : "持仓加载失败 · 点击刷新重试")
+        : !portfolio ? "正在加载持仓…" : holdings.length ? "金币 · 按买价估值，无买价时用最新或参考价" : "当前没有持仓，可前往市场买入商品。";
+      cards.forEach(({ card, name, quantity, avg, bid, cost, value, pnl }, i) => {
+        const holding = holdings[i];
+        card.active = !!holding;
+        if (!holding) return;
+        const current = estimateHolding(holding, marketError ? null : market);
+        name.string = categoryName[current.category];
+        quantity.string = `可用 ${current.availableQuantity} / 持仓 ${current.quantity} 件`;
+        avg.string = `平均成本 ${formatAverageCost(current.averageCost)}`;
+        bid.string = `当前买价 ${money(current.bid)}`;
+        cost.string = `总成本 ${money(current.totalCost)}`;
+        value.string = `估算市值 ${formatMoney(current.marketValue)}`;
+        const { unrealizedPnl, unrealizedPnlPercent } = current;
+        pnl.color = pnlColor(unrealizedPnl);
+        pnl.string = `未实现盈亏 ${formatSignedMoney(unrealizedPnl)}` +
+          (unrealizedPnlPercent == null ? "" : `  (${formatSignedPercent(unrealizedPnlPercent)})`);
+      });
+    };
+  }
+
+  private buildTradeHistory() {
+    const width = 342;
+    const height = 228;
+    const rowHeight = 86;
+    this.box(this.root, "Trade history", 12, 424, 366, 340, paper);
+    this.label(this.root, "成交记录 · 最新在前", 24, 431, width, 25, 17).isBold = true;
+    const status = this.label(this.root, "", 24, 457, width, 20, 13, muted);
+    const viewport = this.box(this.root, "Trade history viewport", 24, 480, width, height);
+    viewport.active = false;
+    viewport.addComponent(Mask);
+    const content = this.box(viewport, "Trade history content", 0, 0, width, height);
+    const scroll = viewport.addComponent(ScrollView);
+    scroll.horizontal = false;
+    scroll.elastic = false;
+    scroll.content = content;
+    viewport.active = true;
+    const previous = this.button("上一页", 24, 716, 88, 44, () => void this.screen.previousTradePage());
+    const next = this.button("下一页", 278, 716, 88, 44, () => void this.screen.nextTradePage());
+    const range = this.label(this.root, "", 118, 716, 154, 44, 13, muted);
+    range.horizontalAlign = Label.HorizontalAlign.CENTER;
+    let rendered: TradePage | null = null;
+    return () => {
+      const { tradeHistory, tradeHistoryBusy, tradeHistoryError, tradeHistoryOffset } = this.screen;
+      const count = tradeHistory?.trades.length ?? 0;
+      previous.button.interactable = !tradeHistoryBusy && tradeHistoryOffset > 0;
+      next.button.interactable = !tradeHistoryBusy && tradeHistory?.nextOffset != null;
+      range.string = count ? `第 ${tradeHistoryOffset + 1}–${tradeHistoryOffset + count} 笔` : "";
+      status.color = tradeHistoryError ? warning : muted;
+      status.string = tradeHistoryBusy ? "正在加载成交记录…" : tradeHistoryError
+        ? "成交记录加载失败 · 可刷新或重试翻页" : !count ? "暂无成交记录"
+        : count * rowHeight > height ? "上下滑动查看本页 · 金额单位：金币" : "金额单位：金币";
+      if (tradeHistory === rendered) return;
+      rendered = tradeHistory;
+      scroll.stopAutoScroll();
+      for (const row of [...content.children]) {
+        row.removeFromParent();
+        row.destroy();
       }
-      await this.completeLogin(async () => ({ playerId, token: await createDevSession(this.baseUrl, playerId) }));
+      content.getComponent(UITransform)!.setContentSize(width, Math.max(height, count * rowHeight));
+      scroll.scrollToTop();
+      tradeHistory?.trades.forEach((trade, i) => this.buildTradeRow(content, trade, i * rowHeight));
+    };
+  }
+
+  private buildTradeRow(parent: Node, trade: PortfolioTrade, y: number) {
+    const row = this.box(parent, "Trade", 0, y, 342, 82, white);
+    this.label(row, `${sideName[trade.side]}${categoryName[trade.category]}`, 8, 2, 99, 21, 15).isBold = true;
+    const time = this.label(row, `${formatGameHour(trade.hour)} · 小时 ${trade.hour}`, 111, 2, 223, 21, 12, muted);
+    time.horizontalAlign = Label.HorizontalAlign.RIGHT;
+    const quantity = this.label(row, `数量 ${trade.quantity} 件`, 8, 23, 154, 19, 13);
+    const price = this.label(row, `单价 ${formatMoney(trade.price)}`, 174, 23, 160, 19, 13);
+    const total = this.label(row, `成交额 ${formatMoney(trade.total)}`, 8, 42, 154, 19, 13);
+    const fee = this.label(row, `手续费 ${money(trade.fee)}`, 174, 42, 160, 19, 13);
+    for (const label of [time, quantity, price, total, fee]) label.overflow = Label.Overflow.SHRINK;
+    if (trade.side === "sell") {
+      this.label(row, `已实现盈亏 ${formatSignedMoney(trade.realizedPnl)}`, 8, 61, 326, 19, 13, pnlColor(trade.realizedPnl))
+        .overflow = Label.Overflow.SHRINK;
     }
   }
 
-  private async newPlayer() {
-    this.readInputs();
-    if (isWeChatGame()) return;
-    await this.completeLogin(async () => {
-      const { id } = (await createPlayer(this.baseUrl, "MyShop", "grain", "sign")) as { id: string };
-      this.rememberPlayerId(id);
-      return { playerId: id, token: await createDevSession(this.baseUrl, id) };
+  private buildQuotes(top: number) {
+    this.box(this.root, "Quotes", 12, top, 366, 232, paper);
+    this.label(this.root, "主市场 · 金币 / 件", 24, top + 4, 210, 24, 17).isBold = true;
+    const phase = this.label(this.root, "", 244, top + 4, 122, 24, 14, accent);
+    phase.horizontalAlign = Label.HorizontalAlign.RIGHT;
+    const columns = [112, 204, 289];
+    ["最新 / 参考", "买一", "卖一"].forEach((title, i) => this.label(this.root, title, columns[i], top + 29, 77, 19, 12, muted));
+    const rows = categories.map((category, i) => {
+      const y = top + 50 + i * 49;
+      const tab = this.button(`${categoryName[category]} ›`, 24, y, 76, 44, () => {
+        if (this.screen.orderBusy || !this.navigation.openCommodity()) return;
+        if (category !== this.screen.category) {
+          this.priceDraft = this.quantityDraft = "";
+          this.chartTab = "daily";
+        }
+        this.screen.selectCategory(category);
+        this.build();
+      });
+      const prices = columns.map((x) => this.label(this.root, "—", x, y, 77, 44, 14));
+      for (const label of prices) label.overflow = Label.Overflow.SHRINK;
+      prices[0].isBold = true;
+      prices[0].color = accent;
+      return { category, tab, prices };
+    });
+    this.label(this.root, "点商品查看图表、五档盘口与限价下单。", 24, top + 200, 342, 23, 14, muted);
+    return () => {
+      const { market, orderBusy } = this.screen;
+      phase.string = market ? phaseName[market.phase] : "—";
+      for (const { category, tab, prices } of rows) {
+        tab.button.interactable = !orderBusy;
+        const quote = quoteFor(market, category);
+        const values = [quote?.price, quote?.bid, quote?.ask];
+        prices.forEach((label, i) => { label.string = money(values[i]); });
+      }
+
+    };
+  }
+
+  private buildDepth() {
+    const tabs = categories.map((category, i) => this.button(categoryName[category], 12 + i * 124, 88, 118, 44, () => {
+      this.depthCategory = category;
+      this.updateUi();
+    }));
+    const summary = this.box(this.root, "Depth quote", 12, 146, 366, 110, paper);
+    const title = this.label(summary, "", 12, 8, 342, 28, 17);
+    const latest = this.label(summary, "", 12, 36, 342, 46, 31, accent);
+    latest.isBold = true;
+    latest.overflow = Label.Overflow.SHRINK;
+    const phase = this.label(summary, "", 12, 82, 342, 20, 13, muted);
+    const updateBids = this.buildDepthSide("buy", 12, positive);
+    const updateAsks = this.buildDepthSide("sell", 199, accent);
+    const note = this.label(this.root, "", 24, 604, 342, 28, 14, muted);
+    return () => {
+      const { market } = this.screen;
+      const quote = quoteFor(market, this.depthCategory);
+      tabs.forEach(({ button, label }, i) => {
+        const category = categories[i];
+        const selected = category === this.depthCategory;
+        label.string = selected ? `• ${categoryName[category]}` : categoryName[category];
+        button.interactable = !selected;
+      });
+      title.string = `${categoryName[this.depthCategory]} · 最新 / 参考价`;
+      latest.string = quote ? `${formatMoney(quote.price)} 金币 / 件` : "--";
+      phase.string = market ? phaseName[market.phase] : "";
+      updateBids(quote);
+      updateAsks(quote);
+      note.string = !quote ? "暂无该商品盘口数据" : quote.bids === undefined && quote.asks === undefined
+        ? "当前行情未提供五档盘口" : "数量为该价位的剩余委托总量。";
+    };
+  }
+
+  private buildDepthSide(side: Side, left: number, color: Color) {
+    const card = this.box(this.root, side === "buy" ? "Bids" : "Asks", left, 270, 179, 322, paper);
+    this.label(card, side === "buy" ? "买盘" : "卖盘", 8, 7, 163, 28, 18, color).isBold = true;
+    const columns = [[8, 34], [44, 68], [116, 55]];
+    const cells = (y: number, h: number, size: number, color: Color) => columns.map(([x, w], i) => {
+      const label = this.label(card, "", x, y, w, h, size, color);
+      label.overflow = Label.Overflow.SHRINK;
+      if (i > 0) label.horizontalAlign = Label.HorizontalAlign.RIGHT;
+      return label;
+    });
+    const headings = ["档位", "价 (金币)", "量 (件)"];
+    cells(38, 24, 12, muted).forEach((label, i) => { label.string = headings[i]; });
+    const rows = depthRows(undefined, side).map((_, i) => cells(65 + i * 48, 44, 14, i === 0 ? color : ink));
+    return (quote: Quote | undefined) => depthRows(quote, side).forEach(({ label, price, quantity }, i) => {
+      const [rankCell, priceCell, quantityCell] = rows[i];
+      rankCell.string = label;
+      priceCell.string = price;
+      quantityCell.string = quantity;
     });
   }
 
-  private async completeLogin(signIn: () => Promise<{ playerId: string; token: string }>) {
-    if (this.signingIn) return;
-    this.signingIn = true;
-    this.setStatus(t("auth.pending"));
-    try {
-      const { playerId, token } = await signIn();
-      this.playerId = playerId;
-      this.token = token;
-      if (!isWeChatGame()) {
-        this.rememberPlayerId(playerId);
-        if (this.loginIdInput) this.loginIdInput.string = playerId;
-        if (this.playerIdBox) this.playerIdBox.string = playerId;
-        if (this.tokenBox) this.tokenBox.string = token;
-      }
-      await this.refreshBoard();
-      this.setStatus(t("auth.signedIn"));
-    } catch (error) {
-      this.setStatus(t("auth.failed"));
-      if (!this.isLoggedIn()) await this.refreshBoard();
-      console.warn("[PlayScreen] sign-in failed", error);
-    } finally {
-      this.signingIn = false;
-    }
-  }
-
-  private async refreshPlayer() {
-    this.readInputs();
-    if (!this.isLoggedIn()) {
-      this.setStatus(t("status.setPlayerIdFirst"));
-      return;
-    }
-    await this.refreshBoard();
-  }
-
-  private async act(body: object) {
-    this.readInputs();
-    if (!this.isLoggedIn()) {
-      this.setStatus(t("status.setPlayerIdFirst"));
-      return;
-    }
-    const result = (await postAction(this.baseUrl, this.token, this.playerId, body)) as {
-      accepted: boolean;
-      reason?: string | null;
-      cashFen: number;
+  private buildOrderForm(top: number) {
+    this.box(this.root, "Limit order", 12, top, 366, 165, paper);
+    const detail = this.label(this.root, "", 24, top + 4, 172, 36, 16);
+    detail.isBold = true;
+    const buy = this.button("买入", 206, top + 4, 76, 36, () => this.screen.selectSide("buy"));
+    const sell = this.button("卖出", 290, top + 4, 76, 36, () => this.screen.selectSide("sell"));
+    const price = this.input("限价 (金币)", 24, top + 44, 132, EditBox.InputMode.DECIMAL);
+    const quantity = this.input("数量", 164, top + 44, 76, EditBox.InputMode.NUMERIC);
+    this.orderInputs = { price, quantity };
+    price.string = this.priceDraft;
+    quantity.string = this.quantityDraft;
+    for (const edit of [price, quantity]) edit.node.on(EditBox.EventType.TEXT_CHANGED, () => this.screen.editOrder(), this);
+    const submit = this.button("核对订单", 248, top + 44, 118, 44, () => {
+      if (this.screen.pendingOrder) void this.screen.confirmOrder();
+      else this.screen.reviewOrder(price.string, quantity.string);
+    }, true);
+    const status = this.label(this.root, "", 24, top + 93, 342, 62, 14);
+    status.enableWrapText = true;
+    return () => {
+      const { category, market, marketError, orderSide, pendingOrder, orderBusy, orderError, lastOrder } = this.screen;
+      if (lastOrder && lastOrder !== this.shownOrder && lastOrder.status !== "cancelled") price.string = quantity.string = "";
+      this.shownOrder = lastOrder;
+      detail.string = `${categoryName[category]}限价单`;
+      buy.label.string = orderSide === "buy" ? "• 买入" : "买入";
+      sell.label.string = orderSide === "sell" ? "• 卖出" : "卖出";
+      buy.button.interactable = sell.button.interactable = !orderBusy;
+      price.enabled = quantity.enabled = !orderBusy;
+      submit.button.interactable = !orderBusy && !marketError && !!quoteFor(market, category);
+      submit.label.string = orderBusy ? "处理中…" : pendingOrder ? "确认下单" : "核对订单";
+      status.color = orderError ? warning : muted;
+      status.string = orderError ? errorMessage(orderError) : orderBusy ? "正在提交，请勿重复操作。" : lastOrder
+        ? `提交结果：#${lastOrder.id} · ${orderStatusName[lastOrder.status]} · 剩余 ${lastOrder.remaining} / ${lastOrder.quantity} 件`
+        : pendingOrder ? `确认${sideName[pendingOrder.side]}${categoryName[pendingOrder.category]} ${pendingOrder.quantity} 件，限价 ${formatMoney(pendingOrder.limitPrice)} 金币 / 件。`
+        : market?.phase === "closed" ? "休市委托将排队进入下一次集合竞价。"
+        : market?.phase === "auction" ? "集合竞价期间可挂单，竞价结束后撮合。"
+        : "请输入限价与数量；没有买价或卖价也可以挂单。";
     };
-    if (result.accepted) {
-      await advanceWorld(this.baseUrl, this.token, 1);
-    }
-    await this.refreshBoard();
-    const cash = await this.cashAfterRefresh();
-    this.setStatus(formatActionStatus(t, result.accepted, result.reason, cash));
   }
 
-  private async createGuildFlow() {
-    this.readInputs();
-    const g = await createGuild(this.baseUrl, this.token, this.playerId, "MyGuild");
-    this.setStatus(JSON.stringify(g));
+  private buildOrders() {
+    const pageSize = 8;
+    let page = 0;
+    this.box(this.root, "Active orders", 12, 88, 366, 676, paper);
+    const notice = this.label(this.root, "", 24, 95, 342, 55, 14, muted);
+    notice.enableWrapText = true;
+    const rows = Array.from({ length: pageSize }, (_, i) => {
+      const y = 157 + i * 69;
+      const row = this.box(this.root, "Order", 24, y, 342, 65, white);
+      const title = this.label(row, "", 8, 4, 245, 23, 15);
+      title.isBold = true;
+      const detail = this.label(row, "", 8, 30, 245, 26, 13, muted);
+      title.overflow = detail.overflow = Label.Overflow.SHRINK;
+      let id: Order["id"] | undefined;
+      const cancel = this.button("撤单", 283, y + 10, 74, 44, () => {
+        if (id !== undefined) void this.screen.cancelOrder(id);
+      });
+      return (order: Order | undefined, busy: boolean) => {
+        id = order?.id;
+        row.active = cancel.button.node.active = !!order;
+        if (!order) return;
+        title.string = `${sideName[order.side]}${categoryName[order.category]} · ${orderStatusName[order.status]} · #${order.id}`;
+        detail.string = `限价 ${money(order.limitPrice)} · 剩余 ${order.remaining} / ${order.quantity} 件`;
+        cancel.button.interactable = !busy;
+      };
+    });
+    const previous = this.button("上一页", 24, 712, 88, 44, () => { page--; update(); });
+    const next = this.button("下一页", 278, 712, 88, 44, () => { page++; update(); });
+    const range = this.label(this.root, "", 118, 712, 154, 44, 13, muted);
+    range.horizontalAlign = Label.HorizontalAlign.CENTER;
+    const update = () => {
+      const { orders, ordersError, orderBusy, orderError, lastOrder, marketError, market } = this.screen;
+      const count = orders?.length ?? 0;
+      const pages = Math.max(1, Math.ceil(count / pageSize));
+      page = Math.max(0, Math.min(page, pages - 1));
+      previous.button.interactable = page > 0;
+      next.button.interactable = page + 1 < pages;
+      range.string = count ? `第 ${page + 1} / ${pages} 页 · ${count} 笔` : "";
+      notice.color = orderError || ordersError ? warning : muted;
+      notice.string = orderBusy ? "正在处理订单…" : orderError ? errorMessage(orderError) : ordersError ? "活动订单刷新失败 · 可点击刷新重试"
+        : lastOrder ? `上次操作：#${lastOrder.id} · ${orderStatusName[lastOrder.status]}`
+        : !orders ? "正在加载活动订单…" : count ? "显示待成交、部分成交和排队中的订单。" : "暂无活动订单";
+      rows.forEach((row, i) => row(orders?.[page * pageSize + i], orderBusy || !!ordersError || !!marketError || !market));
+    };
+    return update;
   }
 
-  private async joinGuildFlow() {
-    this.readInputs();
-    const guildId = prompt(t("prompt.guildId")) ?? "";
-    const g = await joinGuild(this.baseUrl, this.token, this.playerId, guildId);
-    this.setStatus(JSON.stringify(g));
-  }
+  private buildChart(top: number) {
+    const height = 764 - top;
+    this.box(this.root, "Market chart", 12, top, 366, height, paper);
+    const select = (tab: ChartTab) => {
+      this.chartTab = tab;
+      this.updateUi();
+    };
+    const daily = this.button("日K", 24, top + 5, 167, 38, () => select("daily"));
+    const intraday = this.button("当日分时", 199, top + 5, 167, 38, () => select("intraday"));
+    const status = this.label(this.root, "", 24, top + 45, 342, 21, 14);
+    status.isBold = true;
+    const details = this.label(this.root, "", 24, top + 66, 342, 19, 13);
+    const values = this.label(this.root, "", 24, top + 85, 342, 19, 13, muted);
+    details.overflow = values.overflow = Label.Overflow.SHRINK;
 
-  private async guildMessage() {
-    this.readInputs();
-    const guildId = prompt(t("prompt.guildId")) ?? "";
-    const g = await postGuildMessage(
-      this.baseUrl,
-      this.token,
-      this.playerId,
-      guildId,
-      t("guild.defaultMessage"),
-    );
-    this.setStatus(JSON.stringify(g));
-  }
+    const width = 264;
+    const plotTop = top + 113;
+    const plotHeight = height - 144;
+    const left = 92;
+    const plot = this.box(this.root, "Price plot", left, plotTop, width, plotHeight).addComponent(Graphics);
+    const high = this.label(this.root, "", 24, plotTop - 9, 60, 18, 12, muted);
+    const low = this.label(this.root, "", 24, plotTop + plotHeight - 9, 60, 18, 12, muted);
+    high.horizontalAlign = low.horizontalAlign = Label.HorizontalAlign.RIGHT;
+    high.overflow = low.overflow = Label.Overflow.SHRINK;
+    const ticks = Array.from({ length: 4 }, () => {
+      const tick = this.label(this.root, "", 0, 0, 92, 20, 12, muted);
+      tick.horizontalAlign = Label.HorizontalAlign.CENTER;
+      tick.overflow = Label.Overflow.SHRINK;
+      return tick;
+    });
+    const tickAt = (index: number, x: number, text: string) => {
+      const position = left + x * width;
+      const center = Math.min(320, position);
+      const tick = ticks[index];
+      tick.node.setPosition(center - W / 2, H / 2 - (plotTop + plotHeight + 15), 0);
+      tick.horizontalAlign = center < position ? Label.HorizontalAlign.RIGHT : Label.HorizontalAlign.CENTER;
+      tick.string = text;
+    };
+    const px = (x: number) => (x - 0.5) * width;
+    const py = (y: number) => (y - 0.5) * plotHeight;
+    const drawScale = (min: number, max: number) => {
+      high.string = formatMoney(max);
+      low.string = max === min ? "" : formatMoney(min);
+      high.node.setPosition(54 - W / 2, H / 2 - plotTop - (max === min ? plotHeight / 2 : 0), 0);
+      plot.strokeColor = inputBorder;
+      plot.lineWidth = 1;
+      for (const y of max === min ? [0.5] : [0, 0.5, 1]) {
+        plot.moveTo(px(0), py(y));
+        plot.lineTo(px(1), py(y));
+      }
+      plot.stroke();
+    };
 
-  private async leaderboards(assets: boolean) {
-    this.readInputs();
-    const rows = assets
-      ? await getLeaderboardAssets(this.baseUrl, this.token)
-      : await getLeaderboardReputation(this.baseUrl, this.token);
-    this.setStatus(JSON.stringify(rows));
-  }
+    let renderedChart: MarketChart | null | undefined;
+    let renderedTab: ChartTab | undefined;
+    return () => {
+      const { category, chart, chartError } = this.screen;
+      const isDaily = this.chartTab === "daily";
+      daily.label.string = isDaily ? "● 日K" : "日K";
+      intraday.label.string = isDaily ? "当日分时" : "● 当日分时";
+      daily.label.isBold = isDaily;
+      intraday.label.isBold = !isDaily;
+      const hasData = !!(isDaily ? chart?.candles.length : chart?.intraday.length);
+      const state = chartError === "chart_unavailable" ? "图表接口不可用 · 可刷新"
+        : chartError ? (chart ? "更新失败 · 显示上次数据" : "图表加载失败 · 可刷新")
+        : !chart ? "正在加载图表…" : !hasData ? (isDaily ? "暂无日K数据" : "当日暂无分时数据") : "价格单位：金币";
+      status.string = `${categoryName[category]} · ${state}`;
+      status.color = chartError ? warning : ink;
+      if (chart === renderedChart && this.chartTab === renderedTab) return;
+      renderedChart = chart;
+      renderedTab = this.chartTab;
+      plot.clear();
+      details.string = values.string = high.string = low.string = "";
+      ticks.forEach((tick) => { tick.string = ""; });
+      if (!chart) return;
 
-  private async advance() {
-    this.readInputs();
-    if (!this.isLoggedIn()) {
-      this.setStatus(t("status.setPlayerIdFirst"));
-      return;
-    }
-    const w = (await advanceWorld(this.baseUrl, this.token, 1)) as { day: number; tick: number };
-    await this.refreshBoard();
-    this.setStatus(t("board.dayTick", { day: w.day, tick: w.tick }));
-  }
+      if (isDaily) {
+        const series = dailyChart(chart.candles);
+        if (!series) return;
+        const { latest, first, bars, slots } = series;
+        const direction = bars[bars.length - 1].direction;
+        details.string = `最新日K · 第 ${latest.day + 1} 天 · ${direction === "up" ? "上涨" : direction === "down" ? "下跌" : "持平"}`;
+        details.color = candleColor[direction];
+        values.string = `开 ${money(latest.open)}   高 ${money(latest.high)}   低 ${money(latest.low)}   收 ${money(latest.close)}`;
+        drawScale(series.min, series.max);
+        tickAt(0, bars[0].x, `第 ${first.day + 1} 天`);
+        if (slots > 1) tickAt(1, bars[bars.length - 1].x, `第 ${latest.day + 1} 天`);
+        const bodyWidth = Math.max(1, Math.min(12, width / slots * 0.65));
+        for (const bar of bars) {
+          const x = px(bar.x);
+          const bottom = py(Math.min(bar.open, bar.close));
+          const top = py(Math.max(bar.open, bar.close));
+          plot.strokeColor = plot.fillColor = candleColor[bar.direction];
+          plot.lineWidth = 1.5;
+          plot.moveTo(x, py(bar.low));
+          plot.lineTo(x, py(bar.high));
+          plot.stroke();
+          if (top === bottom) {
+            plot.moveTo(x - bodyWidth / 2, bottom);
+            plot.lineTo(x + bodyWidth / 2, bottom);
+            plot.stroke();
+          } else {
+            plot.rect(x - bodyWidth / 2, bottom, bodyWidth, top - bottom);
+            plot.fill();
+          }
+        }
+        return;
+      }
 
-  private async settleDay() {
-    this.readInputs();
-    if (!this.isLoggedIn()) {
-      this.setStatus(t("status.setPlayerIdFirst"));
-      return;
-    }
-    const world = await getWorld(this.baseUrl, this.token);
-    const ticks = ticksUntilDayEnd(world.tick);
-    await advanceWorld(this.baseUrl, this.token, ticks);
-    await this.refreshBoard();
-    const ops = (await getOpsDaily(this.baseUrl, this.token)) as Parameters<typeof formatOpsDailyAppend>[1];
-    this.setStatus(formatOpsDailyAppend(t, ops));
-  }
-
-  private async opsDaily() {
-    this.readInputs();
-    const d = await getOpsDaily(this.baseUrl, this.token);
-    this.setStatus(formatOpsDailyAppend(t, d as Parameters<typeof formatOpsDailyAppend>[1]));
+      const series = intradayChart(chart.intraday, chart.previousClose);
+      details.color = ink;
+      details.string = series ? `第 ${chart.day + 1} 天 · 最新 ${formatHourOfDay(series.latest.hour)}   ${money(series.latest.price)} 金币`
+        : `第 ${chart.day + 1} 天`;
+      values.string = `昨收参考 ${money(chart.previousClose)} 金币`;
+      if (!series) return;
+      drawScale(series.min, series.max);
+      series.ticks.forEach(({ hour, x }, i) => tickAt(i, x, formatHourOfDay(hour)));
+      plot.strokeColor = muted;
+      plot.lineWidth = 1.5;
+      const reference = py(series.previousCloseY);
+      for (let x = 0; x < width; x += 9) {
+        plot.moveTo(px(0) + x, reference);
+        plot.lineTo(px(0) + Math.min(x + 5, width), reference);
+      }
+      plot.stroke();
+      plot.strokeColor = accent;
+      plot.lineWidth = 2;
+      series.points.forEach(({ x, y, joinsPrevious }, i) => {
+        if (!joinsPrevious) return;
+        const previous = series.points[i - 1];
+        plot.moveTo(px(previous.x), py(previous.y));
+        plot.lineTo(px(x), py(y));
+      });
+      plot.stroke();
+      plot.fillColor = accent;
+      series.points.forEach(({ x, y }, i) => {
+        plot.circle(px(x), py(y), i === series.points.length - 1 ? 3.5 : 2.5);
+      });
+      plot.fill();
+    };
   }
 }

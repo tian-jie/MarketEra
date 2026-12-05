@@ -1,0 +1,174 @@
+using System.Security.Cryptography;
+using MarketEra.Economy.Trading;
+using Microsoft.AspNetCore.Identity;
+
+namespace MarketEra.Api.Services;
+
+public sealed class TradingHost(TradingPersistence persistence, TimeProvider time)
+{
+    private static readonly TimeSpan SessionLifetime = TimeSpan.FromDays(7);
+    private readonly SemaphoreSlim _gate = new(1);
+    private readonly PasswordHasher<string> _passwords = new();
+    private readonly Dictionary<string, TradingAccount> _accounts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (TradingAccount Account, DateTimeOffset Expires)> _sessions = new(StringComparer.Ordinal);
+    private TradingWorld _world = new();
+    private TradingSave _saved = null!;
+    private long _marketRevision;
+
+    public async Task InitializeAsync()
+    {
+        var saved = await persistence.LoadAsync();
+        if (saved is not null)
+        {
+            Restore(saved);
+            _saved = saved;
+            if (_world.BotPopulation != saved.World.Bots.Length)
+                await SaveAsync();
+        }
+        else
+        {
+            await SaveAsync();
+        }
+    }
+
+    public Task<TradingSession> RegisterAsync(string? username, string? password) => Locked(async () =>
+    {
+        var name = username?.Trim() ?? "";
+        if (!ValidCredentials(name, password)) throw Error("invalid_input");
+        if (_accounts.ContainsKey(name)) throw Error("username_taken");
+
+        var hash = _passwords.HashPassword(name, password!);
+        var account = new TradingAccount(_world.AddPlayer(), name, hash);
+        _accounts.Add(name, account);
+        await SaveAsync();
+        return IssueSession(account);
+    });
+
+    public Task<TradingSession> LoginAsync(string? username, string? password) => Read(() =>
+    {
+        var name = username?.Trim() ?? "";
+        if (!ValidCredentials(name, password) || !_accounts.TryGetValue(name, out var account) ||
+            _passwords.VerifyHashedPassword(account.Username, account.PasswordHash, password!) == PasswordVerificationResult.Failed)
+            throw Error("invalid_credentials");
+        return IssueSession(account);
+    });
+
+    public Task<string> GetUsernameAsync(string token) => Read(() => Resolve(token).Username);
+    public Task<TradingPortfolioDetail> GetPortfolioAsync(string token) => Read(() => _world.Portfolio(Resolve(token).PlayerId));
+    public Task<TradingFillPage> GetTradeHistoryAsync(string token, int offset, int limit) =>
+        Read(() => _world.TradeHistory(Resolve(token).PlayerId, offset, limit));
+    public Task<TradingMarket> GetMarketAsync() => Read(MarketSnapshot);
+    internal event Action<TradingMarket>? MarketChanged;
+
+    private TradingMarket MarketSnapshot() => new(_world.Hour, _world.Quotes(), time.GetUtcNow().ToUnixTimeMilliseconds(),
+        _world.Phase, _marketRevision);
+    public Task<IReadOnlyList<TradingHistoryPoint>> GetHistoryAsync(string category) => Read(() => _world.History(category));
+    public Task<TradingChart> GetChartAsync(string category) => Read(() => _world.Chart(category));
+
+    public Task<IReadOnlyList<TradingOrder>> GetOrdersAsync(string token) => Read(() =>
+        (IReadOnlyList<TradingOrder>)_world.Orders(Resolve(token).PlayerId));
+
+    public Task<TradingOrder> PlaceOrderAsync(string token, string category, string side, int quantity, long limitPrice,
+        long? gameDay, long? sentAt) => Locked(async () =>
+    {
+        var actor = Resolve(token);
+        ValidateRequestTime(gameDay, sentAt);
+        var result = _world.PlaceOrder(actor.PlayerId, category, side, quantity, limitPrice);
+        await SaveAndPublishAsync();
+        return result;
+    });
+
+    public Task<TradingOrder> CancelOrderAsync(string token, long id, long? gameDay, long? sentAt) => Locked(async () =>
+    {
+        var actor = Resolve(token);
+        ValidateRequestTime(gameDay, sentAt);
+        var result = _world.CancelOrder(actor.PlayerId, id);
+        await SaveAndPublishAsync();
+        return result;
+    });
+
+    private void ValidateRequestTime(long? gameDay, long? sentAt)
+    {
+        var now = time.GetUtcNow().ToUnixTimeMilliseconds();
+        var currentDay = _world.Hour / 24;
+        if (gameDay is null or < 0 || gameDay > currentDay || sentAt is null or <= 0 || sentAt > now + 1000)
+            throw Error("invalid_input");
+        if (gameDay < currentDay && sentAt < now - 1000)
+            throw Error("stale_request");
+    }
+
+    internal Task AdvanceHourAsync() => Locked(async () =>
+    {
+        _world.AdvanceHour();
+        await SaveAndPublishAsync();
+        return true;
+    });
+
+    private async Task SaveAndPublishAsync()
+    {
+        await SaveAsync();
+        _marketRevision++;
+        MarketChanged?.Invoke(MarketSnapshot());
+    }
+
+    private async Task SaveAsync()
+    {
+        var next = new TradingSave(_world.Capture(), _accounts.Values.ToArray());
+        try
+        {
+            await persistence.SaveAsync(next);
+        }
+        catch
+        {
+            if (_saved is not null) Restore(_saved);
+            throw;
+        }
+        _saved = next;
+    }
+
+    private void Restore(TradingSave saved)
+    {
+        _world = new TradingWorld(saved.World, replenishBots: true);
+        _accounts.Clear();
+        foreach (var account in saved.Accounts)
+            _accounts.Add(account.Username, account);
+    }
+
+    private TradingSession IssueSession(TradingAccount account)
+    {
+        var now = time.GetUtcNow();
+        foreach (var expired in _sessions.Where(pair => pair.Value.Expires <= now).Select(pair => pair.Key).ToArray())
+            _sessions.Remove(expired);
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        _sessions.Add(token, (account, now.Add(SessionLifetime)));
+        return new TradingSession(account.Username, token);
+    }
+
+    private TradingAccount Resolve(string token)
+    {
+        if (_sessions.TryGetValue(token, out var session))
+        {
+            if (session.Expires > time.GetUtcNow()) return session.Account;
+            _sessions.Remove(token);
+        }
+        throw Error("unauthorized");
+    }
+
+    private static bool ValidCredentials(string username, string? password) =>
+        username.Length is > 0 and <= 64 && password is { Length: > 0 and <= 256 };
+
+    private static TradingException Error(string code) => new(code, code);
+    private Task<T> Read<T>(Func<T> read) => Locked(() => Task.FromResult(read()));
+
+    private async Task<T> Locked<T>(Func<Task<T>> operation)
+    {
+        await _gate.WaitAsync();
+        try { return await operation(); }
+        finally { _gate.Release(); }
+    }
+}
+
+public sealed record TradingAccount(Guid PlayerId, string Username, string PasswordHash);
+public sealed record TradingSave(TradingSnapshot World, TradingAccount[] Accounts);
+public sealed record TradingSession(string Username, string Token);
+public sealed record TradingMarket(long Hour, IReadOnlyList<TradingQuote> Quotes, long ServerTime, string Phase, long Revision);

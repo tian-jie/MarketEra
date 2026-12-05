@@ -2,5 +2,8 @@
   "name": "marketera-minigame",
   "version": "0.1.0",
   "private": true,
-  "description": "Cocos Creator 3.x project sources; open this folder in Creator — npm install does not build the game."
+  "type": "module",
+  "description": "Cocos Creator 3.x frontend sources; import into a Creator 3.x project to run the game.",
+  "engines": { "node": ">=22.18.0" },
+  "scripts": { "test": "node --test *.test.mjs" }
 }
