@@ -1,0 +1,88 @@
+# 交易版参考
+
+[用户需求](user-rq.md)是唯一需求来源。本文说明当前限价订单簿的规则、接口和配置。
+
+## 市场规则
+
+- 只有一个主市场，品类为 `grain`（粮食）、`cloth`（布匹）、`iron`（铁料）。价格和余额使用整数分（fen），客户端以金币显示（100 分 = 1 金币）。真人新账号默认有 `1000000` 分（10,000 金币）、无持仓。
+- 玩家提交限价买单或卖单，不直接向 NPC 买卖。买单价高优先、卖单价低优先，同价先到先得。连续交易按订单簿中先挂的一方的限价成交，允许部分成交，未成交余量可撤销。不允许自成交：连续交易中若新单遇到自己的对手单，新单余量取消；闭市和集合竞价阶段拒绝与本人挂单交叉的新单。
+- 买单冻结剩余货款和预计佣金，卖单冻结剩余商品；若首笔卖出所得可能不足以支付最低佣金，也冻结相应差额。可用资金或库存不足时拒绝下单；撤单或到期解冻未成交余量占用的资金和库存。
+- 买卖双方分别按各自订单的累计成交额收取万分之 5 的佣金，四舍五入到分，最低 50 分（0.5 金币）。每笔成交只收累计应付与已收的差额；未成交不收费。暂不引入 T+1、整手限制、印花税、贷款或存款利息。
+- 行情以最后成交价为准，无新成交则不变；买一和卖一来自实际挂单，没有对应挂单时为 `null`。不使用固定价差或按成交量自动调价。每日限价区间为参考昨收的 ±10%，四舍五入到分且最低为 1 分，超出区间的限价单会被拒绝。新世界无昨收时使用初始参考价：`grain` 10,000 分、`cloth` 15,000 分、`iron` 20,000 分；迁移旧交易快照时，没有昨收字段则以存档的最后行情价为参考。
+- 行情图显示最近 30 个游戏日的日 K 与当日小时分时。日 K 用真实成交的开、高、低、收绘制，无成交日不生成 K 线；当日尚未收盘时使用最新成交价作为当前收价。当日分时记录 06:00–22:00 已经过的游戏小时，使用该小时最新成交价，无成交则沿用行情价；不补未来和夜间点。旧存档不回填无法还原的 K 线和分时数据。
+- 日成交额以撮合发起方分类，参考 [Databento 逐笔成交的 `side` 字段](https://databento.com/docs/schemas-and-data-formats/trades)；连续撮合直接使用新单方向，不按价格涨跌推断。[港交所](https://www.hkex.com.hk/Services/Trading/Securities/Overview/Trading-Mechanism?sc_lang=en)将集合竞价标记为独立成交类型；游戏也将其成交额单列，不分摊给主动买卖。三个分类相加即该商品当日总成交额，不含佣金。
+- 新世界有 10,000 个机器人，每个初始资金为 9,999,999 金币，其中四分之一另有每种商品各 2,000 件的初始库存。每个游戏小时，机器人撤掉自己的剩余单，再随机选择买、卖或不操作，与玩家遵循相同的资金、库存、撮合和佣金规则。恢复存档时保留全部已有机器人及其余额、库存和活动订单；不足 10,000 个时补足，不重新发放初始库存。
+
+### 交易时段（游戏时间）
+
+| 时间 | `phase` | 规则 |
+|---|---|---|
+| 22:00–次日 06:00 | `closed` | 22:00 撤销当日未成交余量；收盘价为当天最后成交价，无成交则沿用昨收。收盘后立即以该收盘价更新 `previousClose` 和次日限价区间，预约单按新区间校验，并进入次日集合竞价。闭市期间不撮合。 |
+| 06:00–07:00 | `auction` | 可挂单或撤单，不立即撮合。进入此阶段时清空上一交易时段的 `open` 和 `close`。 |
+| 07:00–22:00 | `continuous` | 07:00 先按最大成交量、最小未匹配量、最接近昨收的顺序选出统一竞价成交价，仍并列取较低价。竞价有成交时该价为开盘价；否则以连续交易第一笔成交为开盘价。此后按价格、时间优先连续撮合。 |
+
+## 客户端行情入口
+
+首页 → 交易市场（商品行情列表）→ 商品详情（限价下单、日 K、当日分时和五档盘口入口）。游客可查看行情、图表和盘口；下单需要登录。分时价格线和日 K 主图下方都有共用时间轴的成交额柱图。每根柱按同一时段的成交额堆叠红色（主动买入）、绿色（主动卖出）、灰色（集合竞价），纵轴单位为金币；已知零不画柱，部分时段缺统计时在该时段底部以短横线提示，全部缺失则提示数据不可用。五档盘口可返回原商品详情，详情页可返回市场列表。场景导入和预览步骤见[小游戏接入指南](../client/minigame/README.md#account-and-trading-screen)。
+
+## 持仓与成交记录
+
+- 持仓成本按加权平均计算：买入成交额及佣金计入成本，卖出按数量比例扣减成本，剩余持仓的平均成本不变。卖出已实现盈亏 = 成交额 − 卖出佣金 − 分摊成本。
+- 当前市值 = 总持仓量 × 估值单价；有买一时使用买一，否则回退到最后行情价。持仓的 `bid` 字段始终是估值单价，不一定是市场买一，也不代表全部持仓能按此价格成交。`valuationUsesLastPrice` 为 `true` 表示使用了回退价格。未实现盈亏为市值减成本，盈亏率以成本为基数。
+- 成交记录只列本账号的实际成交，不含未成交的订单或他人的成交；一张订单可有多笔成交。旧存档的余额、持仓及已有成本和成交记录保留，缺失的成交和成本不补算；成本未知的持仓清仓后，重新买入才开始累计成本。
+
+## HTTP 接口
+
+需要认证时发送 `Authorization: Bearer TOKEN`。POST 请求体使用 JSON。
+
+| 接口 | 认证 | 请求 / 成功响应 |
+|---|---|---|
+| `POST /accounts` | 无 | `{username,password}` → `{username,token}`；创建账号并登录 |
+| `POST /sessions` | 无 | `{username,password}` → `{username,token}`；登录已有账号 |
+| `GET /session` | Bearer | `{username}`；验证现有会话 |
+| `GET /market` | 公开 | `{hour,quotes,serverTime,phase,revision}`；每条报价为 `{category,price,bid,ask,previousClose,lowerLimit,upperLimit,open,close,bids,asks}` |
+| `GET /market/chart?category=grain` | 公开 | `{category,day,previousClose,intraday,candles,turnover}`；`intraday` 为 `{hour,price,turnover}`，`candles` 为 `{day,open,high,low,close,turnover}`；两者按时间升序 |
+| `GET /market/history?category=grain` | 公开 | 兼容接口 `{category,points}`；最多 720 个 `{hour,price}` 点，`hour` 为累计小时 |
+| `POST /market/orders` | Bearer | `{category,side,quantity,limitPrice,gameDay,sentAt}` → 订单对象 |
+| `GET /market/orders` | Bearer | 本账号的活动订单数组，按 `id` 升序排列 |
+| `POST /market/orders/{id}/cancel` | Bearer | `{gameDay,sentAt}` → 撤单后的订单对象 |
+| `GET /portfolio` | Bearer | `{cash,availableCash,holdings}`；每项为 `{category,quantity,availableQuantity,totalCost,averageCost,bid,valuationUsesLastPrice,marketValue,unrealizedPnl,unrealizedPnlPercent}` |
+| `GET /portfolio/trades?offset=0&limit=20` | Bearer | `{trades,nextOffset}`；从新到旧，每笔为 `{hour,category,side,quantity,price,total,cash,realizedPnl,fee}`，没有下一页时 `nextOffset` 为 `null` |
+
+**图表。** 图表的 `day` 从 0 开始，`intraday.hour` 为当天游戏小时，价格以分为单位。图表的 `previousClose` 是当天固定参考线，收盘后不会提前切换到次日参考价。`turnover` 为 `{buy,sell,auction}`，各字段为整数分；顶层对应当日累计，K 线内对应该线所属游戏日，分时点内仅对应当前小时（不是累计）。07:00 集合竞价金额记在 07:00 的 `auction`。统计随快照保存，当日累计在游戏日切换时归零。没有完整统计的历史 K 线或分时点，以及升级时已有成交但没有完整统计的当日，其 `turnover` 为 `null`，不使用部分金额或零代替；升级后新小时正常统计。旧版 API 缺少字段时客户端仍展示价格，金额用 `—` 表示；无法按分精确表示的金额同样显示 `—`。
+
+**行情。** `hour` 是累计游戏小时，`hour % 24` 为当前游戏时刻的小时数。`serverTime` 是服务端 Unix 毫秒时间戳。`revision` 在同一 API 进程内随每次小时推进、成功下单和成功撤单递增，重启后重置，不是持久化序号。`open` 和 `close` 在尚无对应价格时为 `null`。闭市期间的 `previousClose` 和上下限对应即将开盘的交易时段。`bids` 和 `asks` 各最多五档，分别按价格从高到低、从低到高排列，每档 `{price,quantity}` 是同价活动订单的未成交数量合计，没有挂单时返回空数组。闭市和集合竞价期间展示等待开盘的挂单。
+
+**订单。** 订单对象为 `{id,category,side,quantity,limitPrice,remaining,status,hour}`。`id` 为数字，`hour` 为提交时的累计游戏小时，`quantity` 是原始数量，`remaining` 是未成交数量；撤单响应仍保留该数量，但订单已不再活动。活动状态包括 `queued`（闭市预约）、`open`（待成交）、`partial`（部分成交）；操作响应也可返回 `filled`（全部成交）或 `cancelled`（已取消）。撤单只取消余量，不撤销已有成交。旧的即时报价成交端点已移除；成交记录仍从 `GET /portfolio/trades` 获取。
+
+**资金、持仓与成交。** `cash` 和 `quantity` 是总额和总持仓量，`availableCash` 和 `availableQuantity` 扣除了冻结部分。价格和金额使用分；`averageCost` 可以是小数，`unrealizedPnlPercent` 以百分数返回（例如 `2.5` 表示 `2.5%`）。成交 `total` 不含佣金，`cash` 是该笔成交后的总余额。`fee` 是该笔新增佣金，可为 0，旧记录未保存佣金时为 `null`。成本或盈亏未知时为 `null`，买入成交的 `realizedPnl` 也为 `null`。
+
+**提交与撤单。** `side` 为 `buy` 或 `sell`，`quantity` 和 `limitPrice` 均为正整数，限价以分为单位。两种操作都需要 `gameDay`（最近显示的行情 `hour` 除以 24 后向下取整）和 `sentAt`（发送时按服务端时钟估算的 Unix 毫秒时间戳）。预约次日订单时仍提交当前行情的 `gameDay`，不是次日。客户端用 HTTP 往返时间的中点和 `serverTime` 估算时钟偏差；没有 HTTP 测量时，可先用推送快照的 `serverTime` 和本地接收时间估算。
+
+- **HTTP 409 `stale_request`**：`sentAt` 比服务端当前时间早 **超过 1000 毫秒**，且 `gameDay` 早于当前游戏日；两个条件必须同时成立。
+- **HTTP 400 `price_out_of_band`**：限价超出当前公布的上下限；**HTTP 400 `insufficient_cash` / `insufficient_inventory`**：可用资金或库存不足。
+- **HTTP 404 `order_not_found`**：撤单时该 ID 已不是本账号的活动订单，例如已全部成交或到期。
+
+跨日超时或超出价格区间时，刷新行情并由用户重新确认，不要自动重试。如果操作结果不明，先核对活动订单、成交记录和持仓，再决定是否重新提交。
+
+## WebSocket 行情推送
+
+登录后，连接 `/market/stream`，并在打开后发出的第一条**文本**消息中发送 JSON `{"token":"TOKEN"}`（不是 URL 查询参数）。服务端验证会话后立即发送行情快照，此后在每次游戏小时推进或成功下单、撤单后推送新快照。每条都是完整的 `{hour,quotes,serverTime,phase,revision}` JSON 文本消息，与 `GET /market` 结构相同，不包含个人订单或持仓。独立读取的 `serverTime` 可以不同；较慢的连接可能跳过中间快照，因此推送不是逐笔事件日志。
+
+浏览器使用原生 `WebSocket`，微信端使用 `wx.connectSocket`。访客和推送不可用时约每 15 秒轮询；登录后收到首份快照即切换到推送。断线后客户端约 3 秒后尝试重连，等待期间回退到轮询；会话失效时需重新登录。手动刷新仍可通过 HTTP 取行情。
+
+## 运行与持久化
+
+后端使用 ASP.NET Core / .NET 10，客户端使用 Cocos Creator 3.x。无需 PostgreSQL 即可本地运行交易版。
+
+| 配置项 | 环境变量 | 默认值 / 用途 |
+|---|---|---|
+| `Trading:TimeZone` | `Trading__TimeZone` | `Asia/Shanghai`；服务端推进时区 |
+| `Trading:SnapshotPath` | `Trading__SnapshotPath` | `App_Data/trading-world.json`；相对路径从 API 内容根目录解析 |
+| `ConnectionStrings:Postgres` | `ConnectionStrings__Postgres` | 可选；配置后用 PostgreSQL 保存交易快照 |
+
+服务端本地时间从 08:01 到 22:00 每分钟推进一个游戏小时，从 22:25 到次日 08:00 每 25 分钟推进一个游戏小时。交易不推进时钟，也没有公开的手动推进接口。API 进程离线或机器休眠期间世界不推进；重启或从长时间休眠唤醒后，从下一个计划时刻继续，不补跑错过的时段。
+
+默认快照文件保存在 API 内容根目录下。限价订单簿可以读取旧的即时报价交易快照，但不会读取或覆盖更早的店铺世界快照；使用 PostgreSQL 时，交易快照写入单独的数据库行。账号凭据、余额、持仓、成交记录和活动订单随交易快照持久化；恢复时按订单余量和累计成交额重建冻结额。会话令牌和行情 `revision` 仅保存在进程内存中；令牌过期或 API 重启后需用原账号重新登录。
+
+每个世界及其快照只能由一个活跃的 API 实例管理，即使使用 PostgreSQL 也不能多实例共享同一世界。对外部署使用 HTTPS 和 WSS；反向代理必须支持 `/market/stream` 的 WebSocket 升级，微信小游戏需配置对应的 request 和 socket 合法域名。

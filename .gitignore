@@ -13,3 +13,4 @@ appsettings.Development.json
 *.db-shm
 *.db-wal
 /client/minigame/assets/**/*.meta
+/src/MarketEra.Api/App_Data/

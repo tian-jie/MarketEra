@@ -1,41 +1,80 @@
 # MarketEra minigame (Cocos Creator 3.x)
 
-Open your **Cocos Creator 3.x** project (not this folder). From this directory, copy the entire script tree into the Creator project as regular files, including `locale/`, `menu.ts`, and `view.ts`:
+[Project README](../../README.md) | [简体中文项目说明](../../readme.cn.md)
+
+For the full walkthrough—from installing Dashboard and creating a project to scene setup, browser preview, and WeChat builds—see [Frontend: import and run in Cocos Creator](../../README.md#frontend-import-and-run-in-cocos-creator).
+
+## Create a project and import scripts
+
+This directory contains **TypeScript sources, not a complete Creator project**. Create a basic **2D project** with Cocos Dashboard using **Cocos Creator 3.x**, or open your existing 3.x project. The repository does not pin a particular 3.x patch version. Do not open this folder as a ready-made Creator project; `npm install` does not launch the game.
+
+From this directory, copy all five scripts (`PlayScreen.ts`, `api.ts`, `market-screen.ts`, `market-stream.ts`, and `view.ts`) into the Creator project as regular files:
 
 ```sh
 rsync -rc --exclude='*.meta' assets/scripts/ /path/to/creator-project/assets/scripts/
 ```
 
-Do not symlink the scripts or `locale/`. Keep the `.meta` files in the Creator project so existing component references stay valid.
+Do not symlink the scripts. Keep the `.meta` files for the current scripts so existing component references stay valid. If you imported the old shop client, back up your changes and remove the obsolete `menu.ts` and `locale/` from the Creator project; the copy command does not delete them.
+
+### Optional hard-link import
+
+File **hard links** are an alternative to copying, not the same as symlinks. Close Creator and run these macOS/Linux commands from this directory, replacing the destination with your actual project path:
+
+```sh
+mkdir -p "/path/to/creator-project/assets/scripts"
+ln assets/scripts/PlayScreen.ts assets/scripts/api.ts assets/scripts/market-screen.ts assets/scripts/market-stream.ts assets/scripts/view.ts "/path/to/creator-project/assets/scripts/"
+```
+
+Both projects must be on the same filesystem/volume with hard-link support. The commands refuse to overwrite existing files: back up and deliberately remove only matching destination `.ts` files if needed, keeping all `.meta` files. Link files, not directories or metadata. Reopen Creator and wait for import.
+
+In-place edits affect both paths. Atomic saves, Git operations, and copy tools may replace files and break the links; new files also need new links. Before switching back to copies, remove only the linked destination scripts after backing up edits, so writes do not change the repository through a shared file. For verification commands and Windows notes, see [Alternative: import with hard links](../../README.md#alternative-import-with-hard-links) or the [中文硬链接说明](../../readme.cn.md#可选方案使用硬链接导入).
 
 **PlayScreen missing in “添加组件” or preview reports a missing module?** Check the **控制台**. If the error persists after syncing, quit Cocos Creator and reopen the same project so it can rescan the scripts. Wait for import and compilation to finish, then launch a new preview from Creator. Refreshing the browser alone does not rescan the project.
 
-Attach `PlayScreen` to a **Canvas** node (or drag `PlayScreen.ts` from the asset manager onto Canvas). The component builds buttons at runtime.
+## Scene setup and preview
+
+1. Create or open a scene and save it in your Creator project, for example as `assets/scenes/Main.scene`.
+2. Add **UI → Canvas** through the Hierarchy's create-node menu if needed. Keep the UI camera and enable Canvas.
+3. Select Canvas or one of its child nodes and choose **Inspector → Add Component → PlayScreen**. The UI is centered on Canvas regardless of the child node's position. Add only one instance.
+4. Set **Api Base Url** as described below. `PlayScreen` creates its own UI at runtime; there are no label or input fields to assign in the Inspector.
+5. Configure a portrait design resolution, for example **390 × 780**, in Project Settings. `PlayScreen` fits its centered design surface to the available Canvas without cropping it. Menu labels may vary with Creator version and language.
+6. Save the scene, start the trading API, and use Creator's **Preview / Play** control to open browser preview.
+
+The scene editor does not show the layout before running. Preview starts on the orange-red `MarketEra` home screen, even when restoring a valid session. Guests see **登录** / **创建账号** and can open **浏览交易市场** without signing in. Import only the scripts under `assets/scripts/`, not the Node test files.
 
 ## API base URL
 
-Set `Api Base Url` on the `PlayScreen` component. For local development, point at your running `MarketEra.Api` host (for example `http://127.0.0.1:5000`). For a WeChat build, use an HTTPS API domain allowed by the mini game and configure `WeChat:AppId` and `WeChat:AppSecret` on the server.
+Set **Api Base Url** on `PlayScreen` to your running trading API (default `http://127.0.0.1:5000`). Check that `GET /market` succeeds. The browser uses `fetch` and `WebSocket`; WeChat uses `wx.request` and `wx.connectSocket`. The stream URL uses `ws://` for local HTTP or `wss://` for HTTPS and ends in `/market/stream`.
 
-In browser preview, open Shop and choose **Log in as player** to enter an existing player ID, or create a player once. The browser remembers the last successfully used player ID for this API URL and requests a fresh development token after reopening. Do not expose development login or player-ID header authentication on a public deployment.
+## Account and trading screen
 
-In WeChat, the game signs in on startup with `wx.login()`. The same WeChat account returns to the same shop; only the first login creates one. The Shop menu also provides **WeChat login** to retry.
+- Enter **用户名** and **密码**, then choose **登录** or **创建账号**. Both browser and WeChat use the same username/password flow, not WeChat automatic login. When local storage is available, the client stores the bearer token by API URL and validates it on startup. If it expires or the server restarts, sign in again with the same credentials to recover the persisted balance and holdings. **重试会话** appears if verification failed without rejecting the token.
+- Open **浏览交易市场** or **进入交易市场** from home. The market shows the current phase (**休市**, **集合竞价**, or **连续交易**), last/reference price, and best bid and ask. `—` means no quote on that side.
+- Tap **粮食**, **布匹**, or **铁料** on the market list to open its details. The list only shows quotes; the limit-order form and both charts are in the commodity details. **日K** shows the selected commodity's daily candles: red for close above open, green for close below open, and neutral for unchanged. The latest candle is selected by default. Tap **前一天** / **后一天** to select another day with a candle and see its game day, direction, open/high/low/close, and market-wide turnover. **当日分时** uses the server's hourly points on a 07:00–22:00 game-time axis (extended if the server supplies earlier or later points, such as the 06:00 auction). Gaps are left blank; the dashed line is the previous close, not an extra hourly point. Under the price chart, both tabs show stacked turnover bars sharing its time axis: one per hour in the intraday tab and one per candle in the daily tab. Red is aggressive buy, green is aggressive sell, and gray is auction turnover. Bar heights measure gold, not quantities. The labels above still show today's running totals or the selected candle's totals. Known zero has no bar; an unavailable period has a dash marker when other periods are known. Auction trades do not count as aggressive buys or sells. A known zero displays as `0.00`; unavailable amounts, including missing data from older saves or servers, display as `—`. The tabs share one public `GET /market/chart?category=grain` response with `{category,day,previousClose,intraday:[{hour,price,turnover}],candles:[{day,open,high,low,close,turnover}],turnover}`. Each `turnover` is `{buy,sell,auction}` or `null`; days are zero-based and money amounts are in fen. An empty series is shown separately from loading or a failed/unavailable endpoint.
+- Tap **五档盘口** in the commodity details as a guest or while signed in. The page opens on the current commodity; its own **粮食** / **布匹** / **铁料** tabs do not change the order form's commodity. The latest/reference price stays above **买一–买五** and **卖一–卖五**. Each level shows its price in gold and the aggregate remaining quantity at that price. Missing levels display `--` for both values, including when an older API omits depth. **返回商品** takes you back to the same commodity details, and **返回市场** returns to the commodity list.
+- To place an order, sign in, open the commodity details, select **买入** or **卖出**, and enter a positive whole-number **数量** and a **限价 (金币)** within the displayed band. Use up to two decimal places, for example `12.30` = `1230` fen. Select **核对订单** to review the exact side, commodity, price and quantity, then **确认下单** to send them. A missing bid or ask doesn't prevent a limit order. Resting orders can fill in parts, and orders placed during closed hours queue for the next auction. Review does not place an order, and price movements never silently reprice it.
+- Use **活动订单** to see open, partially filled, and queued orders, including remaining quantity, and select **撤单** to cancel the remainder. Submit and cancel both send the latest displayed game day (`Math.floor(hour / 24)`) and an estimated server-time `sentAt` in Unix milliseconds. If the server returns `stale_request`, check the refreshed market and review or cancel again. If the result is unknown, check active orders and fills before repeating an action. The client never retries writes automatically.
+- Open **我的持仓** from the market or **我的持仓 · 成交记录** from home. The portfolio shows available and total cash/quantity, weighted average cost, total cost, current bid, estimated value and unrealized P/L. When there's no bid, estimates use the last/reference price. The back button returns to the entry page. **成交记录** lists personal fills newest first, including fees and known realized P/L for sales. Unknown historical fees, costs, and P/L display as `—` rather than zero.
+- The clock and market loading/error status are visible on all pages. **刷新** fetches data without advancing time. Guests poll about every 15 seconds. After sign-in, the client opens `/market/stream` and sends `{"token":"TOKEN"}` as its first text message. It switches to push after the first valid snapshot, and refreshes available balances, holdings, and active orders on push, including same-hour updates. Both push and `GET /market` use `{hour,quotes,serverTime,phase,revision}`; `serverTime` is in Unix milliseconds. The chart refreshes on game-hour or revision changes, including when a same-hour fill changes a candle without changing the displayed quote. Push bursts are coalesced and only one chart request is in flight at a time. Without a revision, the existing poll also refreshes the chart. Depth uses the same snapshots, with no additional request: each quote can include optional `bids` and `asks` arrays of up to five `{price,quantity}` levels per side, best first, with `price` in fen. If push is unavailable, the client polls the market and private data and tries to reconnect while signed in. There is no language switcher; UI strings live in `PlayScreen.ts` and `view.ts`.
 
-## Tick clock
+The authenticated order endpoints are `POST /market/orders`, `GET /market/orders` (active orders), and `POST /market/orders/{id}/cancel`. The client no longer uses `POST /market/trades`; `GET /portfolio/trades` still lists executions.
 
-In production, the server `BackgroundService` advances the world when `World:AutoAdvanceSeconds` is greater than zero. For local dev with auto-advance off (`0` in `appsettings.json`), use **Advance 1 tick** in `PlayScreen`, which calls `POST /world/advance`.
+## Build for WeChat Mini Games
 
-## Layout
+Save the scene with your allowed HTTPS API domain in `Api Base Url`. In Creator's **Project → Build** panel, create a **WeChat Mini Game** task, include the scene and select it as the start scene, then set the AppID and portrait orientation. Build and import the generated platform output directory shown by Creator into **WeChat Developer Tools**; do not import this source directory.
 
-Portrait play screen: status at the top, a scrollable shop board in the middle, and a two-column touch menu at the bottom. No map in Phase 1.
+Configure both the HTTPS request domain and WSS socket domain in the WeChat Mini Game console. In Developer Tools, test username/password login, requests, push, and reconnect/fallback, then repeat on a real device. Use only one active API instance for each world/snapshot, including with PostgreSQL. See [WeChat and public deployment](../../README.md#wechat-and-public-deployment) for proxy setup and other deployment checks.
 
-- Accepted player actions advance 1 tick, then refresh the shop board.
-- The shop board shows cash, inventory, market, ledger, and contracts.
-- **结算本日** / **Settle today** advances to day end and shows the ops daily summary when the day closes.
+## Script tests
 
-## 多语言 / i18n
+From this directory, run `npm test` with Node.js 22.18.0 or later. No npm dependencies are required. For a strict check with TypeScript 5 or later installed, run:
 
-默认语言为 **zh-CN**（简体中文）。界面顶部有 **中文** / **English** 按钮，点击即可切换 **en-US**；切换后会重建按钮文案与状态栏提示。
+```sh
+tsc --strict --noEmit --target ES2022 --module ESNext --moduleResolution bundler \
+  --allowImportingTsExtensions assets/scripts/api.ts assets/scripts/market-screen.ts \
+  assets/scripts/market-stream.ts assets/scripts/view.ts
+```
 
-所选语言写入浏览器 `localStorage`，键名为 `marketera-locale`（`zh-CN` 或 `en-US`）。在 Cocos Creator 预览等无 `localStorage` 的环境下降级为 zh-CN。
+To also check `PlayScreen.ts`, include Creator's `cc.d.ts` and all five scripts, and add `--experimentalDecorators --skipLibCheck`.
 
-文案定义在 `assets/scripts/locale/`，运行时通过 `getLocale()`、`setLocale()`、`t(key)` 读取。Node 测试使用镜像实现 `scripts/i18n.mjs`。
+The Node tests cover request shapes, order review and cancellation, navigation, stale requests, push/fallback synchronization, five-level depth (including absent levels and quantity-only snapshot updates), and chart validation, ranges, gaps, rollover, and same-hour revision refreshes. They do not render Creator or run WeChat. In Creator preview, check that home remains the default with a saved session, guest quotes and both chart tabs are reachable, and the portfolio returns to either entry page. Verify that the latest chart numbers and axes fit in both guest and signed-in layouts, and that switching commodities never shows data from the previous one. Open **五档盘口** as a guest and while signed in, switch commodities, and check that live updates and **返回商品** leave the order form intact. Also check decimal price input, a closed-session queued order and cancellation, and Canvas fit after resizing.
