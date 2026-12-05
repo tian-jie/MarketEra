@@ -22,7 +22,7 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
         {
             Restore(saved);
             _saved = saved;
-            if (_world.BotPopulation != saved.World.Bots.Length)
+            if (!saved.World.BotStartingInventoryApplied || _world.BotPopulation != saved.World.Bots.Length)
                 await SaveAsync();
         }
         else

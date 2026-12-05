@@ -7,6 +7,7 @@ public sealed partial class TradingWorld
     private const int ContinuousHour = 7;
     private const int CloseHour = 22;
     private const int BotCount = 10_000;
+    private const int BotStartingQuantity = 1_000;
     private const long PlayerStartingCash = 10_000L * 100;
     private const long BotStartingCash = 9_999_999L * 100;
 
@@ -22,10 +23,7 @@ public sealed partial class TradingWorld
     {
         _markets = Products.Select(product => new Market(new TradingMarketSnapshot(
             product.Category, product.InitialPrice, 0, 0, 0, [new(0, product.InitialPrice)]), Hour)).ToArray();
-        _bots = Enumerable.Range(0, BotCount).Select(index => NewBot(index)).ToArray();
-        for (var index = 0; index < BotCount; index += 4)
-            foreach (var market in _markets)
-                _bots[index].Holdings.Add(market.Category, (2_000, null));
+        _bots = Enumerable.Range(0, BotCount).Select(NewBot).ToArray();
     }
 
     public TradingWorld(TradingSnapshot snapshot, bool replenishBots = false)
@@ -37,9 +35,13 @@ public sealed partial class TradingWorld
         foreach (var player in snapshot.Players)
             _players.Add(player.Id, new Account(player.Portfolio) { PlayerId = player.Id, Trades = new(player.Trades ?? []) });
         var botCount = replenishBots ? Math.Max(BotCount, snapshot.Bots.Length) : snapshot.Bots.Length;
-        _bots = Enumerable.Range(0, botCount).Select(index => index < snapshot.Bots.Length
-            ? new Account(snapshot.Bots[index]) { BotIndex = index }
-            : NewBot(index)).ToArray();
+        _bots = Enumerable.Range(0, botCount).Select(index =>
+        {
+            if (index >= snapshot.Bots.Length) return NewBot(index);
+            var bot = new Account(snapshot.Bots[index]) { BotIndex = index };
+            if (!snapshot.BotStartingInventoryApplied) SetBotStartingInventory(bot);
+            return bot;
+        }).ToArray();
         foreach (var saved in snapshot.Orders ?? [])
         {
             var order = saved.Order;
@@ -57,7 +59,19 @@ public sealed partial class TradingWorld
         }
     }
 
-    private static Account NewBot(int index) => new(BotStartingCash) { BotIndex = index };
+    private static Account NewBot(int index)
+    {
+        var bot = new Account(BotStartingCash) { BotIndex = index };
+        SetBotStartingInventory(bot);
+        return bot;
+    }
+
+    private static void SetBotStartingInventory(Account bot)
+    {
+        foreach (var product in Products)
+            if (bot.Holdings.GetValueOrDefault(product.Category).Quantity != BotStartingQuantity)
+                bot.Holdings[product.Category] = (BotStartingQuantity, null);
+    }
 
     public long Hour { get; private set; }
     public string Phase => (Hour % 24) switch
@@ -73,7 +87,7 @@ public sealed partial class TradingWorld
         _bots.Select(bot => bot.Capture()).ToArray(),
         _markets.SelectMany(market => market.Bids.Concat(market.Asks)).OrderBy(order => order.Id)
             .Select(order => new TradingOrderSnapshot(View(order), order.Owner.PlayerId, order.Owner.BotIndex, order.FilledNotional)).ToArray(),
-        _lastOrderId);
+        _lastOrderId, BotStartingInventoryApplied: true);
 
     public IReadOnlyList<TradingQuote> Quotes() => _markets.Select(market => market.Quote()).ToArray();
 

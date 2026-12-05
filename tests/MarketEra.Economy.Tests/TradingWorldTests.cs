@@ -288,7 +288,7 @@ public class TradingWorldTests
     }
 
     [Fact]
-    public void LegacySnapshotAnchorsRoundedMidAndPreservesBalancesHoldingsAndHistoricalFills()
+    public void LegacySnapshotPreservesPlayerStateAndGivesAllBotsStartingInventory()
     {
         var player = Guid.NewGuid();
         var snapshot = JsonSerializer.Deserialize<TradingSnapshot>($$$"""
@@ -317,9 +317,35 @@ public class TradingWorldTests
         Assert.Equal(10_001, Assert.Single(world.History("grain")).Price);
         var bots = world.Capture().Bots;
         Assert.Equal(10_000, bots.Length);
-        Assert.Equal(snapshot.Bots[0].Holdings, bots[0].Holdings);
         Assert.Equal(snapshot.Bots[0].Cash, bots[0].Cash);
-        Assert.All(bots.Skip(1), bot => Assert.Empty(bot.Holdings));
+        Assert.All(bots, bot => Assert.Equal(StartingBotHoldings, bot.Holdings));
+    }
+
+    [Fact]
+    public void BotInventoryMigrationResetsStockOnceAndKeepsActiveOrders()
+    {
+        var buyer = Player();
+        var order = new TradingOrder(1, "grain", "sell", 4, 10_000, 4, "open", 7);
+        var legacy = World(buyer).Capture() with
+        {
+            Hour = 7, BotStartingInventoryApplied = false,
+            Bots = [new TradingPortfolio(100_000, [new("grain", 2_000), new("cloth", 3)])],
+            Orders = [new(order, null, 0, 0)], LastOrderId = 1
+        };
+        var world = new TradingWorld(legacy);
+        var migrated = world.Capture();
+        Assert.True(migrated.BotStartingInventoryApplied);
+        Assert.Equal(StartingBotHoldings, Assert.Single(migrated.Bots).Holdings);
+        Assert.Equal(Assert.Single(legacy.Bots).Cash, Assert.Single(migrated.Bots).Cash);
+        Assert.Equal(legacy.Orders, migrated.Orders);
+        Assert.Equal(new TradingDepthLevel(10_000, 4), Assert.Single(Quote(world).Asks));
+
+        Assert.Equal("filled", world.PlaceOrder(buyer.Id, "grain", "buy", 4, 10_000).Status);
+        var restored = RoundTrip(world).Capture();
+        TradingHolding[] afterSale = [new("grain", 996), new("cloth", 1_000), new("iron", 1_000)];
+        Assert.Equal(afterSale, Assert.Single(restored.Bots).Holdings);
+        Assert.Empty(restored.Orders!);
+        Assert.Equal(4, Assert.Single(Assert.Single(restored.Players).Portfolio.Holdings).Quantity);
     }
 
     [Fact]
@@ -371,8 +397,9 @@ public class TradingWorldTests
         Assert.Equal(1_000_000, world.Portfolio(player).Cash);
         Assert.Equal(10_000, world.BotPopulation);
         Assert.All(initial.Bots, bot => Assert.Equal(999_999_900L, bot.Cash));
-        Assert.Contains(initial.Bots, bot => bot.Holdings.Length > 0);
-        Assert.Contains(initial.Bots, bot => bot.Holdings.Length == 0);
+        Assert.True(initial.BotStartingInventoryApplied);
+        Assert.Empty(world.Portfolio(player).Holdings);
+        Assert.All(initial.Bots, bot => Assert.Equal(StartingBotHoldings, bot.Holdings));
         AdvanceTo(world, 6);
         var waiting = world.Capture();
         Assert.NotEmpty(waiting.Orders!);
@@ -440,7 +467,7 @@ public class TradingWorldTests
         var opening = new TradingTurnover(0, 0, 20_200);
         Assert.Equal(opening, uncrossed.Turnover);
         Assert.Equal(new TradingIntradayPoint(7, 10_100, opening), uncrossed.Intraday[^1]);
-        Assert.Equal(new TradingCandle(0, 10_100, 10_100, 10_100, 10_100, opening), Assert.Single(uncrossed.Candles));
+        Assert.Equal(new TradingCandle(0, 10_100, 10_100, 10_100, 10_100, opening, 10_000), Assert.Single(uncrossed.Candles));
         world.PlaceOrder(seller.Id, "grain", "sell", 1, 9_800);
         world.PlaceOrder(seller.Id, "grain", "sell", 1, 10_600);
         Assert.Equal(opening, world.Chart("grain").Turnover);
@@ -452,7 +479,7 @@ public class TradingWorldTests
         var turnover = new TradingTurnover(20_400, 10_700, 20_200);
         Assert.Equal(turnover, chart.Turnover);
         Assert.Equal(new TradingIntradayPoint[] { new(6, 10_000, zero), new(7, 10_700, turnover) }, chart.Intraday);
-        Assert.Equal(new TradingCandle(0, 10_100, 10_700, 9_800, 10_700, turnover), Assert.Single(chart.Candles));
+        Assert.Equal(new TradingCandle(0, 10_100, 10_700, 9_800, 10_700, turnover, 10_000), Assert.Single(chart.Candles));
         Assert.Equal(new TradingHistoryPoint(7, 10_100), world.History("grain")[^1]);
         var cloth = world.Chart("cloth");
         Assert.Empty(cloth.Candles);
@@ -477,7 +504,7 @@ public class TradingWorldTests
             new(6, 10_000, zero), new(7, 10_700, hourSeven), new(8, 10_300, new(10_300, 0, 0)), new(9, 10_300, zero)
         }, chart.Intraday);
         Assert.Equal(new TradingTurnover(41_400, 10_700, 20_200), chart.Turnover);
-        Assert.Equal(new TradingCandle(0, 10_100, 10_700, 9_800, 10_300, chart.Turnover), Assert.Single(chart.Candles));
+        Assert.Equal(new TradingCandle(0, 10_100, 10_700, 9_800, 10_300, chart.Turnover, 10_000), Assert.Single(chart.Candles));
     }
 
     [Fact]
@@ -523,6 +550,7 @@ public class TradingWorldTests
             Assert.Equal(default(TradingTurnover), point.Turnover);
         });
         Assert.Equal(new long[] { 0, 1 }, quiet.Candles.Select(candle => candle.Day));
+        Assert.Equal(new long?[] { 10_000, 10_500 }, quiet.Candles.Select(candle => candle.PreviousClose));
         Assert.Equal(new TradingTurnover(10_600, 0, 0), quiet.Candles[^1].Turnover);
         Assert.Equal(default(TradingTurnover), quiet.Turnover);
 
@@ -530,7 +558,25 @@ public class TradingWorldTests
         Trade(10_700);
         Assert.Equal(new long[] { 0, 1, 29 }, world.Chart("grain").Candles.Select(candle => candle.Day));
         AdvanceTo(world, 30 * 24);
-        Assert.Equal(new long[] { 1, 29 }, world.Chart("grain").Candles.Select(candle => candle.Day));
+        var retained = RoundTrip(world).Chart("grain").Candles;
+        Assert.Equal(new long[] { 1, 29 }, retained.Select(candle => candle.Day));
+        Assert.Equal(new long?[] { 10_500, 10_600 }, retained.Select(candle => candle.PreviousClose));
+    }
+
+    [Fact]
+    public void LegacyCandleReferencesUseThePreAuctionPriceWithoutInventingMissingHistory()
+    {
+        var snapshot = World().Capture();
+        snapshot.Markets[0] = snapshot.Markets[0] with
+        {
+            MidFen = 10_500, PreviousClose = 10_500, DayPreviousClose = null,
+            History = [new(24 + 6, 10_000), new(24 + 7, 10_400), new(48 + 7, 10_500)],
+            Candles = [new(0, 10_000, 10_000, 10_000, 10_000), new(1, 10_400, 10_400, 10_400, 10_400),
+                new(2, 10_500, 10_500, 10_500, 10_500)]
+        };
+        var world = new TradingWorld(snapshot with { Hour = 48 + 22 });
+        Assert.Equal(new long?[] { null, 10_000, null }, world.Chart("grain").Candles.Select(candle => candle.PreviousClose));
+        Assert.Equal(world.Chart("grain").Candles, RoundTrip(world).Chart("grain").Candles);
     }
 
     [Fact]
@@ -631,7 +677,7 @@ public class TradingWorldTests
         world = RoundTrip(world);
         var incomplete = world.Chart("grain");
         Assert.Null(incomplete.Turnover);
-        Assert.Equal(new[] { yesterday, today with { High = 10_100, Close = 10_100 } }, incomplete.Candles);
+        Assert.Equal(new[] { yesterday, today with { High = 10_100, Close = 10_100, PreviousClose = 10_000 } }, incomplete.Candles);
 
         AdvanceTo(world, 48);
         Assert.Equal(default(TradingTurnover), world.Chart("grain").Turnover);
@@ -696,6 +742,8 @@ public class TradingWorldTests
 
     private static TradingWorld RoundTrip(TradingWorld world) =>
         new(JsonSerializer.Deserialize<TradingSnapshot>(JsonSerializer.Serialize(world.Capture()))!);
+
+    private static readonly TradingHolding[] StartingBotHoldings = [new("grain", 1_000), new("cloth", 1_000), new("iron", 1_000)];
 
     private static int Stock(TradingSnapshot snapshot, string category) => snapshot.Bots
         .Sum(bot => bot.Holdings.FirstOrDefault(holding => holding.Category == category)?.Quantity ?? 0);

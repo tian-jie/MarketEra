@@ -318,6 +318,27 @@ public class TradingApiTests
     }
 
     [Fact]
+    public async Task StartupPersistsTheBotInventoryUpgradeEvenForAFullPopulation()
+    {
+        using var environment = new TradingApiTestEnvironment();
+        var world = new TradingWorld().Capture() with { BotStartingInventoryApplied = false };
+        world.Bots[0] = new TradingPortfolio(12_345, []);
+        world.Bots[^1] = new TradingPortfolio(54_321, [new("grain", 2_000)]);
+        await File.WriteAllTextAsync(environment.SnapshotPath, JsonSerializer.Serialize(new TradingSave(world, []), JsonSerializerOptions.Web));
+        await using var factory = environment.CreateFactory();
+        using var client = factory.CreateClient();
+        Assert.Equal(0, (await GetMarketAsync(client)).Hour);
+
+        var persisted = JsonSerializer.Deserialize<TradingSave>(await File.ReadAllTextAsync(environment.SnapshotPath), JsonSerializerOptions.Web)!.World;
+        Assert.True(persisted.BotStartingInventoryApplied);
+        Assert.Equal(10_000, persisted.Bots.Length);
+        Assert.Equal(12_345, persisted.Bots[0].Cash);
+        Assert.Equal(54_321, persisted.Bots[^1].Cash);
+        TradingHolding[] startingHoldings = [new("grain", 1_000), new("cloth", 1_000), new("iron", 1_000)];
+        Assert.All(persisted.Bots, bot => Assert.Equal(startingHoldings, bot.Holdings));
+    }
+
+    [Fact]
     public async Task MarketChartIsPublicAndRejectsInvalidCategories()
     {
         using var environment = new TradingApiTestEnvironment();
@@ -360,6 +381,8 @@ public class TradingApiTests
         var candles = grain.GetProperty("candles");
         var intraday = grain.GetProperty("intraday");
         Assert.Equal(JsonValueKind.Null, candles[0].GetProperty("turnover").ValueKind);
+        Assert.Equal(JsonValueKind.Null, candles[0].GetProperty("previousClose").ValueKind);
+        Assert.Equal(10_000, candles[1].GetProperty("previousClose").GetInt64());
         Assert.Equal(6, intraday[0].GetProperty("hour").GetInt32());
         Assert.Equal(7, intraday[1].GetProperty("hour").GetInt32());
         Assert.Equal(10_000, intraday[1].GetProperty("price").GetInt64());
@@ -548,7 +571,7 @@ public class TradingApiTests
         var turnover = new Turnover(0, 0, 3 * (Int128)price);
         Assert.Equal(new IntradayPoint[] { new(6, price, new(0, 0, 0)), new(7, price, turnover) }, chart.Intraday);
         Assert.Equal(turnover, chart.Turnover);
-        Assert.Equal(new Candle(0, price, price, price, price, turnover), Assert.Single(chart.Candles));
+        Assert.Equal(new Candle(0, price, price, price, price, turnover, price), Assert.Single(chart.Candles));
     }
 
     private static Task<Market> GetMarketAsync(HttpClient client) => GetAsync<Market>(client, "/market");
@@ -631,7 +654,7 @@ public class TradingApiTests
     private sealed record History(string Category, Point[] Points);
     private sealed record Chart(string Category, long Day, long PreviousClose, IntradayPoint[] Intraday, Candle[] Candles, Turnover? Turnover);
     private sealed record IntradayPoint(int Hour, long Price, Turnover? Turnover);
-    private sealed record Candle(long Day, long Open, long High, long Low, long Close, Turnover? Turnover);
+    private sealed record Candle(long Day, long Open, long High, long Low, long Close, Turnover? Turnover, long? PreviousClose);
     private sealed record Turnover(Int128 Buy, Int128 Sell, Int128 Auction);
     private sealed record Point(long Hour, long Price);
     private sealed record Portfolio(long Cash, Holding[] Holdings, long AvailableCash);

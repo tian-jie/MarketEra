@@ -6,10 +6,10 @@ MarketEra is a commodity trading game with a server-run market and a portrait Co
 
 ## Features
 
-- View quotes, up to 30 game days of daily candlesticks, and today's hourly intraday chart for `grain`, `cloth`, and `iron` without signing in. Below each price chart, aligned stacked bars show market-wide turnover by hour or day, split into aggressive buys, aggressive sells, and auction trades.
+- View quotes, up to 30 game days of daily candlesticks, and today's hourly intraday chart for `grain`, `cloth`, and `iron` without signing in. Both charts keep gold prices on the left and show percentage changes from the applicable previous close on the right. Below each price chart, aligned stacked bars show market-wide turnover by hour or day, split into aggressive buys, aggressive sells, and auction trades.
 - Create an account or sign in with a username and password to trade and view your cash and holdings. New player accounts start with `1000000` fen.
 - Place limit orders on the central order book, cancel unfilled quantities, and view available cash, available holdings, and fills. Orders match by price then time, with commissions charged on fills. There are no direct NPC trades.
-- The server advances game time automatically. Each game day has an opening auction at 07:00, continuous trading until 22:00, and overnight order entry for the next session. A fresh world has 10,000 bots that follow the same trading rules. Prices and balances use integer fen in the API.
+- The server advances game time automatically. Each game day has an opening auction at 07:00, continuous trading until 22:00, and overnight order entry for the next session. A fresh world has 10,000 bots that follow the same trading rules, each starting with 1,000 units of every commodity. Prices and balances use integer fen in the API.
 
 ## Repository layout
 
@@ -50,6 +50,8 @@ The API runs in the foreground. Open another terminal to view public quotes and 
 curl http://127.0.0.1:5000/market
 curl 'http://127.0.0.1:5000/market/chart?category=grain'
 ```
+
+The chart response keeps today's fixed `previousClose` at the top level and adds `previousClose` to each daily candle for that candle's game day. Both are in fen. A candle's reference is `null` when an older snapshot lacks it and the saved 06:00 price cannot recover it. See the [trading reference](docs/trading.md#http-接口).
 
 ### Create an account and trade
 
@@ -173,9 +175,11 @@ On the same filesystem, both paths should show the same inode number and a link 
 
 1. Start `MarketEra.Api` using the API quick-start command above and leave it running.
 2. With your scene open, use Creator's **Preview / Play** control to launch browser preview.
-3. Preview starts on the `MarketEra` home screen. Open **浏览交易市场** (browse market) or **进入交易市场** (enter market) to see the quote list. Tap **粮食** (grain), **布匹** (cloth), or **铁料** (iron) to open its details, where daily candlesticks, hourly intraday charts, and five-level depth are available even without signing in. Use **前一天** / **后一天** to view turnover for another day with a candle; the intraday tab pairs today's running totals with per-hour turnover bars.
+3. Preview starts on the `MarketEra` home screen. Open **浏览交易市场** (browse market) or **进入交易市场** (enter market) to see the quote list. Tap **粮食** (grain), **布匹** (cloth), or **铁料** (iron) to open its details, where daily candlesticks, hourly intraday charts, and five-level depth are available even without signing in.
 4. Enter **用户名** (username) and **密码** (password), then click **创建账号** (create account) or **登录** (sign in). The client remembers the token for that API URL when local storage is available and validates it on startup.
-5. After signing in, open the commodity details from the market list, choose buy or sell, and enter a limit price in gold and a quantity. Click **核对订单** (review order), then **确认下单** (place order). Check your active orders, holdings, and fills; use **撤单** (cancel) to cancel an unfilled remainder. **刷新** (refresh) fetches data but does not advance time.
+5. After signing in, open the commodity details from the market list and choose buy or sell. You can also click **卖出** (sell) on a commodity in **我的持仓** (my holdings) to open its sell-only form. Enter a limit price in gold and a quantity, click **核对订单** (review order), then **确认下单** (place order). The holdings shortcut requires available, unreserved units and does not submit an order until you confirm. Check your active orders, holdings, and fills; use **撤单** (cancel) to cancel an unfilled remainder. **刷新** (refresh) fetches data but does not advance time.
+
+In the daily tab, use **前一天** / **后一天** to select another candle. The right axis uses the selected day's previous close, and the detail shows that day's turnover and signed percentage change to two decimal places, using the latest traded price before the close. OHLC still shows prices, and candle color still compares close with open. The intraday tab uses today's fixed previous close, marked by a dashed `0%` line, and pairs today's running totals with per-hour turnover bars. A new world uses the commodity's initial reference before its first close; if a historical reference can't be recovered, the daily detail shows `—` instead of guessing the change.
 
 The UI uses Simplified Chinese with no language switcher. Guests poll about every 15 seconds. Signed-in clients connect to `/market/stream` using browser `WebSocket` or WeChat `wx.connectSocket`. The first text message is `{"token":"TOKEN"}`. The server sends an initial snapshot and publishes updates on each game hour and on successful order placement or cancellation. Snapshots have the same `{hour,quotes,serverTime,phase,revision}` shape as `GET /market`. `serverTime` is Unix milliseconds; `revision` is process-local and resets on restart. If push is unavailable, the client polls and attempts to reconnect while signed in.
 
@@ -225,6 +229,8 @@ dotnet run --project src/MarketEra.Api --no-launch-profile --urls http://127.0.0
 ```
 
 Replace `YOUR_PASSWORD` with your local credential; do not commit it. The order book can load snapshots from the earlier instant-trading version. Trading snapshots are separate from the older shop-world snapshots (a separate row in PostgreSQL), which are left untouched. Account credentials, portfolios, fills, and active orders persist, but session tokens live in process memory. Sign in again after expiry or an API restart.
+
+On first load of an unmigrated trading snapshot, each existing bot's holdings are set to exactly 1,000 units of every commodity. Balances, player holdings, and active orders are preserved. The snapshot records a migration marker so later loads keep the quantities resulting from trading. Any bots created to fill missing slots also start with 1,000 units of every commodity.
 
 ### WeChat and public deployment
 

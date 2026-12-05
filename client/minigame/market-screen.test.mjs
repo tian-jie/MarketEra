@@ -43,8 +43,10 @@ test("guest sees public market and charts without calling authenticated endpoint
   await screen.start();
   await screen.refreshTradeHistory();
   screen.reviewOrder("10", "1");
+  screen.reviewPortfolioSale("grain", "10", "1");
   await screen.confirmOrder();
   await screen.cancelOrder(7);
+  assert.equal(screen.portfolioSellAvailable("grain"), null);
   assert.equal(screen.account, null);
   assert.equal(screen.pendingOrder, null);
   assert.equal(screen.market, market);
@@ -173,6 +175,71 @@ test("review and confirmation place exact limit terms even with no bid or ask", 
   assert.equal(screen.pendingOrder, null);
   assert.equal(screen.orders, active);
   assert.equal(screen.portfolio, reserved);
+});
+
+test("a portfolio sale uses the selected holding's commodity without changing the market form", async () => {
+  const requests = [];
+  const clothQuote = { ...quote, category: "cloth", bid: null };
+  let clothHolding = { ...holding, category: "cloth", availableQuantity: 2 };
+  const { screen } = setup({
+    market: async () => ({ ...market, phase: "closed", quotes: [quote, clothQuote] }),
+    portfolio: async () => ({ ...portfolio, holdings: [holding, clothHolding] }),
+    placeOrder: async (token, order) => {
+      requests.push([token, order]);
+      clothHolding = { ...clothHolding, availableQuantity: 0 };
+      return { ...openOrder, ...order, remaining: order.quantity, status: "queued" };
+    },
+  }, "token");
+  await screen.start();
+  assert.equal(screen.portfolioSellAvailable("cloth"), 2);
+  screen.reviewPortfolioSale("cloth", "10.01", "2");
+  const terms = { category: "cloth", side: "sell", limitPrice: 1001, quantity: 2 };
+  assert.deepEqual(screen.pendingOrder, terms);
+  assert.deepEqual(requests, []);
+  const submit = screen.confirmOrder();
+  await screen.confirmOrder();
+  await submit;
+  assert.deepEqual(requests, [["token", { ...terms, sentAt: 1500, gameDay: 0 }]]);
+  assert.equal(screen.lastOrder.status, "queued");
+  assert.equal(screen.portfolioSellAvailable("cloth"), 0);
+  assert.deepEqual([screen.category, screen.orderSide], ["grain", "buy"]);
+});
+
+test("portfolio sale rejects frozen or unavailable inventory at review and at confirmation", async () => {
+  let available = 1;
+  let fail = false;
+  const { screen } = setup({
+    portfolio: async () => {
+      if (fail) throw new Error("offline");
+      return { ...portfolio, holdings: [{ ...holding, availableQuantity: available }] };
+    },
+    placeOrder: async () => assert.fail("invalid sale reached the server"),
+  }, "token");
+  await screen.start();
+  assert.equal(screen.portfolioSellAvailable("iron"), 0);
+  for (const [price, quantity, error] of [
+    ["10", "2", "insufficient_inventory"], ["10", "0", "invalid_input"], ["12.01", "1", "price_out_of_band"],
+  ]) {
+    screen.reviewPortfolioSale("grain", price, quantity);
+    assert.equal(screen.orderError, error);
+    assert.equal(screen.pendingOrder, null);
+    await screen.confirmOrder();
+  }
+
+  for (const unavailable of [false, true]) {
+    fail = false;
+    available = 1;
+    await screen.refreshAccountData();
+    screen.reviewPortfolioSale("grain", "10", "1");
+    assert.equal(screen.pendingOrder.quantity, 1);
+    fail = unavailable;
+    available = 0;
+    await screen.refreshAccountData();
+    assert.equal(screen.portfolioSellAvailable("grain"), unavailable ? null : 0);
+    await screen.confirmOrder();
+    assert.equal(screen.orderError, unavailable ? "portfolio_unavailable" : "insufficient_inventory");
+    assert.equal(screen.pendingOrder, null);
+  }
 });
 
 test("invalid inputs cannot be confirmed; edits and band changes invalidate review", async () => {
