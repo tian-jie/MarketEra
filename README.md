@@ -6,7 +6,7 @@ MarketEra is a commodity trading game with a server-run market and a portrait Co
 
 ## Features
 
-- View quotes, up to 30 game days of daily candlesticks, and today's hourly intraday chart for `grain`, `cloth`, and `iron` without signing in.
+- View quotes, up to 30 game days of daily candlesticks, and today's hourly intraday chart for `grain`, `cloth`, and `iron` without signing in. Below each price chart, aligned stacked bars show market-wide turnover by hour or day, split into aggressive buys, aggressive sells, and auction trades.
 - Create an account or sign in with a username and password to trade and view your cash and holdings. New player accounts start with `1000000` fen.
 - Place limit orders on the central order book, cancel unfilled quantities, and view available cash, available holdings, and fills. Orders match by price then time, with commissions charged on fills. There are no direct NPC trades.
 - The server advances game time automatically. Each game day has an opening auction at 07:00, continuous trading until 22:00, and overnight order entry for the next session. A fresh world has 10,000 bots that follow the same trading rules. Prices and balances use integer fen in the API.
@@ -173,7 +173,7 @@ On the same filesystem, both paths should show the same inode number and a link 
 
 1. Start `MarketEra.Api` using the API quick-start command above and leave it running.
 2. With your scene open, use Creator's **Preview / Play** control to launch browser preview.
-3. Preview starts on the `MarketEra` home screen. Open **浏览交易市场** (browse market) or **进入交易市场** (enter market) to see the quote list. Tap **粮食** (grain), **布匹** (cloth), or **铁料** (iron) to open its details, where daily candlesticks, hourly intraday charts, and five-level depth are available even without signing in.
+3. Preview starts on the `MarketEra` home screen. Open **浏览交易市场** (browse market) or **进入交易市场** (enter market) to see the quote list. Tap **粮食** (grain), **布匹** (cloth), or **铁料** (iron) to open its details, where daily candlesticks, hourly intraday charts, and five-level depth are available even without signing in. Use **前一天** / **后一天** to view turnover for another day with a candle; the intraday tab pairs today's running totals with per-hour turnover bars.
 4. Enter **用户名** (username) and **密码** (password), then click **创建账号** (create account) or **登录** (sign in). The client remembers the token for that API URL when local storage is available and validates it on startup.
 5. After signing in, open the commodity details from the market list, choose buy or sell, and enter a limit price in gold and a quantity. Click **核对订单** (review order), then **确认下单** (place order). Check your active orders, holdings, and fills; use **撤单** (cancel) to cancel an unfilled remainder. **刷新** (refresh) fetches data but does not advance time.
 

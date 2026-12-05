@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { GameNavigation, dailyChart, depthRows, errorMessage, estimateHolding, formatAverageCost, formatGameHour, formatMoney, formatSignedMoney, formatSignedPercent, intradayChart, parseLimitPrice, parseQuantity } from "./assets/scripts/view.ts";
+import { GameNavigation, dailyCandleSelection, dailyChart, depthRows, errorMessage, estimateHolding, formatAverageCost, formatGameHour, formatMoney, formatSignedMoney, formatSignedPercent, formatTurnoverScale, intradayChart, parseLimitPrice, parseQuantity, turnoverLabels } from "./assets/scripts/view.ts";
 
 test("home remains the default when an account is restored or created", () => {
   const nav = new GameNavigation();
@@ -169,6 +169,28 @@ test("daily candles preserve gaps, use wick extremes, and compare close with ope
   assert.equal(dailyChart([candles[2]]).bars[0].close, 0.5);
 });
 
+test("daily selection defaults to latest, navigates across missing days, and shows the selected day's turnover", () => {
+  const first = { day: 0, turnover: { buy: 5001, sell: 0, auction: 3000 } };
+  const latest = { day: 2, turnover: { buy: 0, sell: 2100, auction: 0 } };
+  const candles = [first, latest];
+  assert.equal(dailyCandleSelection([]), null);
+  assert.deepEqual(dailyCandleSelection(candles), { candle: latest, index: 1, previousDay: 0, nextDay: undefined });
+  assert.deepEqual(dailyCandleSelection(candles, 0), { candle: first, index: 0, previousDay: undefined, nextDay: 2 });
+  assert.equal(dailyCandleSelection([latest], 0).candle, latest);
+  assert.deepEqual(turnoverLabels(dailyCandleSelection(candles, 0).candle.turnover), {
+    buy: "主动买入 50.01", sell: "主动卖出 0.00", auction: "集合竞价 30.00",
+  });
+});
+
+test("turnover keeps zero, unavailable history, and unsafe amounts distinct", () => {
+  for (const turnover of [undefined, null]) {
+    assert.deepEqual(turnoverLabels(turnover), { buy: "主动买入 —", sell: "主动卖出 —", auction: "集合竞价 —" });
+  }
+  assert.deepEqual(turnoverLabels({ buy: 0, sell: 137, auction: 2 ** 54 }), {
+    buy: "主动买入 0.00", sell: "主动卖出 1.37", auction: "集合竞价 —",
+  });
+});
+
 test("intraday uses hourly positions, breaks missing hours, and scales the previous close", () => {
   const points = [{ hour: 7, price: 110 }, { hour: 8, price: 115 }, { hour: 22, price: 120 }];
   const series = intradayChart(points, 100);
@@ -176,13 +198,47 @@ test("intraday uses hourly positions, breaks missing hours, and scales the previ
   assert.deepEqual([series.min, series.max, series.previousCloseY], [100, 120, 0]);
   assert.deepEqual(series.ticks.map(({ hour }) => hour), [7, 12, 17, 22]);
   assert.deepEqual(series.points, [
-    { x: 0, y: 0.5, joinsPrevious: false }, { x: 1 / 15, y: 0.75, joinsPrevious: true },
-    { x: 1, y: 1, joinsPrevious: false },
+    { x: 0.5 / 16, y: 0.5, joinsPrevious: false }, { x: 1.5 / 16, y: 0.75, joinsPrevious: true },
+    { x: 15.5 / 16, y: 1, joinsPrevious: false },
   ]);
   const auction = intradayChart([{ hour: 6, price: 100 }], 100);
   assert.equal(auction.ticks[0].hour, 6);
-  assert.deepEqual(auction.points, [{ x: 0, y: 0.5, joinsPrevious: false }]);
+  assert.deepEqual(auction.points, [{ x: 0.5 / 17, y: 0.5, joinsPrevious: false }]);
   assert.equal(intradayChart([], 100), null);
+});
+
+test("intraday stacks independent hourly amounts on the price axis and keeps zero and missing distinct", () => {
+  const chart = intradayChart([
+    { hour: 7, price: 100, turnover: { buy: 200, sell: 100, auction: 100 } },
+    { hour: 8, price: 102, turnover: { buy: 0, sell: 0, auction: 0 } },
+    { hour: 10, price: 101, turnover: null },
+    { hour: 22, price: 101, turnover: { buy: 0, sell: 200, auction: 0 } },
+  ], 100);
+  const { turnover, points } = chart;
+  assert.equal(turnover.max, 400);
+  assert.equal(turnover.hasKnown, true);
+  assert.deepEqual(turnover.bars.map(({ x }) => x), points.map(({ x }) => x));
+  assert.deepEqual(turnover.bars.map(({ segments }) => segments), [
+    [{ kind: "buy", start: 0, end: 0.5 }, { kind: "sell", start: 0.5, end: 0.75 }, { kind: "auction", start: 0.75, end: 1 }],
+    [], null, [{ kind: "sell", start: 0, end: 0.5 }],
+  ]);
+  assert.ok(turnover.bars[0].x - turnover.width / 2 >= 0);
+  assert.ok(turnover.bars.at(-1).x + turnover.width / 2 <= 1);
+});
+
+test("daily turnover stays aligned to candle slots, skips days without candles, and supports old snapshots", () => {
+  const candle = { day: 3, open: 100, high: 115, low: 100, close: 110 };
+  const candles = [candle, { ...candle, day: 6, turnover: { buy: 0, sell: 1000, auction: 0 } }];
+  const { bars, turnover } = dailyChart(candles);
+  assert.deepEqual(turnover.bars.map(({ x }) => x), bars.map(({ x }) => x));
+  assert.deepEqual(turnover.bars, [{ x: 0.125, segments: null }, { x: 0.875, segments: [{ kind: "sell", start: 0, end: 1 }] }]);
+  assert.equal(turnover.max, 1000);
+  assert.equal(dailyChart([candle]).turnover.hasKnown, false);
+  const zero = dailyChart([{ ...candle, turnover: { buy: 0, sell: 0, auction: 0 } }]).turnover;
+  assert.deepEqual([zero.hasKnown, zero.max, zero.bars[0].segments], [true, 0, []]);
+  assert.equal(formatTurnoverScale(250), "2.50");
+  assert.equal(formatTurnoverScale(12_000_000), "12.0万");
+  assert.equal(formatTurnoverScale(14_000_000_000), "1.4亿");
 });
 
 test("known errors are actionable without surfacing raw codes", () => {

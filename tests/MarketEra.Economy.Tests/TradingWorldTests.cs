@@ -386,7 +386,19 @@ public class TradingWorldTests
         Assert.Contains(after.Bots, bot => bot.Cash != 999_999_900L);
         Assert.All(after.Bots, bot => Assert.True(bot.Cash >= 0));
         foreach (var quote in world.Quotes())
+        {
             Assert.Equal(Stock(initial, quote.Category), Stock(after, quote.Category));
+            var chart = world.Chart(quote.Category);
+            var turnover = Assert.IsType<TradingTurnover>(chart.Turnover);
+            Assert.Equal(new[] { 6, 7, 8 }, chart.Intraday.Select(point => point.Hour));
+            Assert.Equal(default(TradingTurnover), chart.Intraday[0].Turnover);
+            var opening = Assert.IsType<TradingTurnover>(chart.Intraday[1].Turnover);
+            var next = Assert.IsType<TradingTurnover>(chart.Intraday[2].Turnover);
+            Assert.True(opening.Auction > 0);
+            Assert.Equal(0, next.Auction);
+            Assert.True(next.Buy + next.Sell > 0);
+            Assert.Equal(new TradingTurnover(opening.Buy + next.Buy, opening.Sell + next.Sell, opening.Auction), turnover);
+        }
         Assert.Equal(JsonSerializer.Serialize(after), JsonSerializer.Serialize(restored.Capture()));
     }
 
@@ -408,41 +420,64 @@ public class TradingWorldTests
     public void ChartAggregatesAuctionAndContinuousFillsAndUpdatesTheCurrentHour()
     {
         var buyer = Player();
-        var seller = Player(stock: 5);
+        var seller = Player(stock: 7);
+        var zero = default(TradingTurnover);
         var world = World(buyer, seller);
         AdvanceTo(world, 5);
         Assert.Empty(world.Chart("grain").Intraday);
+        Assert.Equal(default(TradingTurnover), world.Chart("grain").Turnover);
         world.PlaceOrder(seller.Id, "grain", "sell", 1, 10_100);
-        world.PlaceOrder(buyer.Id, "grain", "buy", 1, 10_200);
+        world.PlaceOrder(seller.Id, "grain", "sell", 1, 10_100);
+        world.PlaceOrder(buyer.Id, "grain", "buy", 2, 10_200);
         AdvanceTo(world, 6);
         var auction = world.Chart("grain");
-        Assert.Equal(new TradingIntradayPoint(6, 10_000), Assert.Single(auction.Intraday));
+        Assert.Equal(new TradingIntradayPoint(6, 10_000, zero), Assert.Single(auction.Intraday));
         Assert.Empty(auction.Candles);
+        Assert.Equal(default(TradingTurnover), auction.Turnover);
 
         AdvanceTo(world, 7);
-        Assert.Equal(new TradingCandle(0, 10_100, 10_100, 10_100, 10_100), Assert.Single(world.Chart("grain").Candles));
+        var uncrossed = world.Chart("grain");
+        var opening = new TradingTurnover(0, 0, 20_200);
+        Assert.Equal(opening, uncrossed.Turnover);
+        Assert.Equal(new TradingIntradayPoint(7, 10_100, opening), uncrossed.Intraday[^1]);
+        Assert.Equal(new TradingCandle(0, 10_100, 10_100, 10_100, 10_100, opening), Assert.Single(uncrossed.Candles));
         world.PlaceOrder(seller.Id, "grain", "sell", 1, 9_800);
         world.PlaceOrder(seller.Id, "grain", "sell", 1, 10_600);
-        world.PlaceOrder(buyer.Id, "grain", "buy", 2, 10_700);
+        Assert.Equal(opening, world.Chart("grain").Turnover);
+        var buy = world.PlaceOrder(buyer.Id, "grain", "buy", 3, 10_700);
+        Assert.Equal(("partial", 1), (buy.Status, buy.Remaining));
+        Assert.Equal(new TradingTurnover(20_400, 0, 20_200), world.Chart("grain").Turnover);
         world.PlaceOrder(seller.Id, "grain", "sell", 1, 10_200);
-        world.PlaceOrder(buyer.Id, "grain", "buy", 1, 10_200);
         var chart = world.Chart("grain");
-        Assert.Equal(new TradingIntradayPoint[] { new(6, 10_000), new(7, 10_200) }, chart.Intraday);
-        Assert.Equal(new TradingCandle(0, 10_100, 10_600, 9_800, 10_200), Assert.Single(chart.Candles));
+        var turnover = new TradingTurnover(20_400, 10_700, 20_200);
+        Assert.Equal(turnover, chart.Turnover);
+        Assert.Equal(new TradingIntradayPoint[] { new(6, 10_000, zero), new(7, 10_700, turnover) }, chart.Intraday);
+        Assert.Equal(new TradingCandle(0, 10_100, 10_700, 9_800, 10_700, turnover), Assert.Single(chart.Candles));
         Assert.Equal(new TradingHistoryPoint(7, 10_100), world.History("grain")[^1]);
-        Assert.Empty(world.Chart("cloth").Candles);
+        var cloth = world.Chart("cloth");
+        Assert.Empty(cloth.Candles);
+        Assert.Equal(default(TradingTurnover), cloth.Turnover);
 
         world = RoundTrip(world);
         Assert.Equal(chart.Intraday, world.Chart("grain").Intraday);
         Assert.Equal(chart.Candles, world.Chart("grain").Candles);
+        Assert.Equal(chart.Turnover, world.Chart("grain").Turnover);
+        world.PlaceOrder(seller.Id, "grain", "sell", 1, 10_700);
+        world.PlaceOrder(buyer.Id, "grain", "buy", 1, 10_700);
+        var hourSeven = turnover with { Buy = 31_100 };
+        Assert.Equal(new TradingIntradayPoint(7, 10_700, hourSeven), world.Chart("grain").Intraday[^1]);
         AdvanceTo(world, 8);
-        Assert.Equal(new TradingIntradayPoint(8, 10_200), world.Chart("grain").Intraday[^1]);
+        Assert.Equal(new TradingIntradayPoint(8, 10_700, zero), world.Chart("grain").Intraday[^1]);
         world.PlaceOrder(seller.Id, "grain", "sell", 1, 10_300);
         world.PlaceOrder(buyer.Id, "grain", "buy", 1, 10_300);
         AdvanceTo(world, 9);
         chart = world.Chart("grain");
-        Assert.Equal(new TradingIntradayPoint[] { new(6, 10_000), new(7, 10_200), new(8, 10_300), new(9, 10_300) }, chart.Intraday);
-        Assert.Equal(new TradingCandle(0, 10_100, 10_600, 9_800, 10_300), Assert.Single(chart.Candles));
+        Assert.Equal(new TradingIntradayPoint[]
+        {
+            new(6, 10_000, zero), new(7, 10_700, hourSeven), new(8, 10_300, new(10_300, 0, 0)), new(9, 10_300, zero)
+        }, chart.Intraday);
+        Assert.Equal(new TradingTurnover(41_400, 10_700, 20_200), chart.Turnover);
+        Assert.Equal(new TradingCandle(0, 10_100, 10_700, 9_800, 10_300, chart.Turnover), Assert.Single(chart.Candles));
     }
 
     [Fact]
@@ -466,13 +501,15 @@ public class TradingWorldTests
         Assert.Equal(0, closed.Day);
         Assert.Equal(10_000, closed.PreviousClose);
         Assert.Equal(Enumerable.Range(6, 17), closed.Intraday.Select(point => point.Hour));
-        Assert.Equal(new TradingIntradayPoint(22, 10_500), closed.Intraday[^1]);
+        Assert.Equal(new TradingIntradayPoint(22, 10_500, default(TradingTurnover)), closed.Intraday[^1]);
+        Assert.Equal(new TradingTurnover(10_500, 0, 0), closed.Turnover);
 
         AdvanceTo(world, 24);
         var next = world.Chart("grain");
         Assert.Equal(1, next.Day);
         Assert.Equal(10_500, next.PreviousClose);
         Assert.Empty(next.Intraday);
+        Assert.Equal(default(TradingTurnover), next.Turnover);
         Assert.Equal(closed.Candles, next.Candles);
         AdvanceTo(world, 24 + 7);
         Trade(10_600);
@@ -480,8 +517,14 @@ public class TradingWorldTests
         var quiet = world.Chart("grain");
         Assert.Equal(10_600, quiet.PreviousClose);
         Assert.Equal(Enumerable.Range(6, 17), quiet.Intraday.Select(point => point.Hour));
-        Assert.All(quiet.Intraday, point => Assert.Equal(10_600, point.Price));
+        Assert.All(quiet.Intraday, point =>
+        {
+            Assert.Equal(10_600, point.Price);
+            Assert.Equal(default(TradingTurnover), point.Turnover);
+        });
         Assert.Equal(new long[] { 0, 1 }, quiet.Candles.Select(candle => candle.Day));
+        Assert.Equal(new TradingTurnover(10_600, 0, 0), quiet.Candles[^1].Turnover);
+        Assert.Equal(default(TradingTurnover), quiet.Turnover);
 
         AdvanceTo(world, 29 * 24 + 7);
         Trade(10_700);
@@ -502,16 +545,19 @@ public class TradingWorldTests
 
         var midSession = RestoreAsLegacy();
         Assert.Empty(midSession.Chart("grain").Intraday);
+        Assert.Null(midSession.Chart("grain").Turnover);
         midSession.PlaceOrder(seller.Id, "grain", "sell", 1, 10_500);
         midSession.PlaceOrder(buyer.Id, "grain", "buy", 1, 10_500);
         Assert.Equal(new TradingIntradayPoint(7, 10_500), Assert.Single(midSession.Chart("grain").Intraday));
         Assert.Empty(midSession.Chart("grain").Candles);
+        Assert.Null(RoundTrip(midSession).Chart("grain").Turnover);
 
         AdvanceTo(original, 22);
         var closed = RestoreAsLegacy().Chart("grain");
         Assert.Equal(10_000, closed.PreviousClose);
         Assert.Empty(closed.Intraday);
         Assert.Empty(closed.Candles);
+        Assert.Null(closed.Turnover);
 
         TradingWorld RestoreAsLegacy()
         {
@@ -520,10 +566,120 @@ public class TradingWorldTests
             {
                 Markets = snapshot.Markets.Select(market => market with
                 {
-                    DayPreviousClose = null, Intraday = null, Candles = null
+                    DayPreviousClose = null, Intraday = null, Candles = null, Turnover = null
                 }).ToArray()
             });
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LegacyIntradayTurnoverStaysUnknownEvenWhenTheDayTotalIsKnown(bool hasDailyTurnover)
+    {
+        var buyer = Player();
+        var seller = Player(stock: 3);
+        var world = World(buyer, seller);
+        void Trade(long price)
+        {
+            world.PlaceOrder(seller.Id, "grain", "sell", 1, price);
+            world.PlaceOrder(buyer.Id, "grain", "buy", 1, price);
+        }
+
+        AdvanceTo(world, 7);
+        Trade(10_100);
+        var snapshot = world.Capture();
+        var grain = snapshot.Markets[0];
+        snapshot.Markets[0] = grain with
+        {
+            Intraday = grain.Intraday!.Select(point => point with { Turnover = null }).ToArray(),
+            Turnover = hasDailyTurnover ? grain.Turnover : null,
+            Candles = grain.Candles!.Select(candle => candle with { Turnover = hasDailyTurnover ? candle.Turnover : null }).ToArray()
+        };
+        world = new(snapshot);
+        Assert.All(world.Chart("grain").Intraday, point => Assert.Null(point.Turnover));
+        Trade(10_200);
+        world = RoundTrip(world);
+        Assert.Equal(new TradingIntradayPoint[] { new(6, 10_000), new(7, 10_200) }, world.Chart("grain").Intraday);
+
+        AdvanceTo(world, 8);
+        Assert.Equal(default(TradingTurnover), world.Chart("grain").Intraday[^1].Turnover);
+        Trade(10_300);
+        var chart = RoundTrip(world).Chart("grain");
+        Assert.Equal(new TradingIntradayPoint[] { new(6, 10_000), new(7, 10_200), new(8, 10_300, new(10_300, 0, 0)) }, chart.Intraday);
+        TradingTurnover? daily = hasDailyTurnover ? new(30_600, 0, 0) : null;
+        Assert.Equal(daily, chart.Turnover);
+        Assert.Equal(daily, Assert.Single(chart.Candles).Turnover);
+    }
+
+    [Fact]
+    public void LegacyCurrentCandleStaysUnknownThroughMoreFillsAndReloadUntilMidnight()
+    {
+        var buyer = Player();
+        var seller = Player(stock: 2);
+        var snapshot = World(buyer, seller).Capture();
+        var yesterday = new TradingCandle(0, 10_000, 10_000, 10_000, 10_000);
+        var today = new TradingCandle(1, 10_000, 10_000, 10_000, 10_000);
+        // The current candle marks earlier fills even if the quote has no Open.
+        snapshot.Markets[0] = snapshot.Markets[0] with { Candles = [yesterday, today], Turnover = null };
+        var world = new TradingWorld(snapshot with { Hour = 24 + 7 });
+        Assert.Null(world.Chart("grain").Turnover);
+        Assert.Equal(default(TradingTurnover), world.Chart("cloth").Turnover);
+
+        world.PlaceOrder(seller.Id, "grain", "sell", 1, 10_100);
+        world.PlaceOrder(buyer.Id, "grain", "buy", 1, 10_100);
+        world = RoundTrip(world);
+        var incomplete = world.Chart("grain");
+        Assert.Null(incomplete.Turnover);
+        Assert.Equal(new[] { yesterday, today with { High = 10_100, Close = 10_100 } }, incomplete.Candles);
+
+        AdvanceTo(world, 48);
+        Assert.Equal(default(TradingTurnover), world.Chart("grain").Turnover);
+        AdvanceTo(world, 48 + 7);
+        world.PlaceOrder(seller.Id, "grain", "sell", 1, 10_200);
+        world.PlaceOrder(buyer.Id, "grain", "buy", 1, 10_200);
+        var complete = RoundTrip(world).Chart("grain");
+        Assert.Equal(new TradingTurnover(10_200, 0, 0), complete.Turnover);
+        Assert.Equal(incomplete.Candles, complete.Candles[..2]);
+        Assert.Equal(complete.Turnover, complete.Candles[^1].Turnover);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    [InlineData(6)]
+    public void LegacyNewDayWithoutCurrentCandleStartsAtZeroEvenWithStaleOpen(int hourOfDay)
+    {
+        var snapshot = World().Capture();
+        snapshot.Markets[0] = snapshot.Markets[0] with
+        {
+            Open = 10_000, Candles = [new TradingCandle(0, 10_000, 10_000, 10_000, 10_000)], Turnover = null
+        };
+        var chart = new TradingWorld(snapshot with { Hour = 24 + hourOfDay }).Chart("grain");
+        Assert.Equal(default(TradingTurnover), chart.Turnover);
+        Assert.Null(Assert.Single(chart.Candles).Turnover);
+    }
+
+    [Fact]
+    public void MarketWideTurnoverCanExceedInt64EvenWhenIndividualFillsDoNot()
+    {
+        const long price = 5_000_000_000_000_000_000;
+        var firstSeller = Player(stock: 1);
+        var secondSeller = Player(stock: 1);
+        var firstBuyer = Player(cash: long.MaxValue);
+        var secondBuyer = Player(cash: long.MaxValue);
+        var snapshot = World(firstSeller, secondSeller, firstBuyer, secondBuyer).Capture();
+        snapshot.Markets[0] = snapshot.Markets[0] with { MidFen = price, PreviousClose = price };
+        var world = new TradingWorld(snapshot with { Hour = 7 });
+        world.PlaceOrder(firstSeller.Id, "grain", "sell", 1, price);
+        world.PlaceOrder(secondSeller.Id, "grain", "sell", 1, price);
+        world.PlaceOrder(firstBuyer.Id, "grain", "buy", 1, price);
+        world.PlaceOrder(secondBuyer.Id, "grain", "buy", 1, price);
+
+        var chart = RoundTrip(world).Chart("grain");
+        Assert.Equal(new TradingTurnover((Int128)price * 2, 0, 0), chart.Turnover);
+        Assert.Equal(chart.Turnover, Assert.Single(chart.Candles).Turnover);
+        Assert.Equal(chart.Turnover, Assert.Single(chart.Intraday).Turnover);
     }
 
     private static TradingPlayerSnapshot Player(int stock = 0, long cash = 1_000_000, decimal? cost = null) =>

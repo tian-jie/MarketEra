@@ -1,4 +1,4 @@
-import { depthLevelCount, type Category, type DailyCandle, type Holding, type Market, type OrderStatus, type Phase, type IntradayPoint, type Quote, type Side } from "./api.ts";
+import { depthLevelCount, type Category, type DailyCandle, type DailyTurnover, type Holding, type Market, type OrderStatus, type Phase, type IntradayPoint, type Quote, type Side } from "./api.ts";
 
 export const categoryName: Record<Category, string> = { grain: "粮食", cloth: "布匹", iron: "铁料" };
 export const sideName: Record<Side, string> = { buy: "买入", sell: "卖出" };
@@ -128,6 +128,53 @@ export function depthRows(quote: Quote | undefined, side: Side) {
 
 export type ChartTab = "daily" | "intraday";
 
+export function turnoverLabels(turnover?: DailyTurnover | null) {
+  const amount = (fen?: number) => fen !== undefined && Number.isSafeInteger(fen) ? formatMoney(fen) : "—";
+  return {
+    buy: `主动买入 ${amount(turnover?.buy)}`,
+    sell: `主动卖出 ${amount(turnover?.sell)}`,
+    auction: `集合竞价 ${amount(turnover?.auction)}`,
+  };
+}
+
+export function dailyCandleSelection(candles: DailyCandle[], day?: number) {
+  if (!candles.length) return null;
+  const found = candles.findIndex((candle) => candle.day === day);
+  const index = found < 0 ? candles.length - 1 : found;
+  return { candle: candles[index], index, previousDay: candles[index - 1]?.day, nextDay: candles[index + 1]?.day };
+}
+
+const turnoverKinds = ["buy", "sell", "auction"] as const;
+
+function turnoverChart(positions: { x: number }[], rows: { turnover?: DailyTurnover | null }[], slots: number) {
+  const amounts = rows.map(({ turnover }) => turnover && turnoverKinds.every((kind) => Number.isSafeInteger(turnover[kind]))
+    ? turnover : null);
+  const max = amounts.reduce((largest, amount) => amount
+    ? Math.max(largest, amount.buy + amount.sell + amount.auction) : largest, 0);
+  return {
+    max,
+    width: 0.68 / slots,
+    hasKnown: amounts.some((amount) => amount !== null),
+    bars: positions.map(({ x }, index) => {
+      const amount = amounts[index];
+      let lower = 0;
+      const segments = amount ? turnoverKinds.flatMap((kind) => {
+        if (!amount[kind]) return [];
+        const start = lower / max;
+        lower += amount[kind];
+        return [{ kind, start, end: lower / max }];
+      }) : null;
+      return { x, segments };
+    }),
+  };
+}
+
+export function formatTurnoverScale(fen: number): string {
+  if (fen >= 10_000_000_000) return `${(fen / 10_000_000_000).toFixed(1)}亿`;
+  if (fen >= 1_000_000) return `${(fen / 1_000_000).toFixed(1)}万`;
+  return formatMoney(fen);
+}
+
 function priceScale(min: number, max: number) {
   return { min, max, y: (price: number) => max === min ? 0.5 : (price - min) / (max - min) };
 }
@@ -140,14 +187,12 @@ export function dailyChart(candles: DailyCandle[]) {
   const { min, max, y } = priceScale(
     Math.min(...candles.map(({ low }) => low)), Math.max(...candles.map(({ high }) => high)),
   );
-  return {
-    min, max, first, latest, slots,
-    bars: candles.map(({ day, open, high, low, close }) => ({
-      x: (day - first.day + 0.5) / slots,
-      open: y(open), high: y(high), low: y(low), close: y(close),
-      direction: close > open ? "up" as const : close < open ? "down" as const : "flat" as const,
-    })),
-  };
+  const bars = candles.map(({ day, open, high, low, close }) => ({
+    x: (day - first.day + 0.5) / slots,
+    open: y(open), high: y(high), low: y(low), close: y(close),
+    direction: close > open ? "up" as const : close < open ? "down" as const : "flat" as const,
+  }));
+  return { min, max, first, latest, slots, bars, turnover: turnoverChart(bars, candles, slots) };
 }
 
 export function intradayChart(points: IntradayPoint[], previousClose: number) {
@@ -157,13 +202,15 @@ export function intradayChart(points: IntradayPoint[], previousClose: number) {
   const end = Math.max(22, latest.hour);
   const prices = points.map(({ price }) => price);
   const { min, max, y } = priceScale(Math.min(previousClose, ...prices), Math.max(previousClose, ...prices));
-  const x = (hour: number) => (hour - start) / (end - start);
+  const slots = end - start + 1;
+  const x = (hour: number) => (hour - start + 0.5) / slots;
+  const plotted = points.map(({ hour, price }, i) => ({
+    x: x(hour), y: y(price), joinsPrevious: i > 0 && hour === points[i - 1].hour + 1,
+  }));
   return {
     min, max, latest, previousCloseY: y(previousClose),
     ticks: [start, 12, 17, end].map((hour) => ({ hour, x: x(hour) })),
-    points: points.map(({ hour, price }, i) => ({
-      x: x(hour), y: y(price), joinsPrevious: i > 0 && hour === points[i - 1].hour + 1,
-    })),
+    points: plotted, turnover: turnoverChart(plotted, points, slots),
   };
 }
 

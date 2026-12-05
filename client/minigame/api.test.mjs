@@ -12,8 +12,9 @@ test("account and market requests follow the backend contract", async (t) => {
   ] };
   const market = { hour: 25, serverTime: 1_767_225_600_000, phase: "auction", quotes: [{ category: "grain", price: 999, bid: null, ask: 1000, bids: [], asks: [{ price: 1000, quantity: 12 }], previousClose: 999, lowerLimit: 900, upperLimit: 1100, open: null, close: null }] };
   const chart = {
-    category: "grain", day: 1, previousClose: 999,
-    intraday: [{ hour: 7, price: 1000 }], candles: [{ day: 0, open: 1001, high: 1100, low: 950, close: 999 }],
+    category: "grain", day: 1, previousClose: 999, turnover: { buy: 1000, sell: 0, auction: 2000 },
+    intraday: [{ hour: 7, price: 1000, turnover: { buy: 1000, sell: 0, auction: 2000 } }],
+    candles: [{ day: 0, open: 1001, high: 1100, low: 950, close: 999, turnover: { buy: 3300, sell: 2850, auction: 0 } }],
   };
   const order = { category: "grain", side: "buy", quantity: 2, limitPrice: 1000, sentAt: market.serverTime, gameDay: 1 };
   const active = { id: "order/1", category: "grain", side: "buy", quantity: 2, limitPrice: 1000, remaining: 1, status: "partial", hour: 25 };
@@ -94,6 +95,14 @@ test("chart validation distinguishes empty series from missing or invalid data",
     { candles: [{ ...candle, day: 2 }] }, { candles: [{ ...candle, high: 1000 }] },
     { candles: [{ ...candle, low: 1001 }] }, { candles: [candle, candle] },
   ]) assert.equal(isMarketChart({ ...empty, ...changes }), false);
+  for (const turnover of [null, undefined, { buy: 0, sell: 0, auction: 0 }, { buy: 2 ** 54, sell: 42, auction: 1 }]) {
+    assert.equal(isMarketChart({ ...empty, turnover, intraday: [{ ...point, turnover }], candles: [{ ...candle, turnover }] }), true);
+  }
+  for (const turnover of [{}, [], { buy: -1, sell: 0, auction: 0 }, { buy: 0, sell: 0, auction: 1.5 }, { buy: 0, sell: "0", auction: 1 }]) {
+    assert.equal(isMarketChart({ ...empty, turnover }), false);
+    assert.equal(isMarketChart({ ...empty, intraday: [{ ...point, turnover }] }), false);
+    assert.equal(isMarketChart({ ...empty, candles: [{ ...candle, turnover }] }), false);
+  }
   t.mock.method(globalThis, "fetch", async () => Response.json({ ...empty, category: "cloth" }));
   await assert.rejects(createApi("").chart("grain"), { status: 200, code: "request_failed" });
 });

@@ -503,7 +503,7 @@ test("a pushed day rollover clears the old chart and rejects an earlier HTTP sna
   assert.equal(screen.market, push);
 });
 
-test("same-hour revisions refresh OHLC even when the last price is unchanged, coalescing bursts and in-flight updates", async (t) => {
+test("same-hour revisions refresh OHLC and turnover even when the last price is unchanged, coalescing in-flight updates", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { connect, connections } = recordConnections();
   const pending = [];
@@ -511,7 +511,11 @@ test("same-hour revisions refresh OHLC even when the last price is unchanged, co
   const { screen } = setup({
     market: async () => ({ ...market, revision: 1 }),
     chart: (category) => ++reads === 1 ? Promise.resolve(chart(category))
-      : new Promise((resolve) => pending.push((high) => resolve(chart(category, 0, high)))),
+      : new Promise((resolve) => pending.push((high, buy) => {
+        const result = chart(category, 0, high);
+        const turnover = { buy, sell: 0, auction: 0 };
+        resolve({ ...result, turnover, candles: [{ ...result.candles[0], turnover }] });
+      })),
   }, "token", connect);
   t.after(() => screen.dispose());
   await screen.start();
@@ -526,14 +530,17 @@ test("same-hour revisions refresh OHLC even when the last price is unchanged, co
   push(6);
   t.mock.timers.tick(500);
   assert.equal(reads, 2);
-  pending.shift()(1040);
+  pending.shift()(1040, 1020);
   await tick();
   assert.equal(screen.chart.candles[0].high, 1040);
+  assert.equal(screen.chart.turnover.buy, 1020);
   t.mock.timers.tick(500);
   assert.equal(reads, 3);
-  pending.shift()(1060);
+  pending.shift()(1040, 2040);
   await tick();
-  assert.equal(screen.chart.candles[0].high, 1060);
+  assert.equal(screen.chart.candles[0].high, 1040);
+  assert.equal(screen.chart.turnover.buy, 2040);
+  assert.equal(screen.chart.candles[0].turnover.buy, 2040);
   push(6);
   t.mock.timers.tick(500);
   assert.equal(reads, 3);

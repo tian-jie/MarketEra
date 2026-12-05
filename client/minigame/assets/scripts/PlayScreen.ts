@@ -2,7 +2,7 @@ import { _decorator, Button, Canvas, Color, Component, EditBox, Graphics, Label,
 import { categories, createApi, type Category, type MarketChart, type PortfolioTrade, type Quote, type Side, type Order, type TradePage } from "./api.ts";
 import { MarketScreen } from "./market-screen.ts";
 import { createMarketStream } from "./market-stream.ts";
-import { GameNavigation, categoryName, dailyChart, depthRows, errorMessage, estimateHolding, formatAverageCost, formatGameHour, formatHourOfDay, formatMoney, formatSignedMoney, formatSignedPercent, intradayChart, orderStatusName, phaseName, quoteFor, sideName, type ChartTab } from "./view.ts";
+import { GameNavigation, categoryName, dailyCandleSelection, dailyChart, depthRows, errorMessage, estimateHolding, formatAverageCost, formatGameHour, formatHourOfDay, formatMoney, formatSignedMoney, formatSignedPercent, formatTurnoverScale, intradayChart, orderStatusName, phaseName, quoteFor, sideName, turnoverLabels, type ChartTab } from "./view.ts";
 
 const { ccclass, property } = _decorator;
 const W = 390;
@@ -19,6 +19,7 @@ const inputBorder = new Color(156, 96, 75);
 const warning = new Color(146, 30, 36);
 const positive = new Color(39, 99, 66);
 const candleColor = { up: new Color(166, 43, 38), down: positive, flat: muted };
+const turnoverColor = { buy: candleColor.up, sell: candleColor.down, auction: new Color(121, 116, 111) };
 const money = (fen: number | null | undefined) => fen == null ? "—" : formatMoney(fen);
 const pnlColor = (value: number | null) => value == null || value === 0 ? muted : value > 0 ? positive : warning;
 
@@ -615,19 +616,50 @@ export class PlayScreen extends Component {
     const intraday = this.button("当日分时", 199, top + 5, 167, 38, () => select("intraday"));
     const status = this.label(this.root, "", 24, top + 45, 342, 21, 14);
     status.isBold = true;
-    const details = this.label(this.root, "", 24, top + 66, 342, 19, 13);
-    const values = this.label(this.root, "", 24, top + 85, 342, 19, 13, muted);
+    const details = this.label(this.root, "", 24, top + 64, 208, 25, 13);
+    const values = this.label(this.root, "", 24, top + 88, 342, 19, 13, muted);
     details.overflow = values.overflow = Label.Overflow.SHRINK;
 
+    let selectedDay: number | undefined;
+    const step = (direction: "previousDay" | "nextDay") => {
+      const candles = this.screen.chart?.candles ?? [];
+      const day = dailyCandleSelection(candles, selectedDay)?.[direction];
+      if (day === undefined) return;
+      selectedDay = day === candles[candles.length - 1].day ? undefined : day;
+      this.updateUi();
+    };
+    const earlier = this.button("前一天", 238, top + 64, 60, 25, () => step("previousDay"));
+    const later = this.button("后一天", 306, top + 64, 60, 25, () => step("nextDay"));
+    const buy = this.label(this.root, "", 24, top + 107, 167, 19, 13, turnoverColor.buy);
+    const sell = this.label(this.root, "", 199, top + 107, 167, 19, 13, turnoverColor.sell);
+    const auction = this.label(this.root, "", 24, top + 126, 342, 19, 13, turnoverColor.auction);
+    buy.overflow = sell.overflow = auction.overflow = Label.Overflow.SHRINK;
+    const showTurnover = (turnover: MarketChart["turnover"]) => {
+      const labels = turnoverLabels(turnover);
+      buy.string = labels.buy;
+      sell.string = labels.sell;
+      auction.string = `${labels.auction} · 金币`;
+    };
+
     const width = 264;
-    const plotTop = top + 113;
-    const plotHeight = height - 144;
+    const plotTop = top + 152;
+    const turnoverHeight = Math.round((height - 183) * 0.32);
+    const turnoverTop = top + height - 31 - turnoverHeight;
+    const plotHeight = turnoverTop - plotTop - 14;
     const left = 92;
     const plot = this.box(this.root, "Price plot", left, plotTop, width, plotHeight).addComponent(Graphics);
     const high = this.label(this.root, "", 24, plotTop - 9, 60, 18, 12, muted);
     const low = this.label(this.root, "", 24, plotTop + plotHeight - 9, 60, 18, 12, muted);
     high.horizontalAlign = low.horizontalAlign = Label.HorizontalAlign.RIGHT;
     high.overflow = low.overflow = Label.Overflow.SHRINK;
+    const turnoverPlot = this.box(this.root, "Turnover plot", left, turnoverTop, width, turnoverHeight).addComponent(Graphics);
+    const turnoverTitle = this.label(this.root, "", 24, turnoverTop + turnoverHeight / 2 - 9, 60, 18, 12, muted);
+    const turnoverHigh = this.label(this.root, "", 24, turnoverTop - 9, 60, 18, 12, muted);
+    const turnoverZero = this.label(this.root, "", 24, turnoverTop + turnoverHeight - 9, 60, 18, 12, muted);
+    turnoverTitle.horizontalAlign = turnoverHigh.horizontalAlign = turnoverZero.horizontalAlign = Label.HorizontalAlign.RIGHT;
+    turnoverHigh.overflow = Label.Overflow.SHRINK;
+    const turnoverEmpty = this.label(this.root, "", left, turnoverTop, width, turnoverHeight, 13, muted);
+    turnoverEmpty.horizontalAlign = Label.HorizontalAlign.CENTER;
     const ticks = Array.from({ length: 4 }, () => {
       const tick = this.label(this.root, "", 0, 0, 92, 20, 12, muted);
       tick.horizontalAlign = Label.HorizontalAlign.CENTER;
@@ -638,7 +670,7 @@ export class PlayScreen extends Component {
       const position = left + x * width;
       const center = Math.min(320, position);
       const tick = ticks[index];
-      tick.node.setPosition(center - W / 2, H / 2 - (plotTop + plotHeight + 15), 0);
+      tick.node.setPosition(center - W / 2, H / 2 - (turnoverTop + turnoverHeight + 15), 0);
       tick.horizontalAlign = center < position ? Label.HorizontalAlign.RIGHT : Label.HorizontalAlign.CENTER;
       tick.string = text;
     };
@@ -657,8 +689,47 @@ export class PlayScreen extends Component {
       plot.stroke();
     };
 
+    const drawTurnover = (series: NonNullable<ReturnType<typeof dailyChart>>["turnover"], selected?: number) => {
+      turnoverTitle.string = "成交额";
+      turnoverHigh.string = series.max > 0 ? formatTurnoverScale(series.max) : "";
+      turnoverZero.string = series.hasKnown ? "0" : "";
+      turnoverEmpty.string = !series.hasKnown ? "成交额数据不可用"
+        : series.max === 0 && series.bars.every(({ segments }) => segments !== null) ? "无成交" : "";
+      const y = (value: number) => (value - 0.5) * turnoverHeight;
+      const barWidth = Math.min(14, series.width * width);
+      if (selected !== undefined) {
+        turnoverPlot.fillColor = pale;
+        const highlightWidth = Math.min(18, series.width / 0.68 * width);
+        turnoverPlot.rect(px(series.bars[selected].x) - highlightWidth / 2, y(0), highlightWidth, turnoverHeight);
+        turnoverPlot.fill();
+      }
+      turnoverPlot.strokeColor = inputBorder;
+      turnoverPlot.lineWidth = 1;
+      for (const line of series.max > 0 ? [0, 0.5, 1] : [0, 1]) {
+        turnoverPlot.moveTo(px(0), y(line));
+        turnoverPlot.lineTo(px(1), y(line));
+      }
+      turnoverPlot.stroke();
+      if (!series.hasKnown) return;
+      for (const { x, segments } of series.bars) {
+        const left = px(x) - barWidth / 2;
+        if (segments === null) {
+          turnoverPlot.fillColor = turnoverColor.auction;
+          turnoverPlot.rect(left, y(0) + 3, barWidth, 1);
+          turnoverPlot.fill();
+          continue;
+        }
+        for (const { kind, start, end } of segments) {
+          turnoverPlot.fillColor = turnoverColor[kind];
+          turnoverPlot.rect(left, y(start), barWidth, y(end) - y(start));
+          turnoverPlot.fill();
+        }
+      }
+    };
+
     let renderedChart: MarketChart | null | undefined;
     let renderedTab: ChartTab | undefined;
+    let renderedDay: number | undefined;
     return () => {
       const { category, chart, chartError } = this.screen;
       const isDaily = this.chartTab === "daily";
@@ -672,23 +743,40 @@ export class PlayScreen extends Component {
         : !chart ? "正在加载图表…" : !hasData ? (isDaily ? "暂无日K数据" : "当日暂无分时数据") : "价格单位：金币";
       status.string = `${categoryName[category]} · ${state}`;
       status.color = chartError ? warning : ink;
-      if (chart === renderedChart && this.chartTab === renderedTab) return;
+      if (chart === renderedChart && this.chartTab === renderedTab && selectedDay === renderedDay) return;
       renderedChart = chart;
       renderedTab = this.chartTab;
+      if (!chart?.candles.some((candle) => candle.day === selectedDay)) selectedDay = undefined;
+      renderedDay = selectedDay;
       plot.clear();
-      details.string = values.string = high.string = low.string = "";
+      turnoverPlot.clear();
+      details.string = values.string = high.string = low.string = buy.string = sell.string = auction.string = "";
+      turnoverTitle.string = turnoverHigh.string = turnoverZero.string = turnoverEmpty.string = "";
+      earlier.button.node.active = later.button.node.active = isDaily && hasData;
       ticks.forEach((tick) => { tick.string = ""; });
       if (!chart) return;
 
       if (isDaily) {
         const series = dailyChart(chart.candles);
-        if (!series) return;
+        const selection = dailyCandleSelection(chart.candles, selectedDay);
+        if (!series || !selection) return;
         const { latest, first, bars, slots } = series;
-        const direction = bars[bars.length - 1].direction;
-        details.string = `最新日K · 第 ${latest.day + 1} 天 · ${direction === "up" ? "上涨" : direction === "down" ? "下跌" : "持平"}`;
+        const { candle, index, previousDay, nextDay } = selection;
+        earlier.button.interactable = previousDay !== undefined;
+        later.button.interactable = nextDay !== undefined;
+        earlier.label.color = earlier.button.interactable ? accent : muted;
+        later.label.color = later.button.interactable ? accent : muted;
+        const direction = bars[index].direction;
+        details.string = `第 ${candle.day + 1} 天${candle === latest ? " · 最新" : ""} · ${direction === "up" ? "上涨" : direction === "down" ? "下跌" : "持平"}`;
         details.color = candleColor[direction];
-        values.string = `开 ${money(latest.open)}   高 ${money(latest.high)}   低 ${money(latest.low)}   收 ${money(latest.close)}`;
+        values.string = `开 ${money(candle.open)}   高 ${money(candle.high)}   低 ${money(candle.low)}   收 ${money(candle.close)}`;
+        showTurnover(candle.turnover);
+        const highlightWidth = Math.min(18, width / slots);
+        plot.fillColor = pale;
+        plot.rect(px(bars[index].x) - highlightWidth / 2, py(0), highlightWidth, plotHeight);
+        plot.fill();
         drawScale(series.min, series.max);
+        drawTurnover(series.turnover, index);
         tickAt(0, bars[0].x, `第 ${first.day + 1} 天`);
         if (slots > 1) tickAt(1, bars[bars.length - 1].x, `第 ${latest.day + 1} 天`);
         const bodyWidth = Math.max(1, Math.min(12, width / slots * 0.65));
@@ -718,8 +806,10 @@ export class PlayScreen extends Component {
       details.string = series ? `第 ${chart.day + 1} 天 · 最新 ${formatHourOfDay(series.latest.hour)}   ${money(series.latest.price)} 金币`
         : `第 ${chart.day + 1} 天`;
       values.string = `昨收参考 ${money(chart.previousClose)} 金币`;
+      showTurnover(chart.turnover);
       if (!series) return;
       drawScale(series.min, series.max);
+      drawTurnover(series.turnover);
       series.ticks.forEach(({ hour, x }, i) => tickAt(i, x, formatHourOfDay(hour)));
       plot.strokeColor = muted;
       plot.lineWidth = 1.5;

@@ -10,6 +10,7 @@
 - 买卖双方分别按各自订单的累计成交额收取万分之 5 的佣金，四舍五入到分，最低 50 分（0.5 金币）。每笔成交只收累计应付与已收的差额；未成交不收费。暂不引入 T+1、整手限制、印花税、贷款或存款利息。
 - 行情以最后成交价为准，无新成交则不变；买一和卖一来自实际挂单，没有对应挂单时为 `null`。不使用固定价差或按成交量自动调价。每日限价区间为参考昨收的 ±10%，四舍五入到分且最低为 1 分，超出区间的限价单会被拒绝。新世界无昨收时使用初始参考价：`grain` 10,000 分、`cloth` 15,000 分、`iron` 20,000 分；迁移旧交易快照时，没有昨收字段则以存档的最后行情价为参考。
 - 行情图显示最近 30 个游戏日的日 K 与当日小时分时。日 K 用真实成交的开、高、低、收绘制，无成交日不生成 K 线；当日尚未收盘时使用最新成交价作为当前收价。当日分时记录 06:00–22:00 已经过的游戏小时，使用该小时最新成交价，无成交则沿用行情价；不补未来和夜间点。旧存档不回填无法还原的 K 线和分时数据。
+- 日成交额以撮合发起方分类，参考 [Databento 逐笔成交的 `side` 字段](https://databento.com/docs/schemas-and-data-formats/trades)；连续撮合直接使用新单方向，不按价格涨跌推断。[港交所](https://www.hkex.com.hk/Services/Trading/Securities/Overview/Trading-Mechanism?sc_lang=en)将集合竞价标记为独立成交类型；游戏也将其成交额单列，不分摊给主动买卖。三个分类相加即该商品当日总成交额，不含佣金。
 - 新世界有 10,000 个机器人，每个初始资金为 9,999,999 金币，其中四分之一另有每种商品各 2,000 件的初始库存。每个游戏小时，机器人撤掉自己的剩余单，再随机选择买、卖或不操作，与玩家遵循相同的资金、库存、撮合和佣金规则。恢复存档时保留全部已有机器人及其余额、库存和活动订单；不足 10,000 个时补足，不重新发放初始库存。
 
 ### 交易时段（游戏时间）
@@ -22,7 +23,7 @@
 
 ## 客户端行情入口
 
-首页 → 交易市场（商品行情列表）→ 商品详情（限价下单、日 K、当日分时和五档盘口入口）。游客可查看行情、图表和盘口；下单需要登录。五档盘口可返回原商品详情，详情页可返回市场列表。场景导入和预览步骤见[小游戏接入指南](../client/minigame/README.md#account-and-trading-screen)。
+首页 → 交易市场（商品行情列表）→ 商品详情（限价下单、日 K、当日分时和五档盘口入口）。游客可查看行情、图表和盘口；下单需要登录。分时价格线和日 K 主图下方都有共用时间轴的成交额柱图。每根柱按同一时段的成交额堆叠红色（主动买入）、绿色（主动卖出）、灰色（集合竞价），纵轴单位为金币；已知零不画柱，部分时段缺统计时在该时段底部以短横线提示，全部缺失则提示数据不可用。五档盘口可返回原商品详情，详情页可返回市场列表。场景导入和预览步骤见[小游戏接入指南](../client/minigame/README.md#account-and-trading-screen)。
 
 ## 持仓与成交记录
 
@@ -40,7 +41,7 @@
 | `POST /sessions` | 无 | `{username,password}` → `{username,token}`；登录已有账号 |
 | `GET /session` | Bearer | `{username}`；验证现有会话 |
 | `GET /market` | 公开 | `{hour,quotes,serverTime,phase,revision}`；每条报价为 `{category,price,bid,ask,previousClose,lowerLimit,upperLimit,open,close,bids,asks}` |
-| `GET /market/chart?category=grain` | 公开 | `{category,day,previousClose,intraday,candles}`；`intraday` 为 `{hour,price}`，`candles` 为 `{day,open,high,low,close}`；两者按时间升序 |
+| `GET /market/chart?category=grain` | 公开 | `{category,day,previousClose,intraday,candles,turnover}`；`intraday` 为 `{hour,price,turnover}`，`candles` 为 `{day,open,high,low,close,turnover}`；两者按时间升序 |
 | `GET /market/history?category=grain` | 公开 | 兼容接口 `{category,points}`；最多 720 个 `{hour,price}` 点，`hour` 为累计小时 |
 | `POST /market/orders` | Bearer | `{category,side,quantity,limitPrice,gameDay,sentAt}` → 订单对象 |
 | `GET /market/orders` | Bearer | 本账号的活动订单数组，按 `id` 升序排列 |
@@ -48,7 +49,7 @@
 | `GET /portfolio` | Bearer | `{cash,availableCash,holdings}`；每项为 `{category,quantity,availableQuantity,totalCost,averageCost,bid,valuationUsesLastPrice,marketValue,unrealizedPnl,unrealizedPnlPercent}` |
 | `GET /portfolio/trades?offset=0&limit=20` | Bearer | `{trades,nextOffset}`；从新到旧，每笔为 `{hour,category,side,quantity,price,total,cash,realizedPnl,fee}`，没有下一页时 `nextOffset` 为 `null` |
 
-**图表。** 图表的 `day` 从 0 开始，`intraday.hour` 为当天游戏小时，价格以分为单位。图表的 `previousClose` 是当天固定参考线，收盘后不会提前切换到次日参考价。
+**图表。** 图表的 `day` 从 0 开始，`intraday.hour` 为当天游戏小时，价格以分为单位。图表的 `previousClose` 是当天固定参考线，收盘后不会提前切换到次日参考价。`turnover` 为 `{buy,sell,auction}`，各字段为整数分；顶层对应当日累计，K 线内对应该线所属游戏日，分时点内仅对应当前小时（不是累计）。07:00 集合竞价金额记在 07:00 的 `auction`。统计随快照保存，当日累计在游戏日切换时归零。没有完整统计的历史 K 线或分时点，以及升级时已有成交但没有完整统计的当日，其 `turnover` 为 `null`，不使用部分金额或零代替；升级后新小时正常统计。旧版 API 缺少字段时客户端仍展示价格，金额用 `—` 表示；无法按分精确表示的金额同样显示 `—`。
 
 **行情。** `hour` 是累计游戏小时，`hour % 24` 为当前游戏时刻的小时数。`serverTime` 是服务端 Unix 毫秒时间戳。`revision` 在同一 API 进程内随每次小时推进、成功下单和成功撤单递增，重启后重置，不是持久化序号。`open` 和 `close` 在尚无对应价格时为 `null`。闭市期间的 `previousClose` 和上下限对应即将开盘的交易时段。`bids` 和 `asks` 各最多五档，分别按价格从高到低、从低到高排列，每档 `{price,quantity}` 是同价活动订单的未成交数量合计，没有挂单时返回空数组。闭市和集合竞价期间展示等待开盘的挂单。
 

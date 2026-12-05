@@ -6,9 +6,10 @@ public sealed record TradingQuote(string Category, long Price, long? Bid, long? 
 public sealed record TradingDepthLevel(long Price, long Quantity);
 public sealed record TradingHistoryPoint(long Hour, long Price);
 public sealed record TradingChart(string Category, long Day, long PreviousClose,
-    TradingIntradayPoint[] Intraday, TradingCandle[] Candles);
-public sealed record TradingIntradayPoint(int Hour, long Price);
-public sealed record TradingCandle(long Day, long Open, long High, long Low, long Close);
+    TradingIntradayPoint[] Intraday, TradingCandle[] Candles, TradingTurnover? Turnover = null);
+public sealed record TradingIntradayPoint(int Hour, long Price, TradingTurnover? Turnover = null);
+public sealed record TradingCandle(long Day, long Open, long High, long Low, long Close, TradingTurnover? Turnover = null);
+public readonly record struct TradingTurnover(Int128 Buy, Int128 Sell, Int128 Auction);
 public sealed record TradingHolding(string Category, int Quantity, decimal? CostBasis = null);
 public sealed record TradingPortfolio(long Cash, TradingHolding[] Holdings);
 public sealed record TradingOrder(long Id, string Category, string Side, int Quantity, long LimitPrice,
@@ -29,7 +30,8 @@ public sealed record TradingSnapshot(
 public sealed record TradingMarketSnapshot(
     string Category, long MidFen, int MidFractionNanofen, long Bought, long Sold, TradingHistoryPoint[] History,
     long? PreviousClose = null, long? Open = null, long? Close = null,
-    long? DayPreviousClose = null, TradingIntradayPoint[]? Intraday = null, TradingCandle[]? Candles = null);
+    long? DayPreviousClose = null, TradingIntradayPoint[]? Intraday = null, TradingCandle[]? Candles = null,
+    TradingTurnover? Turnover = null);
 
 public sealed record TradingPlayerSnapshot(Guid Id, TradingPortfolio Portfolio, TradingFill[]? Trades = null);
 public sealed record TradingOrderSnapshot(TradingOrder Order, Guid? PlayerId, int? BotIndex, long FilledNotional);

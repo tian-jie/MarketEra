@@ -48,7 +48,8 @@ public sealed partial class TradingWorld
                     Cancel(order);
                     return order;
                 }
-                Fill(buy ? order : resting, buy ? resting : order, resting.LimitPrice);
+                Fill(buy ? order : resting, buy ? resting : order, resting.LimitPrice,
+                    buy ? FillKind.AggressiveBuy : FillKind.AggressiveSell);
             }
         }
         if (order.Remaining != 0) market.Book(buy).Add(order);
@@ -72,13 +73,15 @@ public sealed partial class TradingWorld
         order.Cancelled = true;
     }
 
-    private void Fill(BookOrder bid, BookOrder ask, long price)
+    private enum FillKind { AggressiveBuy, AggressiveSell, Auction }
+
+    private void Fill(BookOrder bid, BookOrder ask, long price, FillKind kind)
     {
         var quantity = Math.Min(bid.Remaining, ask.Remaining);
         var total = checked(price * quantity);
         ApplyFill(bid, quantity, price, total);
         ApplyFill(ask, quantity, price, total);
-        bid.Market.Print(Hour, price);
+        bid.Market.Print(Hour, price, total, kind);
     }
 
     private void ApplyFill(BookOrder order, int quantity, long price, long total)
@@ -192,7 +195,7 @@ public sealed partial class TradingWorld
 
         while (market.Bids.Min is { } eligibleBuy && eligibleBuy.LimitPrice >= bestPrice &&
                market.Asks.Min is { } eligibleSell && eligibleSell.LimitPrice <= bestPrice)
-            Fill(eligibleBuy, eligibleSell, bestPrice);
+            Fill(eligibleBuy, eligibleSell, bestPrice, FillKind.Auction);
     }
 
     private sealed class BookOrder(long id, Market market, Account owner, bool buy, int quantity, long limitPrice, long hour)
@@ -227,6 +230,8 @@ public sealed partial class TradingWorld
         private long? Open { get; set; }
         private long? Close { get; set; }
         private long _dayPreviousClose;
+        private TradingTurnover? _turnover;
+        private readonly long? _unknownIntradayHour;
         private readonly List<TradingIntradayPoint> _intraday;
         private readonly List<TradingCandle> _candles;
 
@@ -245,6 +250,13 @@ public sealed partial class TradingWorld
                 : PreviousClose);
             _intraday = new(snapshot.Intraday ?? []);
             _candles = new(snapshot.Candles ?? []);
+            _turnover = snapshot.Turnover;
+            // Before the auction uncrosses, Open can still refer to yesterday's session.
+            var hasPriorFills = (hourOfDay >= ContinuousHour && Open is not null) ||
+                _candles.Exists(candle => candle.Day == hour / 24);
+            if (_turnover is null && !hasPriorFills) _turnover = default(TradingTurnover);
+            // Older saves can lack even a price point for the hour in which they were saved.
+            if (hasPriorFills) _unknownIntradayHour = hour;
             UpdateBand();
         }
 
@@ -280,14 +292,15 @@ public sealed partial class TradingWorld
         }
 
         public TradingMarketSnapshot Capture() => new(Category, Price, 0, 0, 0, History.ToArray(), PreviousClose, Open, Close,
-            _dayPreviousClose, _intraday.ToArray(), _candles.ToArray());
+            _dayPreviousClose, _intraday.ToArray(), _candles.ToArray(), _turnover);
 
-        public TradingChart Chart(long day) => new(Category, day, _dayPreviousClose, _intraday.ToArray(), _candles.ToArray());
+        public TradingChart Chart(long day) => new(Category, day, _dayPreviousClose, _intraday.ToArray(), _candles.ToArray(), _turnover);
 
         public void StartDay(long day)
         {
             _dayPreviousClose = PreviousClose;
             _intraday.Clear();
+            _turnover = default(TradingTurnover);
             _candles.RemoveAll(candle => candle.Day <= day - CandleDays);
         }
 
@@ -300,24 +313,37 @@ public sealed partial class TradingWorld
             UpdateBand();
         }
 
-        public void Print(long hour, long price)
+        public void Print(long hour, long price, long total, FillKind kind)
         {
+            if (_turnover is { } turnover)
+                _turnover = AddTurnover(turnover, total, kind);
+
             var day = hour / 24;
             if (_candles.Count > 0 && _candles[^1].Day == day)
             {
                 var candle = _candles[^1];
-                _candles[^1] = candle with { High = Math.Max(candle.High, price), Low = Math.Min(candle.Low, price), Close = price };
+                _candles[^1] = candle with
+                {
+                    High = Math.Max(candle.High, price), Low = Math.Min(candle.Low, price), Close = price, Turnover = _turnover
+                };
             }
             else if (Open is null)
             {
                 // A legacy day with fills already recorded in the quote cannot yield a complete candle.
-                _candles.Add(new(day, price, price, price, price));
+                _candles.Add(new(day, price, price, price, price, _turnover));
             }
 
             Open ??= price;
             Price = price;
-            RecordIntraday((int)(hour % 24));
+            RecordIntraday(hour, total, kind);
         }
+
+        private static TradingTurnover AddTurnover(TradingTurnover turnover, long total, FillKind kind) => kind switch
+        {
+            FillKind.AggressiveBuy => turnover with { Buy = turnover.Buy + total },
+            FillKind.AggressiveSell => turnover with { Sell = turnover.Sell + total },
+            _ => turnover with { Auction = turnover.Auction + total },
+        };
 
         private static long PositivePrice(decimal value) =>
             (long)decimal.Clamp(decimal.Round(value, 0, MidpointRounding.AwayFromZero), 1, long.MaxValue);
@@ -332,15 +358,21 @@ public sealed partial class TradingWorld
         {
             if (History.Count == HistoryLimit) History.Dequeue();
             History.Enqueue(new(hour, Price));
-            var hourOfDay = (int)(hour % 24);
-            if (hourOfDay is >= AuctionHour and <= CloseHour)
-                RecordIntraday(hourOfDay);
+            if (hour % 24 is >= AuctionHour and <= CloseHour)
+                RecordIntraday(hour);
         }
 
-        private void RecordIntraday(int hour)
+        private void RecordIntraday(long hour, long total = 0, FillKind? kind = null)
         {
-            var point = new TradingIntradayPoint(hour, Price);
-            if (_intraday.Count > 0 && _intraday[^1].Hour == hour)
+            var hourOfDay = (int)(hour % 24);
+            var sameHour = _intraday.Count > 0 && _intraday[^1].Hour == hourOfDay;
+            TradingTurnover? turnover = sameHour ? _intraday[^1].Turnover
+                : hour == _unknownIntradayHour ? null : default(TradingTurnover);
+            if (turnover is { } known && kind is { } fillKind)
+                turnover = AddTurnover(known, total, fillKind);
+
+            var point = new TradingIntradayPoint(hourOfDay, Price, turnover);
+            if (sameHour)
                 _intraday[^1] = point;
             else
                 _intraday.Add(point);

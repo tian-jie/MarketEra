@@ -33,9 +33,10 @@ export type Quote = {
   close: number | null;
 };
 export type Market = { hour: number; quotes: Quote[]; serverTime: number; phase: Phase; revision?: number };
-export type IntradayPoint = { hour: number; price: number };
-export type DailyCandle = { day: number; open: number; high: number; low: number; close: number };
-export type MarketChart = { category: Category; day: number; previousClose: number; intraday: IntradayPoint[]; candles: DailyCandle[] };
+export type DailyTurnover = { buy: number; sell: number; auction: number };
+export type IntradayPoint = { hour: number; price: number; turnover?: DailyTurnover | null };
+export type DailyCandle = { day: number; open: number; high: number; low: number; close: number; turnover?: DailyTurnover | null };
+export type MarketChart = { category: Category; day: number; previousClose: number; intraday: IntradayPoint[]; candles: DailyCandle[]; turnover?: DailyTurnover | null };
 export type OrderTerms = { category: Category; side: Side; quantity: number; limitPrice: number };
 export type RequestTime = { sentAt: number; gameDay: number };
 export type OrderId = number | string;
@@ -76,17 +77,25 @@ export function isMarket(value: unknown): value is Market {
       && q.lowerLimit <= q.upperLimit && optionalPrice(q.open) && optionalPrice(q.close));
 }
 
+function isOptionalTurnover(value: unknown): boolean {
+  if (value == null) return true;
+  if (typeof value !== "object") return false;
+  const { buy, sell, auction } = value as Partial<DailyTurnover>;
+  return [buy, sell, auction].every((amount) => typeof amount === "number" && Number.isInteger(amount) && amount >= 0);
+}
+
 export function isMarketChart(value: unknown): value is MarketChart {
   if (!value || typeof value !== "object") return false;
-  const { category, day, previousClose, intraday, candles } = value as Partial<MarketChart>;
+  const { category, day, previousClose, intraday, candles, turnover } = value as Partial<MarketChart>;
   if (category === undefined || !categories.includes(category) || !nonnegativeInt(day) || !nonnegativeInt(previousClose)
-    || !Array.isArray(intraday) || !Array.isArray(candles)) return false;
+    || !isOptionalTurnover(turnover) || !Array.isArray(intraday) || !Array.isArray(candles)) return false;
   return intraday.every((point, i) => point && nonnegativeInt(point.hour) && point.hour <= 23
-    && nonnegativeInt(point.price) && (i === 0 || intraday[i - 1].hour < point.hour))
+    && nonnegativeInt(point.price) && isOptionalTurnover(point.turnover)
+    && (i === 0 || intraday[i - 1].hour < point.hour))
     && candles.every((candle, i) => candle && nonnegativeInt(candle.day) && candle.day <= day
       && nonnegativeInt(candle.open) && nonnegativeInt(candle.high) && nonnegativeInt(candle.low) && nonnegativeInt(candle.close)
       && candle.low <= Math.min(candle.open, candle.close) && candle.high >= Math.max(candle.open, candle.close)
-      && (i === 0 || candles[i - 1].day < candle.day));
+      && isOptionalTurnover(candle.turnover) && (i === 0 || candles[i - 1].day < candle.day));
 }
 
 function isOrder(value: unknown): value is Order {
