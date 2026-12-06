@@ -17,15 +17,13 @@ builder.Services.AddSingleton<TradingHost>();
 builder.Services.AddHostedService<TradingWorker>();
 
 var app = builder.Build();
-if (!app.Configuration.GetValue<bool>("Trading:UseFileSnapshots"))
-{
-    await using var scope = app.Services.CreateAsyncScope();
-    await scope.ServiceProvider.GetRequiredService<WorldDbContext>().Database.EnsureCreatedAsync();
-}
+
 await app.Services.GetRequiredService<TradingHost>().InitializeAsync();
 
 app.UseCors();
 app.UseWebSockets();
+app.UseDefaultFiles();
+app.UseStaticFiles();
 app.MapGet("/market/stream", TradingStream.HandleAsync);
 app.MapPost("/accounts", (Credentials input, TradingHost host) => Run(async () =>
     Results.Json(await host.RegisterAsync(input.Username, input.Password), statusCode: 201)));
@@ -49,6 +47,30 @@ app.MapPost("/market/orders", (PlaceOrderRequest input, HttpRequest request, Tra
         input.LimitPrice, input.GameDay, input.SentAt))));
 app.MapPost("/market/orders/{id:long}/cancel", (long id, CancelOrderRequest input, HttpRequest request, TradingHost host) => Run(async () =>
     Results.Ok(await host.CancelOrderAsync(Token(request), id, input.GameDay, input.SentAt))));
+app.MapFallback(async context =>
+{
+    if (context.Request.Method != HttpMethods.Get && context.Request.Method != HttpMethods.Head)
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        return;
+    }
+
+    if (string.IsNullOrWhiteSpace(app.Environment.WebRootPath))
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        return;
+    }
+
+    var index = Path.Combine(app.Environment.WebRootPath, "index.html");
+    if (!File.Exists(index))
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        return;
+    }
+
+    context.Response.ContentType = "text/html; charset=utf-8";
+    await context.Response.SendFileAsync(index);
+});
 app.Run();
 
 static string Token(HttpRequest request)

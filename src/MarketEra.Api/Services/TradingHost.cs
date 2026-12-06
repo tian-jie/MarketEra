@@ -12,7 +12,7 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
     private readonly Dictionary<string, TradingAccount> _accounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (TradingAccount Account, DateTimeOffset Expires)> _sessions = new(StringComparer.Ordinal);
     private TradingWorld _world = new();
-    private TradingSave _saved = null!;
+    private TradingSave? _saved;
     private long _marketRevision;
 
     public async Task InitializeAsync()
@@ -116,7 +116,7 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
         var next = new TradingSave(_world.Capture(), _accounts.Values.ToArray());
         try
         {
-            await persistence.SaveAsync(next);
+            await persistence.SaveAsync(next, _saved);
         }
         catch
         {

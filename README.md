@@ -29,10 +29,64 @@ MarketEra.sln                .NET solution
 - **.NET 10 SDK** for the API, simulator, and backend tests.
 - **Cocos Creator 3.x** for the game client.
 - **Node.js 22.18.0 or later** for client script tests.
-- **PostgreSQL** at `192.168.31.250:5432` for trading snapshots via repository-root `.env`; the local JSON snapshot fallback remains available for test/development environments.
+- **PostgreSQL** at `192.168.31.250:5432` for relational trading storage via repository-root `.env`; local development can explicitly select JSON file mode.
 - For WeChat builds: WeChat Developer Tools, a Mini Game AppID, and an allowed HTTPS API domain.
 
-The API requires database credentials by default. Local file-mode development and automated tests do not require database or WeChat credentials.
+The API requires database credentials by default outside Docker. Local file mode and the default test run do not require database or WeChat credentials.
+
+## Docker
+
+The container publishes the Cocos Creator Web build together with the API. The repository currently contains Cocos TypeScript sources but no complete Creator project or generated Web output. Add `client/creator-project/` or set `COCOS_PROJECT_PATH`, `COCOS_CREATOR_BIN`, and optionally `COCOS_BUILD_CONFIG` as Actions variables before browser deployment.
+
+### Automatic release
+
+Publishing a GitHub Release triggers `.github/workflows/release-docker.yml`:
+
+1. A macOS self-hosted runner labeled `macOS, cocos` runs the Cocos Creator command-line build and uploads `web-build/`.
+2. A Linux runner downloads the Web artifact and passes it into `docker build`.
+3. The resulting image contains the ASP.NET API and Cocos Web files and is pushed to Docker Hub.
+
+Required GitHub Secrets:
+
+- `DOCKERHUB_USERNAME`
+- `DOCKERHUB_TOKEN`
+
+Optional GitHub Actions variables:
+
+- `COCOS_PROJECT_PATH` (default `client/creator-project`)
+- `COCOS_CREATOR_BIN` (optional executable path; otherwise the runner searches `/Applications/CocosCreator`)
+- `COCOS_BUILD_CONFIG` (optional exported Cocos build JSON)
+
+The macOS runner must have Cocos Creator 3.x and a complete project containing a configured start scene. GitHub-hosted macOS runners do not provide a preinstalled Cocos Creator executable, so this workflow intentionally uses a self-hosted runner for the GUI-dependent Cocos CLI build.
+
+From the repository root, pass your complete Creator project path to build the Web export and then the image:
+
+```sh
+sh scripts/build-docker.sh "/path/to/creator-project"
+```
+
+For the `cocos/` project, first save a scene with `PlayScreen` under `cocos/assets/` and set it as the start scene in the Web Mobile build task. Without a saved scene, the CLI reports `startScene (undefined)` and does not produce `web-build/index.html`. If Creator is installed under `/Applications/Cocos/` rather than `/Applications/CocosCreator/`, set `COCOS_CREATOR_BIN` to the actual `Contents/MacOS/CocosCreator` executable.
+
+If you already exported Web Mobile in Creator, copy the **entire contents** of the export into `web-build/` so `web-build/index.html` is at the top level. Then run `sh scripts/build-docker.sh --use-web-build`. Running `docker build -t marketera-api:local .` directly does not invoke Creator and requires that export to be in place.
+
+The image listens on port `8080` and uses file snapshots by default. Start it with a persistent snapshot volume:
+
+```sh
+docker run --rm -p 8080:8080 -v marketera-data:/app/App_Data marketera-api:local
+```
+
+To use PostgreSQL, override `Trading__UseFileSnapshots=false` and provide `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DATABASE`, `POSTGRES_USER`, and `POSTGRES_PASSWORD`. Setting `POSTGRES_*` alone does not switch storage. If the container is named `marketera`, check its current mode with `docker exec marketera printenv Trading__UseFileSnapshots`. Back up any file snapshot before recreating the container; restarting it does not apply new environment variables:
+
+```sh
+docker run --rm -p 8080:8080 \
+  -e Trading__UseFileSnapshots=false \
+  -e POSTGRES_HOST=postgres-host \
+  -e POSTGRES_PORT=5432 \
+  -e POSTGRES_DATABASE=marketera \
+  -e POSTGRES_USER=marketera \
+  -e POSTGRES_PASSWORD=replace-me \
+  marketera-api:local
+```
 
 ## Quick start: API
 
@@ -134,6 +188,32 @@ Import all five scripts as regular files, not symlinks, and leave the Node test 
 
 #### Alternative: import with hard links
 
+**Rebuild links for the in-repository `cocos/` project (macOS/Linux).** Close Creator and run this from the repository root. It moves any existing destination scripts with the five matching names into the printed temporary backup directory before linking them from `client/minigame/assets/scripts/`. It leaves `.meta` files, scenes, and other files untouched.
+
+```sh
+(
+  set -eu
+  src=client/minigame/assets/scripts
+  dst=cocos/assets/scripts
+  files='PlayScreen.ts api.ts market-screen.ts market-stream.ts view.ts'
+  test -d "$dst"
+  for file in $files; do
+    test -f "$src/$file" && test ! -L "$src/$file" && test ! -d "$dst/$file" || exit 1
+  done
+  backup=$(mktemp -d)
+  printf 'Backup: %s\n' "$backup"
+  for file in $files; do
+    if [ -e "$dst/$file" ] || [ -L "$dst/$file" ]; then
+      mv "$dst/$file" "$backup/$file"
+    fi
+    ln "$src/$file" "$dst/$file"
+    ls -li "$src/$file" "$dst/$file"
+  done
+)
+```
+
+The first column (inode) should match within each pair. Keep the backup until you have checked for local changes you want to retain, then reopen Creator and wait for import. Git does not preserve hard links: rerun this after cloning if you want linked editing. For a Creator project outside the repository, use the generic commands below.
+
 For local development, you can **hard-link the script files** instead of copying them. Hard links are not symbolic links (`ln -s`): both paths refer to the same underlying file, while Creator sees a regular file. The repository and Creator project must be on the **same filesystem/volume**, with hard-link support. Directories themselves are not hard-linked.
 
 Close Creator first. From the repository root, replace `/path/to/creator-project` with your actual project path and run:
@@ -166,7 +246,7 @@ On the same filesystem, both paths should show the same inode number and a link 
 1. Create or open a scene in Creator, then save it—for example as `assets/scenes/Main.scene` in your Creator project.
 2. In the **Hierarchy**, use the create-node menu to add a **UI → Canvas** if the scene does not already contain one. Keep its UI camera and make sure the Canvas is active.
 3. Select **Canvas**. In the **Inspector**, choose **Add Component**, search for `PlayScreen`, and add it. The component can also live on a child node under Canvas; the UI still centers on Canvas. Add only one instance.
-4. In the `PlayScreen` component, set **Api Base Url** to `http://127.0.0.1:5000` for local browser preview.
+4. For local browser preview, set **Api Base Url** to `http://127.0.0.1:5000`. Docker packaging marks only the image's Web page to use the browser's current origin for HTTP and WebSocket, overriding the saved URL without editing the scene. Re-export older Web builds before packaging so the client can read the marker.
 5. The component generates its own interface. You do not need to assign labels or inputs in the Inspector or manually create buttons or prefabs.
 6. Configure a portrait design resolution in the project's **Project Settings** (for example **390 × 780**, the UI design size), and use a portrait preview window.
 7. Save the scene. The interface is generated in `start()`, so it appears when running the scene, not as a prebuilt layout in the scene editor.
@@ -218,12 +298,12 @@ ASP.NET Core environment variables use `__` in place of `:`:
 | `Trading:TimeZone` | `Trading__TimeZone` | `Asia/Shanghai`; server clock zone |
 | `Trading:UseFileSnapshots` | `Trading__UseFileSnapshots` | `false`; set to `true` for local development without PostgreSQL |
 | `Trading:SnapshotPath` | `Trading__SnapshotPath` | File mode only: `App_Data/trading-world.json` under the API content root |
-| `ConnectionStrings:Postgres` | `ConnectionStrings__Postgres` | PostgreSQL snapshot storage instead of the local file |
+| `ConnectionStrings:Postgres` | `ConnectionStrings__Postgres` | PostgreSQL relational storage instead of the local file |
 | PostgreSQL fields | `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DATABASE`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | `.env` settings; the repository uses `192.168.31.250:5432` and database `marketera` by default |
 
 The server advances one game hour per minute from 08:01 through 22:00, then one per 25 minutes from 22:25 through 08:00, in the configured time zone. There is no public manual advance. The world does not advance while the process is offline; it resumes at the next scheduled slot without catching up.
 
-Trading snapshots are stored in PostgreSQL. Configure the database credentials in the repository-root `.env`; `.env` is ignored by Git:
+For PostgreSQL mode, configure the database credentials in the repository-root `.env`; `.env` is ignored by Git:
 
 ```dotenv
 POSTGRES_HOST=192.168.31.250
@@ -239,16 +319,26 @@ Then start the API normally:
 dotnet run --project src/MarketEra.Api --no-launch-profile --urls http://127.0.0.1:5000
 ```
 
-Do not commit real credentials. Process environment variables override `.env` fields; a full `ConnectionStrings__Postgres` overrides both. PostgreSQL mode fails to start if credentials are missing or the connection fails. Use a dedicated database and give the configured user permission to create the snapshot table on first run. An existing local JSON snapshot is not imported automatically; back it up before switching. The order book can load snapshots from the earlier instant-trading version. Trading snapshots are separate from the older shop-world snapshots (a separate row in PostgreSQL), which are left untouched. Account credentials, portfolios, fills, and active orders persist, but session tokens live in process memory. Sign in again after expiry or an API restart.
+Do not commit real credentials. Process environment variables override `.env` fields; a full `ConnectionStrings__Postgres` overrides both. Use a dedicated database and role with the DDL privileges required by EF Core migrations and data privileges to read the legacy trading row and read/write the relational tables. Local JSON file mode is unchanged and remains the Docker default. Back up any local JSON snapshot before switching storage modes; it is not imported automatically into PostgreSQL.
 
-On first load of an unmigrated trading snapshot, each existing bot's holdings are set to exactly 1,000 units of every commodity. Balances, player holdings, and active orders are preserved. The snapshot records a migration marker so later loads keep the quantities resulting from trading. Any bots created to fill missing slots also start with 1,000 units of every commodity.
+### PostgreSQL upgrade and rollback
+
+The relational-storage upgrade applies EF Core migrations at API startup. If no relational trading world exists, it imports the legacy `world_snapshots` trading row (`Id=2`), if present, once and atomically. An existing relational world is not reimported. Fresh databases use normalized tables without creating `world_snapshots`. The retired shop row (`Id=1`) and the legacy trading row (`Id=2`) are left untouched. Missing credentials, connection or migration errors, and invalid legacy data encountered during import prevent startup; the API does not fall back to file mode or substitute a fresh world for invalid data.
+
+1. Stop the old API instance and back up the PostgreSQL database before upgrading.
+2. Start only one upgraded instance against that database. Trading data is saved incrementally and atomically in relational tables. Passwords are stored only as hashes. Session tokens and market `revision` stay in process memory; sign in again after restart or token expiry.
+3. To roll back, stop the upgraded instance and restore the pre-upgrade backup before starting the old version. The retained `Id=2` row is for read-only inspection and is stale after relational writes; there is no reverse sync.
+
+See the [backend architecture](docs/architecture/trading-backend.md) for the relational tables and restore behavior.
+
+On first load of an unmigrated trading snapshot, each existing bot's holdings are set to exactly 1,000 units of every commodity. Balances, player holdings, and active orders are preserved. The persisted world records a migration marker so later loads keep the quantities resulting from trading. Any bots created to fill missing slots also start with 1,000 units of every commodity.
 
 ### WeChat and public deployment
 
-- Run only **one active API instance per world/snapshot**, even with PostgreSQL. Do not have multiple replicas serve the same world.
+- Run only **one active API instance per trading world**, even with PostgreSQL. Do not have multiple replicas serve the same world.
 - Use HTTPS for requests and WSS for push in public deployments. Configure the reverse proxy to forward WebSocket upgrades for `/market/stream`. For WeChat, allowlist both the request and socket domains and test on a real device.
 - The AppID is for the platform build. The trading client uses username/password with the API, not WeChat identity credentials.
-- A successful build is not a production-readiness check. Before exposing the API, review authentication, rate limiting, CORS, and snapshot access and backups. Do not expose the legacy development routes.
+- A successful build is not a production-readiness check. Before exposing the API, review authentication, rate limiting, CORS, and storage access and backups. Do not expose the legacy development routes.
 
 ## Simulations and tests
 
@@ -268,7 +358,9 @@ dotnet test MarketEra.sln
 npm --prefix client/minigame test
 ```
 
-Node tests cover client logic, not live Creator or WeChat behavior. Verify those platforms and PostgreSQL against your deployment separately.
+To opt in to real PostgreSQL integration tests, set `MARKETERA_TEST_POSTGRES` to a non-production database connection string before running `dotnet test MarketEra.sln`. The test role must be able to create and drop isolated schemas.
+
+Node tests cover client logic, not live Creator or WeChat behavior. Verify those platforms against your deployment separately.
 
 ## Further reading
 

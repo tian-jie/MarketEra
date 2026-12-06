@@ -1,0 +1,88 @@
+name: Release Cocos Web and Docker Image
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build-cocos-web:
+    name: Build Cocos Web on macOS
+    runs-on: [self-hosted, macOS, cocos]
+
+    steps:
+      - name: Checkout release
+        uses: actions/checkout@v4
+
+      - name: Build Cocos Web
+        env:
+          COCOS_CREATOR_BIN: ${{ vars.COCOS_CREATOR_BIN }}
+          COCOS_BUILD_CONFIG: ${{ vars.COCOS_BUILD_CONFIG }}
+        run: |
+          chmod +x scripts/build-cocos-web.sh
+          scripts/build-cocos-web.sh "${{ vars.COCOS_PROJECT_PATH || 'client/creator-project' }}" web-build
+
+      - name: Validate Cocos Web
+        run: test -f web-build/index.html
+
+      - name: Upload Cocos Web artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cocos-web
+          path: web-build
+          if-no-files-found: error
+          retention-days: 1
+
+  build-and-publish:
+    name: Build and publish Docker image
+    needs: build-cocos-web
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout release
+        uses: actions/checkout@v4
+
+      - name: Download Cocos Web artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: cocos-web
+          path: web-build
+
+      - name: Validate downloaded Cocos Web artifact
+        run: sh scripts/build-docker.sh --check-web
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Extract image metadata
+        id: metadata
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ secrets.DOCKERHUB_USERNAME }}/marketera
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+
+      - name: Build and push API plus Cocos Web
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: ${{ steps.metadata.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

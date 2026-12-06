@@ -39,6 +39,25 @@ test("browser stream authenticates on open and only accepts valid snapshots", (t
   assert.equal(socket.closes, 1);
 });
 
+test("browser stream resolves relative same-origin URLs", (t) => {
+  const OriginalLocation = globalThis.location;
+  globalThis.location = { href: "https://market.example/game/index.html" };
+  t.after(() => { globalThis.location = OriginalLocation; });
+
+  const OriginalSocket = globalThis.WebSocket;
+  let socket;
+  globalThis.WebSocket = class {
+    sent = [];
+    constructor(url) { this.url = url; socket = this; }
+    send(data) { this.sent.push(data); }
+    close() {}
+  };
+  t.after(() => { globalThis.WebSocket = OriginalSocket; });
+
+  createMarketStream("")("secret", () => {}, () => {});
+  assert.equal(socket.url, "wss://market.example/market/stream");
+});
+
 test("WeChat socket task sends auth and intentional shutdown suppresses disconnect callbacks", (t) => {
   const events = {};
   let sent;

@@ -1,5 +1,5 @@
 import { _decorator, Button, Canvas, Color, Component, EditBox, Graphics, Label, Layers, Mask, Node, screen, ScrollView, sys, UITransform, view } from "cc";
-import { categories, createApi, type Category, type Holding, type MarketChart, type PortfolioTrade, type Quote, type Side, type Order, type TradePage } from "./api.ts";
+import { categories, createApi, resolveApiBaseUrl, type Category, type Holding, type MarketChart, type PortfolioTrade, type Quote, type Side, type Order, type TradePage } from "./api.ts";
 import { MarketScreen } from "./market-screen.ts";
 import { createMarketStream } from "./market-stream.ts";
 import { GameNavigation, categoryName, dailyCandleChange, dailyCandleSelection, dailyChart, depthRows, errorMessage, estimateHolding, formatAverageCost, formatGameHour, formatHourOfDay, formatMoney, formatSignedMoney, formatSignedPercent, formatTurnoverScale, intradayChart, orderStatusName, percentScale, phaseName, quoteFor, sideName, turnoverLabels, type ChartTab } from "./view.ts";
@@ -25,7 +25,8 @@ const pnlColor = (value: number | null) => value == null || value === 0 ? muted 
 
 @ccclass("PlayScreen")
 export class PlayScreen extends Component {
-  @property apiBaseUrl = "http://127.0.0.1:5000";
+  // Docker Web hosting overrides this without changing the saved scene.
+  @property apiBaseUrl = "";
 
   private screen!: MarketScreen;
   private canvas?: Canvas;
@@ -55,15 +56,17 @@ export class PlayScreen extends Component {
       return;
     }
 
-    this.screen = new MarketScreen(createApi(this.apiBaseUrl), {
+    const apiBaseUrl = resolveApiBaseUrl(this.apiBaseUrl);
+
+    this.screen = new MarketScreen(createApi(apiBaseUrl), {
       getItem: (key) => sys.localStorage.getItem(key),
       setItem: (key, value) => sys.localStorage.setItem(key, value),
       removeItem: (key) => sys.localStorage.removeItem(key),
-    }, this.apiBaseUrl, () => {
+    }, apiBaseUrl, () => {
       if (!this.isValid || !this.root?.isValid) return;
       if (this.signedIn !== !!this.screen.account) this.build();
       else this.updateUi();
-    }, createMarketStream(this.apiBaseUrl));
+    }, createMarketStream(apiBaseUrl));
     this.build();
     view.on("canvas-resize", this.fit, this);
     view.on("design-resolution-changed", this.fit, this);

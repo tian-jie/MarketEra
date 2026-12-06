@@ -4,6 +4,7 @@
 
 - [项目说明（中文）](../readme.cn.md) / [Project README (English)](../README.md)：启动、配置和 Cocos Creator 导入。
 - [小游戏接入指南](../client/minigame/README.md)：场景、预览和微信构建。
+- [交易版后端架构](architecture/trading-backend.md)：关系表、交易引擎与存储边界。
 - [Agent 协作规则](../agent.md)：已确认的聊天结论如何同步到文档和自动化测试。
 
 ## 历史文档
