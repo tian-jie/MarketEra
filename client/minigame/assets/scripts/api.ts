@@ -148,6 +148,13 @@ async function send(url: string, options: RequestOptions): Promise<{ status: num
   return { status: response.status, data: await response.json().catch(() => undefined) };
 }
 
+export function resolveApiBaseUrl(configured: string): string {
+  const sameOrigin = typeof document !== "undefined"
+    && document.querySelector('meta[name="marketera-api"][content="same-origin"]') !== null;
+  const origin = typeof location !== "undefined" ? location.origin : "";
+  return sameOrigin ? origin : configured.trim() || origin;
+}
+
 export function createApi(baseUrl: string) {
   const base = baseUrl.trim().replace(/\/+$/, "");
 

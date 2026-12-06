@@ -29,10 +29,64 @@ MarketEra.sln                .NET 解决方案
 - **.NET 10 SDK**：运行 API、模拟器和后端测试。
 - **Cocos Creator 3.x**：运行游戏客户端。
 - **Node.js 22.18.0 或更高版本**：运行客户端脚本测试。
-- **PostgreSQL**：交易快照默认存入 `192.168.31.250:5432`，本地开发和测试可显式启用文件模式。
+- **PostgreSQL**：默认使用 `192.168.31.250:5432` 上的关系表保存交易世界，本地开发可显式启用 JSON 文件模式。
 - 微信构建还需要微信开发者工具、小游戏 AppID 和已配置的 HTTPS API 合法域名。
 
-API 默认需要数据库凭据；本地文件模式和自动化测试不需要数据库或微信凭据。
+Docker 之外 API 默认需要数据库凭据；本地文件模式和默认测试不需要数据库或微信凭据。
+
+## Docker
+
+容器发布时会同时发布 Cocos Creator 的 Web 前端和 API。当前仓库只有 Cocos TypeScript 源码，没有完整的 Creator 工程或已生成的 Web 构建产物。请在 `client/creator-project/` 放入完整工程，或在 Actions Variables 中设置 `COCOS_PROJECT_PATH`、`COCOS_CREATOR_BIN` 和可选的 `COCOS_BUILD_CONFIG`。
+
+### 自动发布
+
+发布 GitHub Release 后会触发 `.github/workflows/release-docker.yml`：
+
+1. 带有 `macOS, cocos` 标签的 macOS 自托管 Runner 调用 Cocos Creator 命令行构建，并上传 `web-build/`。
+2. Linux Runner 下载 Web 构建产物，将其传入 `docker build`。
+3. 镜像同时包含 ASP.NET API 和 Cocos Web 文件，并推送到 Docker Hub。
+
+必须配置的 GitHub Secrets：
+
+- `DOCKERHUB_USERNAME`
+- `DOCKERHUB_TOKEN`
+
+可选的 GitHub Actions Variables：
+
+- `COCOS_PROJECT_PATH`（默认 `client/creator-project`）
+- `COCOS_CREATOR_BIN`（可选可执行文件路径；未设置时搜索 `/Applications/CocosCreator`）
+- `COCOS_BUILD_CONFIG`（可选，从 Creator 导出的构建 JSON）
+
+macOS Runner 需要安装 Cocos Creator 3.x，并具备包含已配置启动场景的完整工程。GitHub 托管 macOS Runner 默认未预装 Cocos Creator，因此这里使用需要桌面环境的自托管 macOS Runner 执行 Cocos CLI 构建。
+
+在仓库根目录运行以下命令，把路径替换为完整的 Creator 工程目录。脚本先运行 Cocos CLI，确认有 `web-build/index.html` 后再构建镜像：
+
+```sh
+sh scripts/build-docker.sh "/path/to/creator-project"
+```
+
+如果使用仓库中的 `cocos/` 工程，请先在 Creator 将挂有 `PlayScreen` 的场景保存到 `cocos/assets/` 下，并在 Web Mobile 构建任务中将它设为启动场景。没有已保存场景时，Creator CLI 会报 `startScene (undefined)`，此时不会生成 `web-build/index.html`。如果 Creator 装在 `/Applications/Cocos/` 而非 `/Applications/CocosCreator/`，请设置 `COCOS_CREATOR_BIN` 为实际的 `Contents/MacOS/CocosCreator` 可执行文件路径。
+
+如果已在 Creator 中导出 Web Mobile，把产物目录里的**全部内容**放到仓库根目录的 `web-build/`（不要多套一层 `web-mobile/`），然后执行 `sh scripts/build-docker.sh --use-web-build`。直接运行 `docker build -t marketera-api:local .` 不会调用 Cocos CLI，也要求该目录已就绪。
+
+镜像监听端口 `8080`，默认使用文件快照。可挂载数据卷持久化快照：
+
+```sh
+docker run --rm -p 8080:8080 -v marketera-data:/app/App_Data marketera-api:local
+```
+
+使用 PostgreSQL 时，将 `Trading__UseFileSnapshots=false` 并提供 `POSTGRES_HOST`、`POSTGRES_PORT`、`POSTGRES_DATABASE`、`POSTGRES_USER` 和 `POSTGRES_PASSWORD`。只设置 `POSTGRES_*` 不会切换存储。如容器名为 `marketera`，可用 `docker exec marketera printenv Trading__UseFileSnapshots` 核对实际模式。切换前请先备份文件快照，再重建容器；单纯重启不会应用新的环境变量：
+
+```sh
+docker run --rm -p 8080:8080 \
+  -e Trading__UseFileSnapshots=false \
+  -e POSTGRES_HOST=postgres-host \
+  -e POSTGRES_PORT=5432 \
+  -e POSTGRES_DATABASE=marketera \
+  -e POSTGRES_USER=marketera \
+  -e POSTGRES_PASSWORD=replace-me \
+  marketera-api:local
+```
 
 ## 快速启动 API
 
@@ -134,6 +188,32 @@ rsync -rc --exclude='*.meta' client/minigame/assets/scripts/ /path/to/creator-pr
 
 #### 可选方案：使用硬链接导入
 
+**重建仓库内 `cocos/` 工程的硬链接（macOS/Linux）**：先关闭 Creator，在仓库根目录执行下列命令。它会把目标目录中已有的五个同名脚本移到终端显示的临时备份目录，再从 `client/minigame/assets/scripts/` 创建硬链接。不会移动 `.meta`、场景或其他文件。
+
+```sh
+(
+  set -eu
+  src=client/minigame/assets/scripts
+  dst=cocos/assets/scripts
+  files='PlayScreen.ts api.ts market-screen.ts market-stream.ts view.ts'
+  test -d "$dst"
+  for file in $files; do
+    test -f "$src/$file" && test ! -L "$src/$file" && test ! -d "$dst/$file" || exit 1
+  done
+  backup=$(mktemp -d)
+  printf 'Backup: %s\n' "$backup"
+  for file in $files; do
+    if [ -e "$dst/$file" ] || [ -L "$dst/$file" ]; then
+      mv "$dst/$file" "$backup/$file"
+    fi
+    ln "$src/$file" "$dst/$file"
+    ls -li "$src/$file" "$dst/$file"
+  done
+)
+```
+
+每组输出的第一列（inode）应相同。确认旧脚本没有需要保留的修改，再清理备份，并重新打开 Creator 等待导入。Git 不保留硬链接；克隆后若要联动编辑，请重新执行。若 Creator 工程在仓库外，使用下面的通用命令。
+
 本地开发也可以**给脚本文件创建硬链接**，代替普通复制。硬链接不是符号链接（`ln -s`）：两个路径指向同一个底层文件，Creator 看到的仍是普通文件。仓库与 Creator 工程必须位于**同一个文件系统 / 卷**，且文件系统支持硬链接。目录本身不做硬链接。
 
 先关闭 Creator。在仓库根目录执行下列命令，并将 `/path/to/creator-project` 替换为实际工程路径：
@@ -166,7 +246,7 @@ ls -li client/minigame/assets/scripts/PlayScreen.ts "/path/to/creator-project/as
 1. 在 Creator 中创建或打开一个场景并保存，例如保存为 Creator 工程中的 `assets/scenes/Main.scene`。
 2. 在**层级管理器（Hierarchy）**的创建节点菜单中添加 **UI → Canvas**；如果场景已有 Canvas，则直接使用。保留其 UI 相机，并确保 Canvas 处于启用状态。
 3. 选中 **Canvas**，在**属性检查器（Inspector）**点击**添加组件（Add Component）**，搜索并添加 `PlayScreen`。也可以把组件挂在 Canvas 下的子节点上；界面仍以 Canvas 为基准居中，不受该子节点位置影响。只挂载一个实例。
-4. 在 `PlayScreen` 组件中，将 **Api Base Url** 设置为 `http://127.0.0.1:5000`，用于本地浏览器预览。
+4. 本地浏览器预览时，将 **Api Base Url** 设置为 `http://127.0.0.1:5000`。Docker 构建只给镜像内的网页加同源标记，HTTP 和 WebSocket 都使用页面当前源站，不修改场景里保存的地址。已有旧版 Web 产物需重新导出，才能识别标记。
 5. 组件会生成自己的界面，无需在属性检查器里绑定文本或输入框，也无需手动创建按钮或预制体。
 6. 在**项目设置（Project Settings）**中配置竖屏设计分辨率，例如界面的设计尺寸 **390 × 780**，并使用竖屏预览窗口。
 7. 保存场景。UI 在 `start()` 中生成，因此运行场景后才出现，场景编辑器里没有预先摆好的完整界面是正常的。
@@ -218,12 +298,12 @@ ASP.NET Core 环境变量使用 `__` 替代配置路径中的 `:`：
 | `Trading:TimeZone` | `Trading__TimeZone` | `Asia/Shanghai`；服务端推进时区 |
 | `Trading:UseFileSnapshots` | `Trading__UseFileSnapshots` | 默认 `false`；无 PostgreSQL 的本地开发可显式设为 `true` |
 | `Trading:SnapshotPath` | `Trading__SnapshotPath` | 仅文件模式使用：API 内容根目录下的 `App_Data/trading-world.json` |
-| `ConnectionStrings:Postgres` | `ConnectionStrings__Postgres` | 用 PostgreSQL 替代本地快照文件；直接配置时优先于 `.env` |
+| `ConnectionStrings:Postgres` | `ConnectionStrings__Postgres` | 用 PostgreSQL 关系表替代本地快照文件；直接配置时优先于 `.env` |
 | PostgreSQL 字段 | `POSTGRES_HOST`、`POSTGRES_PORT`、`POSTGRES_DATABASE`、`POSTGRES_USER`、`POSTGRES_PASSWORD` | 仓库根目录 `.env`；主机默认 `192.168.31.250:5432`，数据库默认为 `marketera` |
 
 在配置的时区内，服务端从 08:01 到 22:00 每分钟推进一个游戏小时，从 22:25 到次日 08:00 每 25 分钟推进一个游戏小时。没有公开的手动推进接口。进程离线期间世界不推进，重启后从下一个计划时刻继续，不补跑。
 
-交易快照存入 PostgreSQL。先在仓库根目录的 `.env` 中填入你自己的数据库用户名和密码；该文件已被 Git 忽略：
+使用 PostgreSQL 模式时，在仓库根目录的 `.env` 中填入数据库用户名和密码；该文件已被 Git 忽略：
 
 ```dotenv
 POSTGRES_HOST=192.168.31.250
@@ -239,16 +319,26 @@ POSTGRES_PASSWORD=你的密码
 dotnet run --project src/MarketEra.Api --no-launch-profile --urls http://127.0.0.1:5000
 ```
 
-不要提交真实凭据。进程环境变量优先于 `.env` 字段，完整的 `ConnectionStrings__Postgres` 优先于两者。PostgreSQL 模式下缺少凭据或连接失败会阻止 API 启动。建议使用专用数据库，账号首次启动需有创建快照表的权限。已有本地 JSON 快照不会自动导入，切换前请备份。限价订单簿可读取此前的即时报价交易快照。交易快照与更早的店铺世界快照分开保存（在 PostgreSQL 中使用单独的行），不改动店铺世界数据。账号凭据、持仓、成交记录和活动订单会持久化，但会话令牌只保存在进程内存中。令牌过期或 API 重启后，请用原账号重新登录。
+不要提交真实凭据。进程环境变量优先于 `.env` 字段，完整的 `ConnectionStrings__Postgres` 优先于两者。请使用专用数据库和数据库角色，授予 EF Core 迁移所需的 DDL 权限，以及读取旧交易行和读写关系表所需的数据权限。本地 JSON 文件模式不变，仍是 Docker 镜像默认模式。切换存储模式前请备份本地快照；不会自动导入 PostgreSQL。
 
-首次加载尚未迁移的旧交易快照时，将每个已有机器人的每种商品持仓设为恰好 1,000 件；余额、真人持仓和活动订单保持不变。迁移标记随快照保存，之后恢复时保留交易后的实际数量。为补足数量新建的机器人也持有每种商品各 1,000 件。
+### PostgreSQL 升级与回滚
+
+关系表升级后，API 启动时先应用 EF Core 迁移。仅当关系表中没有交易世界时，才将旧 `world_snapshots` 的交易行（`Id=2`，如果存在）一次性、原子地导入；已有关系世界时不重复导入。全新数据库直接使用关系表，不创建旧表。已退役的店铺行（`Id=1`）和旧交易行（`Id=2`）保持原样。缺少凭据、连接或迁移失败、待导入的旧数据无效时，API 启动失败，不回退到文件模式，也不用新世界替代无效数据。
+
+1. 升级前停止旧 API 实例，再备份 PostgreSQL 数据库。
+2. 对该数据库只启动一个升级后的实例。交易数据按变更行增量写入，并原子提交。密码只保存哈希。会话令牌和行情 `revision` 仍只在进程内存中；API 重启或令牌过期后，请重新登录。
+3. 回滚时停止新版实例，恢复升级前的数据库备份，再启动旧版。保留的 `Id=2` 仅供只读查阅，关系表写入后就不再反映当前状态；不会反向同步。
+
+表清单和恢复行为见[后端架构](docs/architecture/trading-backend.md)。
+
+首次加载尚未迁移的旧交易快照时，将每个已有机器人的每种商品持仓设为恰好 1,000 件；余额、真人持仓和活动订单保持不变。迁移标记随交易世界保存，之后恢复时保留交易后的实际数量。为补足数量新建的机器人也持有每种商品各 1,000 件。
 
 ### 微信接入与公开部署
 
-- **每个世界及其快照只运行一个活跃的 API 实例**；即使使用 PostgreSQL，也不要让多个实例服务同一世界。
+- **每个交易世界只运行一个活跃的 API 实例**；即使使用 PostgreSQL，也不要让多个实例服务同一世界。
 - 公开部署使用 HTTPS 请求和 WSS 推送，反向代理需转发 `/market/stream` 的 WebSocket 升级。微信端配置 request 和 socket 合法域名，并做真机验证。
 - AppID 用于平台构建。交易客户端以用户名和密码登录 API，不使用微信身份凭据。
-- 构建成功不代表可以公开部署。对外开放前，检查身份验证、限流、CORS、快照访问权限和备份；不要对外暴露旧版开发路由。
+- 构建成功不代表可以公开部署。对外开放前，检查身份验证、限流、CORS、存储访问权限和备份；不要对外暴露旧版开发路由。
 
 ## 运行模拟与测试
 
@@ -268,7 +358,9 @@ dotnet test MarketEra.sln
 npm --prefix client/minigame test
 ```
 
-Node 测试覆盖客户端逻辑，不验证 Creator 或微信的实际运行；这些平台和 PostgreSQL 需在部署环境中另行验证。
+如需运行真实 PostgreSQL 集成测试，先将 `MARKETERA_TEST_POSTGRES` 设为非生产测试库的连接串，再执行 `dotnet test MarketEra.sln`。测试角色必须能创建和删除隔离的 schema。
+
+Node 测试覆盖客户端逻辑，不验证 Creator 或微信的实际运行；这些平台需在部署环境中另行验证。
 
 ## 更多文档
 

@@ -1,6 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ApiError, createApi, isMarket, isMarketChart } from "./assets/scripts/api.ts";
+import { ApiError, createApi, isMarket, isMarketChart, resolveApiBaseUrl } from "./assets/scripts/api.ts";
+
+test("only the Docker page marker overrides the saved Creator API URL", (t) => {
+  for (const key of ["document", "location"]) {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, key);
+    t.after(() => descriptor ? Object.defineProperty(globalThis, key, descriptor) : delete globalThis[key]);
+  }
+  const local = "http://127.0.0.1:5000";
+  const origin = "https://market.example:8443";
+  globalThis.location = { origin };
+  globalThis.document = { querySelector: () => null };
+  assert.equal(resolveApiBaseUrl(` ${local} `), local);
+  assert.equal(resolveApiBaseUrl(""), origin);
+  globalThis.document.querySelector = (selector) => {
+    assert.equal(selector, 'meta[name="marketera-api"][content="same-origin"]');
+    return {};
+  };
+  assert.equal(resolveApiBaseUrl(local), origin);
+  delete globalThis.document;
+  delete globalThis.location;
+  assert.equal(resolveApiBaseUrl("https://wechat-api.example"), "https://wechat-api.example");
+});
 
 test("account and market requests follow the backend contract", async (t) => {
   const credentials = { username: "merchant", password: "a password" };

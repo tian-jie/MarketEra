@@ -1,5 +1,7 @@
+using System.Data;
 using System.Text.Json;
 using MarketEra.Api.Data;
+using MarketEra.Economy.Trading;
 using Microsoft.EntityFrameworkCore;
 
 namespace MarketEra.Api.Services;
@@ -7,7 +9,7 @@ namespace MarketEra.Api.Services;
 public sealed class TradingPersistence(IServiceScopeFactory scopes, IConfiguration config, IHostEnvironment environment)
 {
     // Row 1 belongs to the retired shop simulation. Do not overwrite or import it.
-    private const int TradingRow = 2;
+    private const int LegacyTradingRow = 2;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly bool _useDatabase = !config.GetValue<bool>("Trading:UseFileSnapshots");
     private readonly string _path = Path.GetFullPath(config["Trading:SnapshotPath"] ?? "App_Data/trading-world.json", environment.ContentRootPath);
@@ -24,26 +26,21 @@ public sealed class TradingPersistence(IServiceScopeFactory scopes, IConfigurati
 
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<WorldDbContext>();
-        var row = await db.WorldSnapshots.FindAsync(TradingRow);
-        return row is null ? null : JsonSerializer.Deserialize<TradingSave>(row.PayloadJson, Json)
-            ?? throw new InvalidDataException("Trading snapshot is empty.");
+        await db.Database.MigrateAsync();
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead);
+        var world = await db.Set<TradingWorldRow>().AsNoTracking().SingleOrDefaultAsync();
+        var save = world is null ? await ImportLegacyAsync(db) : await TradingParticipantRows.ReadAsync(db, world);
+        await transaction.CommitAsync();
+        return save;
     }
 
-    public async Task SaveAsync(TradingSave save)
+    public async Task SaveAsync(TradingSave save, TradingSave? previous)
     {
         if (_useDatabase)
         {
             await using var scope = scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<WorldDbContext>();
-            var row = await db.WorldSnapshots.FindAsync(TradingRow);
-            if (row is null)
-            {
-                row = new WorldSnapshotRow { Id = TradingRow, PayloadJson = "" };
-                db.WorldSnapshots.Add(row);
-            }
-            row.PayloadJson = JsonSerializer.Serialize(save, Json);
-            row.UpdatedAt = DateTimeOffset.UtcNow;
-            await db.SaveChangesAsync();
+            await WriteWorldAsync(db, save, previous);
             return;
         }
 
@@ -60,4 +57,36 @@ public sealed class TradingPersistence(IServiceScopeFactory scopes, IConfigurati
             File.Delete(temporary);
         }
     }
+
+    private static async Task<TradingSave?> ImportLegacyAsync(WorldDbContext db)
+    {
+        var exists = await db.Database.SqlQueryRaw<bool>("""
+            SELECT to_regclass('world_snapshots') IS NOT NULL AS "Value"
+            """).SingleAsync();
+        if (!exists) return null;
+
+        var json = await db.Database.SqlQuery<string>($"""
+            SELECT "PayloadJson" AS "Value" FROM world_snapshots WHERE "Id" = {LegacyTradingRow}
+            """).SingleOrDefaultAsync();
+        if (json is null) return null;
+
+        var save = JsonSerializer.Deserialize<TradingSave>(json, Json)
+            ?? throw new InvalidDataException("Legacy trading snapshot is empty.");
+        // Do not mark an unreadable legacy world as imported. Verify the same invariants as host restore.
+        _ = new TradingWorld(save.World, replenishBots: true);
+        _ = save.Accounts.ToDictionary(account => account.Username, StringComparer.OrdinalIgnoreCase);
+        await WriteWorldAsync(db, save, previous: null);
+        return save;
+    }
+
+    private static Task WriteWorldAsync(WorldDbContext db, TradingSave next, TradingSave? previous)
+    {
+        db.Sync([ToWorldRow(next.World)], previous is null ? [] : [ToWorldRow(previous.World)], row => row.Id);
+        TradingMarketRows.Apply(db, next.World.Markets, previous?.World.Markets ?? []);
+        TradingParticipantRows.Apply(db, next, previous);
+        return db.SaveChangesAsync();
+    }
+
+    private static TradingWorldRow ToWorldRow(TradingSnapshot world) => new(TradingWorldRow.SingletonId,
+        world.Hour, world.LastOrderId, world.BotStartingInventoryApplied, world.Orders is not null);
 }

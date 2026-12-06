@@ -6,6 +6,8 @@ For the full walkthrough—from installing Dashboard and creating a project to s
 
 ## Create a project and import scripts
 
+If you already have the Creator project at `../../cocos/`, you can hard-link the five source scripts into its `assets/scripts/` directory. Back up existing destination scripts before replacing them and keep their `.meta` files. The links are local to the filesystem and must be recreated after a fresh Git checkout if you want linked editing.
+
 This directory contains **TypeScript sources, not a complete Creator project**. Create a basic **2D project** with Cocos Dashboard using **Cocos Creator 3.x**, or open your existing 3.x project. The repository does not pin a particular 3.x patch version. Do not open this folder as a ready-made Creator project; `npm install` does not launch the game.
 
 From this directory, copy all five scripts (`PlayScreen.ts`, `api.ts`, `market-screen.ts`, `market-stream.ts`, and `view.ts`) into the Creator project as regular files:
@@ -18,7 +20,9 @@ Do not symlink the scripts. Keep the `.meta` files for the current scripts so ex
 
 ### Optional hard-link import
 
-File **hard links** are an alternative to copying, not the same as symlinks. Close Creator and run these macOS/Linux commands from this directory, replacing the destination with your actual project path:
+For the in-repository `cocos/` project, follow the [rebuild commands in the project README](../../README.md#alternative-import-with-hard-links) or the [中文重建步骤](../../readme.cn.md#可选方案使用硬链接导入). They back up the old scripts and verify all five links.
+
+For an external project, file **hard links** are an alternative to copying, not the same as symlinks. Close Creator and run these macOS/Linux commands from this directory, replacing the destination with your actual project path:
 
 ```sh
 mkdir -p "/path/to/creator-project/assets/scripts"
@@ -38,17 +42,17 @@ In-place edits affect both paths. Atomic saves, Git operations, and copy tools m
 3. Select Canvas or one of its child nodes and choose **Inspector → Add Component → PlayScreen**. The UI is centered on Canvas regardless of the child node's position. Add only one instance.
 4. Set **Api Base Url** as described below. `PlayScreen` creates its own UI at runtime; there are no label or input fields to assign in the Inspector.
 5. Configure a portrait design resolution, for example **390 × 780**, in Project Settings. `PlayScreen` fits its centered design surface to the available Canvas without cropping it. Menu labels may vary with Creator version and language.
-6. Save the scene, [configure and start the trading API](../../README.md#quick-start-api), then use Creator's **Preview / Play** control to open browser preview. PostgreSQL credentials are set on the API server, not in the Creator project.
+6. Save the scene, [configure and start the trading API](../../README.md#quick-start-api), then use Creator's **Preview / Play** control to open browser preview. Storage mode and PostgreSQL credentials are configured on the API server, not in the Creator project. Local preview can still use file mode; the PostgreSQL upgrade does not import its JSON snapshot.
 
 The scene editor does not show the layout before running. Preview starts on the orange-red `MarketEra` home screen, even when restoring a valid session. Guests see **登录** / **创建账号** and can open **浏览交易市场** without signing in. Import only the scripts under `assets/scripts/`, not the Node test files.
 
 ## API base URL
 
-Set **Api Base Url** on `PlayScreen` to your running trading API (default `http://127.0.0.1:5000`). Check that `GET /market` succeeds. The browser uses `fetch` and `WebSocket`; WeChat uses `wx.request` and `wx.connectSocket`. The stream URL uses `ws://` for local HTTP or `wss://` for HTTPS and ends in `/market/stream`.
+Set **Api Base Url** on `PlayScreen` explicitly for a separate local or WeChat API origin. For Docker Web deployment, packaging adds a marker to the image's `index.html` that makes `PlayScreen` use `location.origin` for HTTP and `/market/stream` regardless of the saved scene value. Local preview and WeChat do not receive this marker. Local Creator preview can set `http://127.0.0.1:5000`; WeChat builds must set their allowed HTTPS API domain. Check that `GET /market` succeeds. The browser uses `fetch` and `WebSocket`; WeChat uses `wx.request` and `wx.connectSocket`. The stream URL uses `ws://` for local HTTP or `wss://` for HTTPS and ends in `/market/stream`.
 
 ## Account and trading screen
 
-- Enter **用户名** and **密码**, then choose **登录** or **创建账号**. Both browser and WeChat use the same username/password flow, not WeChat automatic login. When local storage is available, the client stores the bearer token by API URL and validates it on startup. If it expires or the server restarts, sign in again with the same credentials to recover the persisted balance and holdings. **重试会话** appears if verification failed without rejecting the token.
+- Enter **用户名** and **密码**, then choose **登录** or **创建账号**. Both browser and WeChat use the same username/password flow, not WeChat automatic login. When local storage is available, the client stores the bearer token by API URL and validates it on startup. If it expires or the server restarts, sign in again with the same credentials to recover the persisted balance and holdings. The PostgreSQL storage change does not require a client rebuild or preserve the old token across an API restart. **重试会话** appears if verification failed without rejecting the token.
 - Open **浏览交易市场** or **进入交易市场** from home. The market shows the current phase (**休市**, **集合竞价**, or **连续交易**), last/reference price, and best bid and ask. `—` means no quote on that side.
 - Tap **粮食**, **布匹**, or **铁料** on the market list to open its details. The list only shows quotes; the limit-order form and both charts are in the commodity details. Both price charts keep gold prices on the left and map those same prices to percentage changes from a reference close on the right.
   - **日K** shows daily candles: red for close above open, green for close below open, and neutral for unchanged. The latest candle is selected by default. Tap **前一天** / **后一天** to select another day with a candle. The right axis uses the selected day's previous close. Details show the game day, direction, open/high/low/close, market-wide turnover, and a signed two-decimal change from that day's previous close, calculated with the current close while the day is still trading. A new world uses the initial commodity reference before there is a previous close. If a historical reference is unavailable, prices and candles still display, the change reads `—`, and no percentage scale is guessed.
@@ -63,11 +67,15 @@ Set **Api Base Url** on `PlayScreen` to your running trading API (default `http:
 
 The authenticated order endpoints are `POST /market/orders`, `GET /market/orders` (active orders), and `POST /market/orders/{id}/cancel`. The client no longer uses `POST /market/trades`; `GET /portfolio/trades` still lists executions.
 
+## Build for Web deployment
+
+For Docker or public browser deployment, use Cocos Creator's Web platform build rather than a separately hand-written HTML/JavaScript frontend. Docker forces same-origin without editing `PlayScreen.Api Base Url`; for non-Docker same-origin hosting, leave the field empty. In `Project → Build`, create a Web task for the configured start scene and export the platform output directory. For local Docker packaging, [use the Docker build script](../../README.md#docker) to run Creator CLI first, or copy the complete export into the repository's `web-build/` and use `--use-web-build`. Re-export older Web builds so they can read the Docker marker. The production server must support `/market/stream` WebSocket upgrades.
+
 ## Build for WeChat Mini Games
 
 Save the scene with your allowed HTTPS API domain in `Api Base Url`. In Creator's **Project → Build** panel, create a **WeChat Mini Game** task, include the scene and select it as the start scene, then set the AppID and portrait orientation. Build and import the generated platform output directory shown by Creator into **WeChat Developer Tools**; do not import this source directory.
 
-Configure both the HTTPS request domain and WSS socket domain in the WeChat Mini Game console. In Developer Tools, test username/password login, requests, push, and reconnect/fallback, then repeat on a real device. Use only one active API instance for each world/snapshot, including with PostgreSQL. See [WeChat and public deployment](../../README.md#wechat-and-public-deployment) for proxy setup and other deployment checks.
+Configure both the HTTPS request domain and WSS socket domain in the WeChat Mini Game console. In Developer Tools, test username/password login, requests, push, and reconnect/fallback, then repeat on a real device. Use only one active API instance per trading world, including with PostgreSQL. For a backend upgrade, follow the [PostgreSQL upgrade and rollback steps](../../README.md#postgresql-upgrade-and-rollback). See [WeChat and public deployment](../../README.md#wechat-and-public-deployment) for proxy setup and other deployment checks.
 
 ## Script tests
 

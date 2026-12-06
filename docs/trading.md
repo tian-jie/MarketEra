@@ -56,7 +56,7 @@
 
 **图表。** 图表的 `day` 从 0 开始，`intraday.hour` 为当天游戏小时，价格以分为单位。响应顶层的 `previousClose` 仍是当前游戏日的固定参考价，收盘后不会提前切换到次日参考价。每根 K 线新增 `previousClose`（整数分或 `null`），表示该 K 线所属游戏日的参考昨收。旧存档未记录某根 K 线的昨收时，可使用同一天的 `DayPreviousClose`（仅存档当日）或该日保存的 06:00 价格还原；无法还原时返回 `null`，不以其他日期的价格替代。旧版 API 缺少 K 线 `previousClose` 时，仅同一天的 K 线可使用顶层参考，其他日期显示 `—`；显式 `null` 始终表示不可用。
 
-**图表成交额。** `turnover` 为 `{buy,sell,auction}`，各字段为整数分；顶层对应当日累计，K 线内对应该线所属游戏日，分时点内仅对应当前小时（不是累计）。07:00 集合竞价金额记在 07:00 的 `auction`。统计随快照保存，当日累计在游戏日切换时归零。没有完整统计的历史 K 线或分时点，以及升级时已有成交但没有完整统计的当日，其 `turnover` 为 `null`，不使用部分金额或零代替；升级后新小时正常统计。旧版 API 缺少字段时客户端仍展示价格，金额用 `—` 表示；无法按分精确表示的金额同样显示 `—`。
+**图表成交额。** `turnover` 为 `{buy,sell,auction}`，各字段为整数分；顶层对应当日累计，K 线内对应该线所属游戏日，分时点内仅对应当前小时（不是累计）。07:00 集合竞价金额记在 07:00 的 `auction`。统计随交易世界保存，当日累计在游戏日切换时归零。没有完整统计的历史 K 线或分时点，以及升级时已有成交但没有完整统计的当日，其 `turnover` 为 `null`，不使用部分金额或零代替；升级后新小时正常统计。旧版 API 缺少字段时客户端仍展示价格，金额用 `—` 表示；无法按分精确表示的金额同样显示 `—`。
 
 **行情。** `hour` 是累计游戏小时，`hour % 24` 为当前游戏时刻的小时数。`serverTime` 是服务端 Unix 毫秒时间戳。`revision` 在同一 API 进程内随每次小时推进、成功下单和成功撤单递增，重启后重置，不是持久化序号。`open` 和 `close` 在尚无对应价格时为 `null`。闭市期间的 `previousClose` 和上下限对应即将开盘的交易时段。`bids` 和 `asks` 各最多五档，分别按价格从高到低、从低到高排列，每档 `{price,quantity}` 是同价活动订单的未成交数量合计，没有挂单时返回空数组。闭市和集合竞价期间展示等待开盘的挂单。
 
@@ -78,22 +78,38 @@
 
 浏览器使用原生 `WebSocket`，微信端使用 `wx.connectSocket`。访客和推送不可用时约每 15 秒轮询；登录后收到首份快照即切换到推送。断线后客户端约 3 秒后尝试重连，等待期间回退到轮询；会话失效时需重新登录。手动刷新仍可通过 HTTP 取行情。
 
+## 部署与 Web 前端
+
+浏览器部署使用 Cocos Creator 生成的 Web 平台构建产物，不另行实现一套前后端分离的网页。Docker 构建只在镜像内的 `index.html` 加入 `marketera-api=same-origin` 元数据，客户端因此忽略场景的 `PlayScreen.Api Base Url`，使用当前页面的协议、主机和端口访问 API 和 `/market/stream`。场景、原始导出目录和开发预览不受影响；独立部署时仍可配置完整 API Origin。完整 Creator 工程、场景、资源和构建配置应继续由 Cocos Creator 管理；仓库中的 `client/minigame/assets/scripts/` 是源码，不能直接作为构建产物或替代 Creator 工程。发布 GitHub Release 时，macOS Runner 使用 `scripts/build-cocos-web.sh` 调用 Cocos Creator CLI，将产物作为构建上下文传给 Docker；Docker 镜像在 API 进程内托管 Cocos Web 文件，使用户通过容器根地址访问相同的 Cocos 前端。本地 `scripts/build-docker.sh` 先构建或检查 `web-build/index.html`；直接执行 `docker build` 不会生成 Web 产物，缺少入口时不会生成镜像。发布前必须配置完整工程、启动场景和 API 地址，并记录实际构建配置及基础路径。
+
 ## 运行与持久化
 
-后端使用 ASP.NET Core / .NET 10，客户端使用 Cocos Creator 3.x。部署数据库使用 `192.168.31.250:5432` 上的 PostgreSQL；凭据在仓库根目录 `.env` 配置。本地测试仍可使用文件快照。
+后端使用 ASP.NET Core / .NET 10，客户端使用 Cocos Creator 3.x。Docker 内的浏览器产物强制使用同源 API；本地 Creator 预览仍可在 `PlayScreen.Api Base Url` 指向 `http://127.0.0.1:5000`。部署数据库使用 `192.168.31.250:5432` 上的 PostgreSQL；凭据在仓库根目录 `.env` 配置。本地测试仍可使用文件快照。
 
 | 配置项 | 环境变量 | 默认值 / 用途 |
 |---|---|---|
 | `Trading:TimeZone` | `Trading__TimeZone` | `Asia/Shanghai`；服务端推进时区 |
 | `Trading:UseFileSnapshots` | `Trading__UseFileSnapshots` | 默认 `false`（PostgreSQL）；设为 `true` 可在本地开发和测试中使用文件 |
 | `Trading:SnapshotPath` | `Trading__SnapshotPath` | 仅文件模式使用；默认 `App_Data/trading-world.json`，相对路径从 API 内容根目录解析 |
-| `ConnectionStrings:Postgres` | `ConnectionStrings__Postgres` | 用 PostgreSQL 保存交易快照；直接配置时优先于 `.env` |
+| `ConnectionStrings:Postgres` | `ConnectionStrings__Postgres` | 用 PostgreSQL 关系表保存交易世界；直接配置时优先于 `.env` |
 | PostgreSQL 字段 | `POSTGRES_HOST`、`POSTGRES_PORT`、`POSTGRES_DATABASE`、`POSTGRES_USER`、`POSTGRES_PASSWORD` | 仓库根目录 `.env`；主机默认 `192.168.31.250:5432`，数据库默认为 `marketera` |
 
 服务端本地时间从 08:01 到 22:00 每分钟推进一个游戏小时，从 22:25 到次日 08:00 每 25 分钟推进一个游戏小时。交易不推进时钟，也没有公开的手动推进接口。API 进程离线或机器休眠期间世界不推进；重启或从长时间休眠唤醒后，从下一个计划时刻继续，不补跑错过的时段。
 
-进程环境变量优先于 `.env` 的同名字段；完整的 `ConnectionStrings__Postgres` 优先于两者。缺少凭据或连接失败时 API 启动失败，不会回退到文件模式。请先创建专用数据库，并给 API 用户首次建表所需的权限。已有本地 JSON 快照不会自动导入 PostgreSQL。限价订单簿可以读取旧的即时报价交易快照，但不会读取或覆盖更早的店铺世界快照；使用 PostgreSQL 时，交易快照写入单独的数据库行。账号凭据、余额、持仓、成交记录和活动订单随交易快照持久化；恢复时按订单余量和累计成交额重建冻结额。会话令牌和行情 `revision` 仅保存在进程内存中；令牌过期或 API 重启后需用原账号重新登录。
+Docker 镜像默认 `Trading__UseFileSnapshots=true`。即使已传入 `POSTGRES_*`，只要该值为 `true`，API 仍只使用文件快照。可用 `docker exec marketera printenv Trading__UseFileSnapshots` 核对运行中容器的实际值，不会输出数据库密码。要改为 PostgreSQL，需要以 `Trading__UseFileSnapshots=false` 重建容器，单纯重启不会更新环境变量。重建前请备份容器内的快照，尤其是没有挂载数据卷时。
 
-首次加载没有机器人库存迁移标记的旧交易快照时，将每个已有机器人的每种商品总持仓设为恰好 1,000 件（覆盖旧数量，不是增发 1,000 件）。余额、真人持仓和活动订单保持不变。迁移完成标记 `BotStartingInventoryApplied` 随快照持久化；之后恢复时保留已有机器人交易后的实际数量，不再重置。恢复时补建的机器人也以每种商品各 1,000 件起步。
+进程环境变量优先于 `.env` 的同名字段；完整的 `ConnectionStrings__Postgres` 优先于两者。文件模式行为不变；切换到 PostgreSQL 时不会自动导入本地 JSON 快照。
 
-每个世界及其快照只能由一个活跃的 API 实例管理，即使使用 PostgreSQL 也不能多实例共享同一世界。对外部署使用 HTTPS 和 WSS；反向代理必须支持 `/market/stream` 的 WebSocket 升级，微信小游戏需配置对应的 request 和 socket 合法域名。
+### PostgreSQL 关系表与升级
+
+API 在 PostgreSQL 模式启动时先应用 EF Core 迁移。只有关系表中尚无交易世界时，才检查旧 `world_snapshots` 表的 `Id=2` 交易快照。如果该行存在，则一次性、原子地导入；之后启动以关系表为准，不重复导入。`Id=1` 是已退役的店铺世界，不读取也不修改；`Id=2` 也保持原样，仅供只读查阅，关系表发生写入后便不再反映当前状态。全新数据库直接使用关系表，不创建旧表。缺少数据库凭据、连接或迁移失败、待导入的旧数据无效时，API 启动失败，不回退到文件模式，也不以新世界掩盖无效旧数据。
+
+交易引擎仍在内存运行，持久化时按变更行增量写入，并将一次更新原子提交。账号只保存密码哈希，不保存明文密码；余额、持仓、成交、活动订单和行情历史继续持久化。恢复时根据活动订单的未成交数量及累计成交额重建冻结资金和冻结商品数量。会话令牌和行情 `revision` 仍是进程内状态；令牌过期或 API 重启后需用原账号重新登录，`revision` 重置。表清单见[后端架构](architecture/trading-backend.md)。
+
+沿用旧 PostgreSQL 数据库升级前，先停掉旧 API 实例，再备份数据库。使用专用数据库和数据库角色，授予运行 EF 迁移所需的 DDL 权限，以及读取旧交易行和读写关系数据所需的数据权限。只启动一个新实例。需要回滚时，停止新实例并恢复升级前的备份，再运行旧版；保留的旧交易行只能用于查看过时数据，不会反向同步关系表中的新交易。
+
+首次加载没有机器人库存迁移标记的旧交易快照时，将每个已有机器人的每种商品总持仓设为恰好 1,000 件（覆盖旧数量，不是增发 1,000 件）。余额、真人持仓和活动订单保持不变。迁移完成标记 `BotStartingInventoryApplied` 随交易世界持久化；之后恢复时保留已有机器人交易后的实际数量，不再重置。恢复时补建的机器人也以每种商品各 1,000 件起步。
+
+每个交易世界只能由一个活跃的 API 实例管理，即使使用 PostgreSQL 也不能多实例共享同一世界。对外部署使用 HTTPS 和 WSS；反向代理必须支持 `/market/stream` 的 WebSocket 升级，微信小游戏需配置对应的 request 和 socket 合法域名。
+
+真实 PostgreSQL 集成测试通过 `MARKETERA_TEST_POSTGRES` 显式启用：设为测试数据库连接串后运行 `dotnet test MarketEra.sln`。测试角色须能创建和删除隔离的 schema；请使用非生产数据库。
