@@ -5,10 +5,10 @@ namespace MarketEra.Api.Tests;
 
 public class CorsApiTests
 {
-    [Fact]
+    [PostgresFact]
     public async Task OptionsOrderPreflight_AllowsCocosOrigin()
     {
-        using var environment = new TradingApiTestEnvironment();
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
         await using var factory = environment.CreateFactory();
         using var client = factory.CreateClient();
 

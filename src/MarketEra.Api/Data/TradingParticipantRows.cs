@@ -101,7 +101,7 @@ internal static class TradingParticipantRows
                 .Select(row => new TradingOrderSnapshot(new(row.Id, row.Category, row.Side, row.Quantity, row.LimitPrice,
                     row.Remaining, row.Status, row.Hour), row.PlayerId, row.BotIndex, row.FilledNotional)).ToArray()
             : null;
-        return new(new(world.Hour, markets, players, bots, orders, world.LastOrderId, world.BotStartingInventoryApplied), accounts);
+        return new(new(world.Hour, markets, players, bots, orders, world.LastOrderId), accounts);
     }
 
     private static PlayerRow ToPlayer(TradingPlayerSnapshot player, int position) =>

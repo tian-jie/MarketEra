@@ -1,15 +1,21 @@
-import { _decorator, Button, Canvas, Color, Component, EditBox, Graphics, Label, Layers, Mask, Node, screen, ScrollView, sys, UITransform, view } from "cc";
-import { categories, createApi, resolveApiBaseUrl, type Category, type Holding, type MarketChart, type PortfolioTrade, type Quote, type Side, type Order, type TradePage } from "./api.ts";
+import { _decorator, Button, Canvas, Color, Component, EditBox, Graphics, Label, Layers, Mask, Node, screen, ScrollView, sys, UITransform, Vec2, view } from "cc";
+import { createApi, resolveApiBaseUrl, type Category, type LivingAction, type MarketChart, type PortfolioTrade, type Quote, type Side, type Order, type TradePage } from "./api.ts";
 import { MarketScreen } from "./market-screen.ts";
 import { createMarketStream } from "./market-stream.ts";
-import { GameNavigation, categoryName, dailyCandleChange, dailyCandleSelection, dailyChart, depthRows, errorMessage, estimateHolding, formatAverageCost, formatGameHour, formatHourOfDay, formatMoney, formatSignedMoney, formatSignedPercent, formatTurnoverScale, intradayChart, orderStatusName, percentScale, phaseName, quoteFor, sideName, turnoverLabels, type ChartTab } from "./view.ts";
+import { dailyCards, housingCards, livingLayout, livingName, pricedLivingAction, sizedWorkAction, usedAssetCards, workButtonLabel, workCards } from "./living.ts";
+import { GameNavigation, dailyCandleChange, dailyCandleSelection, dailyChart, depthRows, errorMessage, estimateHolding, formatAverageCost, formatGameHour, formatHourOfDay, formatMoney, formatSignedMoney, formatSignedPercent, formatTurnoverScale, intradayChart, marketCategories, orderStatusName, percentScale, phaseName, quoteFor, sideName, turnoverLabels, type ChartTab } from "./view.ts";
 
 const { ccclass, property } = _decorator;
+const livingTabs = ["采集", "制造", "生活", "二手", "住房"] as const;
+type LivingTab = typeof livingTabs[number];
 const W = 390;
 const H = 780;
 const ink = new Color(55, 30, 24);
 const muted = new Color(103, 65, 51);
 const accent = new Color(153, 43, 19);
+const workActive = new Color(203, 106, 20);
+const workDisabled = new Color(205, 205, 205);
+const workDisabledText = new Color(92, 92, 92);
 const pale = new Color(255, 224, 206);
 const surface = new Color(255, 241, 230);
 const paper = new Color(255, 250, 245);
@@ -32,6 +38,7 @@ export class PlayScreen extends Component {
   private canvas?: Canvas;
   private root!: Node;
   private signedIn = false;
+  private livingTab: LivingTab = "采集";
   private navigation = new GameNavigation();
   private portfolioSaleCategory: Category = "grain";
   private depthCategory: Category = "grain";
@@ -40,6 +47,7 @@ export class PlayScreen extends Component {
   private priceDraft = "";
   private quantityDraft = "";
   private updateUi: () => void = () => {};
+  private countdownRefreshDeadline?: number;
 
   private shownOrder: Order | null = null;
 
@@ -72,17 +80,66 @@ export class PlayScreen extends Component {
     view.on("design-resolution-changed", this.fit, this);
     void this.screen.start();
     this.schedule(this.poll, 15);
+    this.schedule(this.updateCountdown, 1);
   }
 
   onDestroy() {
     view.off("canvas-resize", this.fit, this);
     view.off("design-resolution-changed", this.fit, this);
     this.unschedule(this.poll);
+    this.unschedule(this.updateCountdown);
     this.screen?.dispose();
     if (this.root?.isValid) this.root.destroy();
   }
 
-  private poll() { void this.screen.poll(); }
+  private poll() {
+    void this.screen.poll();
+    if (this.navigation.page === "living" && this.screen.livingError !== "living_unavailable") void this.screen.refreshLiving();
+  }
+
+  private updateCountdown() {
+    if (this.navigation.page !== "living" || !this.root?.isValid) return;
+    this.updateUi();
+    const deadline = this.screen.living?.workDeadline;
+    if (deadline !== undefined && deadline <= Date.now() && deadline !== this.countdownRefreshDeadline &&
+        !this.screen.livingLoading && !this.screen.livingBusy && !this.screen.livingError) {
+      this.countdownRefreshDeadline = deadline;
+      void this.screen.refreshLiving();
+    }
+  }
+
+  private itemName(item: Category) {
+    return livingName(this.screen.living, item);
+  }
+
+  private scrollBox(name: string, x: number, y: number, w: number, h: number, horizontal = false) {
+    const viewport = this.box(this.root, name, x, y, w, h);
+    viewport.active = false;
+    viewport.addComponent(Mask);
+    const content = this.box(viewport, `${name} content`, 0, 0, w, h);
+    const scroll = viewport.addComponent(ScrollView);
+    scroll.horizontal = horizontal;
+    scroll.vertical = !horizontal;
+    scroll.elastic = false;
+    scroll.content = content;
+    viewport.active = true;
+    return { content, setHeight: (height: number) => {
+      h = height;
+      viewport.getComponent(UITransform)!.setContentSize(w, h);
+      viewport.setPosition(x + (w - W) / 2, (H - h) / 2 - y, 0);
+    }, reset: (length: number) => {
+      scroll.stopAutoScroll();
+      for (const child of [...content.children]) {
+        child.removeFromParent();
+        child.destroy();
+      }
+      const width = horizontal ? Math.max(w, length) : w;
+      const height = horizontal ? h : Math.max(h, length);
+      content.getComponent(UITransform)!.setContentSize(width, height);
+      content.setPosition((width - w) / 2, (h - height) / 2, 0);
+      return scroll;
+    } };
+  }
 
   private fit() {
     if (!this.root?.isValid) return;
@@ -190,8 +247,8 @@ export class PlayScreen extends Component {
     this.fit();
     this.box(this.root, "Header", 0, 0, W, 76, header);
     const title = page === "home" ? "MarketEra" : page === "market" ? "交易市场" : page === "depth" ? "五档盘口"
-      : page === "commodity" ? `${categoryName[this.screen.category]}详情` : page === "orders" ? "活动订单"
-      : page === "portfolioSale" ? `卖出${categoryName[this.portfolioSaleCategory]}` : "我的持仓";
+      : page === "commodity" ? `${this.itemName(this.screen.category)}详情` : page === "orders" ? "活动订单"
+      : page === "living" ? "经营" : page === "portfolioSale" ? `卖出${this.itemName(this.portfolioSaleCategory)}` : "我的持仓";
     this.label(this.root, title, 16, 7, 172, 34, 26, white).isBold = true;
     const clock = this.label(this.root, "", 16, 43, 172, 24, 14, pale);
     clock.overflow = Label.Overflow.SHRINK;
@@ -209,12 +266,13 @@ export class PlayScreen extends Component {
     this.button("刷新", 298, 16, 76, 44, () => {
       void this.screen.refresh(true);
       if (page === "portfolio") void this.screen.refreshTradeHistory();
+      if (page === "living") void this.screen.refreshLiving();
     });
 
     const updates = page === "home" ? this.buildHome()
       : page === "portfolio" ? [this.buildPortfolioDetail(), this.buildTradeHistory()]
       : page === "portfolioSale" ? this.buildPortfolioSale(this.portfolioSaleCategory)
-      : page === "orders" ? [this.buildOrders()]
+      : page === "living" ? [this.buildLiving()] : page === "orders" ? [this.buildOrders()]
       : page === "depth" ? [this.buildDepth()] : page === "commodity" ? this.buildCommodity() : this.buildMarket();
     this.updateUi = () => {
       const { market, marketError } = this.screen;
@@ -247,7 +305,155 @@ export class PlayScreen extends Component {
     if (!this.signedIn) return [this.buildSignIn()];
     const updateAccount = this.buildPortfolioPreview(300, true);
     this.button("我的持仓 · 成交记录", 24, 402, 342, 48, () => this.openPortfolio());
+    this.button("经营", 24, 460, 342, 48, () => this.openLiving("采集"), true);
     return [updateAccount];
+  }
+
+  private openLiving(tab: LivingTab) {
+    if (!this.navigation.openLiving(!!this.screen.account)) return;
+    this.livingTab = tab;
+    this.build();
+    void this.screen.refreshLiving();
+  }
+
+  private buildLiving() {
+    const tabs = livingTabs.map((tab, i) => ({ tab, ...this.button(tab, 12 + 74 * i, 86, 70, 44, () => {
+      this.livingTab = tab;
+      this.build();
+    }, tab === this.livingTab) }));
+    const tab = this.livingTab;
+    tabs.forEach(({ tab: entry, button }) => { button.interactable = entry !== tab; });
+    const status = this.label(this.root, "", 24, 135, 342, 44, 14, muted);
+    status.enableWrapText = true;
+    const needsTradeReview = tab === "住房" || tab === "二手";
+    const price = needsTradeReview ? this.input("设置挂牌价 (金币)", 24, 716, 342, EditBox.InputMode.DECIMAL) : undefined;
+    const workQuantity = tab === "采集" || tab === "制造"
+      ? this.input("工作批数", 128, 716, 238, EditBox.InputMode.NUMERIC) : undefined;
+    const workQuantityLabel = workQuantity ? this.label(this.root, "工作批数", 24, 716, 98, 44, 14, muted) : undefined;
+    if (workQuantity) workQuantity.string = "1";
+    const initialLayout = livingLayout(H, false, false);
+    const list = this.scrollBox("Living cards", 12, initialLayout.listTop, 366, initialLayout.listHeight);
+    let feedback = "";
+    let review: { action: LivingAction; description: string } | undefined;
+    const reviewLabel = this.label(this.root, "", 24, 656, 167, 48, 13, ink);
+    reviewLabel.enableWrapText = true;
+    const confirm = this.button("确认", 198, 658, 82, 44, () => {
+      if (!review || !ready() || !reviewAvailable()) return;
+      const { action } = review;
+      review = undefined;
+      void this.screen.performLiving(action);
+    }, true);
+    const cancel = this.button("取消", 286, 658, 80, 44, () => {
+      review = undefined;
+      this.updateUi();
+    });
+    price?.node.on(EditBox.EventType.TEXT_CHANGED, () => {
+      feedback = "";
+      review = undefined;
+      this.updateUi();
+    }, this);
+    const ready = () => !!this.screen.living && !this.screen.livingLoading && !this.screen.livingBusy && !this.screen.livingError;
+    let rendered = "";
+    let currentView = this.screen.living;
+    let scroll: ScrollView | undefined;
+    let buttons: { button: Button; unavailable: boolean }[] = [];
+    let workingLabels: Label[] = [];
+    const cardsFor = () => !this.screen.living ? [] : tab === "住房" ? housingCards(this.screen.living)
+      : tab === "二手" ? usedAssetCards(this.screen.living) : tab === "生活" ? dailyCards(this.screen.living)
+        : workCards(this.screen.living, tab === "采集");
+    let cards = cardsFor();
+    const reviewAvailable = () => review?.action.action !== "use-luxury" || cards.some(({ buttons }) =>
+      buttons?.some(({ action, unavailable }) => action.action === "use-luxury" && action.item === review?.action.item && !unavailable));
+    return () => {
+      const { living, livingLoading, livingBusy, livingError, livingActionError, livingActionDone } = this.screen;
+      status.color = feedback || livingActionError || livingError ? warning : muted;
+      status.string = livingBusy ? "正在提交，请勿重复操作…" : feedback || (livingError ? errorMessage(livingError)
+        : livingActionError ? errorMessage(livingActionError) : livingLoading ? "正在更新经营数据…"
+          : livingActionDone ? "操作成功 · 上下滑动查看更多" : "上下滑动查看更多 · 时间与结算以服务器为准");
+      if (currentView !== living) {
+        currentView = living;
+        cards = cardsFor();
+      }
+      const showPrice = !!price && cards.some((card) => card.buttons?.some((entry) => entry.priceInput));
+      const layout = livingLayout(H, showPrice || !!workQuantity, !!review);
+      if (price) {
+        price.node.active = showPrice;
+        price.enabled = !livingBusy;
+        if (layout.priceY !== undefined) price.node.setPosition(0, (H - 44) / 2 - layout.priceY, 0);
+      }
+      if (workQuantity && layout.priceY !== undefined) {
+        workQuantity.enabled = ready();
+        workQuantity.node.setPosition(128 + (238 - W) / 2, (H - 44) / 2 - layout.priceY, 0);
+        workQuantityLabel!.node.setPosition(24 + (98 - W) / 2, (H - 44) / 2 - layout.priceY, 0);
+      }
+      if (layout.reviewY !== undefined) {
+        reviewLabel.node.setPosition(24 + (167 - W) / 2, (H - 48) / 2 - layout.reviewY, 0);
+        confirm.button.node.setPosition(198 + (82 - W) / 2, (H - 44) / 2 - layout.reviewY - 2, 0);
+        cancel.button.node.setPosition(286 + (80 - W) / 2, (H - 44) / 2 - layout.reviewY - 2, 0);
+      }
+      const key = JSON.stringify([cards, layout.listHeight]);
+      if (key !== rendered) {
+        rendered = key;
+        const offset = scroll?.getScrollOffset();
+        const cardHeight = (card: typeof cards[number]) => 40 + card.lines.length * 22 + (card.buttons?.length ? 49 : 0);
+        list.setHeight(layout.listHeight);
+        scroll = list.reset(cards.reduce((sum, card) => sum + cardHeight(card) + 6, 0));
+        buttons = [];
+        workingLabels = [];
+        let y = 0;
+        for (const card of cards) {
+          const panel = this.box(list.content, card.title, 0, y, 366, cardHeight(card), paper);
+          this.label(panel, card.title, 12, 5, 342, 28, 17).isBold = true;
+          card.lines.forEach((line, i) => {
+            this.label(panel, line, 12, 34 + i * 22, 342, 22, 14, muted).overflow = Label.Overflow.SHRINK;
+          });
+          card.buttons?.forEach(({ label, action, unavailable, working, priceInput, confirmation }, i) => {
+            const control = this.button(label, 12 + 115 * i, 35 + 22 * card.lines.length, 107, 42, () => {
+              if (!ready() || unavailable) return;
+              feedback = "";
+              const { action: name, ...fields } = action;
+              const isWork = name === "produce" || name === "craft";
+              const terms = isWork ? sizedWorkAction(action, workQuantity?.string ?? "")
+                : priceInput ? pricedLivingAction(name, price?.string ?? "", fields) : action;
+              if (!terms) {
+                review = undefined;
+                feedback = isWork ? "请输入有效的工作批数（1 至 2147483647）。" : "请输入有效的金币金额（最多两位小数）。";
+              } else if (needsTradeReview || confirmation) {
+                const priceLabel = terms.limitPrice == null ? "" : ` / ${name === "buy-used" ? "最高 " : ""}${money(terms.limitPrice)} 金币`;
+                review = { action: terms, description: `${label} ${card.title}${priceLabel}${confirmation ? `\n${confirmation}` : ""}` };
+              } else void this.screen.performLiving(terms);
+              this.updateUi();
+            }, true, panel);
+            if (action.action === "produce" || action.action === "craft") {
+              const background = control.button.node.getComponent(Graphics)!;
+              if (working || unavailable) {
+                background.clear();
+                background.fillColor = working ? workActive : workDisabled;
+                background.roundRect(-107 / 2, -42 / 2, 107, 42, 8);
+                background.fill();
+              }
+              control.label.color = unavailable && !working ? workDisabledText : white;
+              control.label.overflow = Label.Overflow.SHRINK;
+              if (working) {
+                control.label.fontSize = 12;
+                control.label.lineHeight = 13;
+                control.label.enableWrapText = true;
+                workingLabels.push(control.label);
+              }
+            }
+            buttons.push({ button: control.button, unavailable: unavailable === true });
+          });
+          y += cardHeight(card) + 6;
+        }
+        if (offset) scroll.scrollToOffset(new Vec2(0, Math.min(offset.y, scroll.getMaxScrollOffset().y)));
+      }
+      if (living) for (const label of workingLabels) label.string = workButtonLabel(living, Date.now());
+      for (const { button, unavailable } of buttons) button.interactable = ready() && !unavailable;
+      const available = reviewAvailable();
+      reviewLabel.string = available ? review?.description ?? "" : "当前无法使用，请核对加成和库存。";
+      confirm.button.node.active = cancel.button.node.active = !!review;
+      confirm.button.interactable = ready() && available;
+    };
   }
 
   private buildMarket() {
@@ -333,7 +539,7 @@ export class PlayScreen extends Component {
       name.string = account?.username ?? "";
       cash.string = portfolio ? `可用 ${formatMoney(portfolio.availableCash)} / 余额 ${formatMoney(portfolio.cash)}` : "可用 — / 余额 —";
       holdings.string = portfolioError ? "未能刷新持仓，请重试。" : portfolio
-        ? categories.map((category) => `${categoryName[category]} ${portfolio.holdings.find((item) => item.category === category)?.quantity ?? 0}`).join("    ")
+        ? marketCategories(this.screen.market).slice(0, 3).map((category) => `${this.itemName(category)} ${portfolio.holdings.find((item) => item.category === category)?.quantity ?? 0}`).join("    ")
         : "正在加载持仓…";
     };
   }
@@ -344,9 +550,10 @@ export class PlayScreen extends Component {
     cash.horizontalAlign = Label.HorizontalAlign.RIGHT;
     cash.overflow = Label.Overflow.SHRINK;
     const note = this.label(this.root, "", 16, 114, 358, 26, 13, muted);
-    let holdings: Holding[] = [];
-    const cards = categories.map((_, i) => {
-      const card = this.box(this.root, "Holding", 12, 150 + 89 * i, 366, 84, paper);
+    const list = this.scrollBox("Holdings", 12, 150, 366, 267);
+    let rendered = "";
+    const makeCard = (i: number, category: Category) => {
+      const card = this.box(list.content, "Holding", 0, 89 * i, 366, 84, paper);
       const name = this.label(card, "", 12, 2, 140, 21, 17);
       name.isBold = true;
       const quantity = this.label(card, "", 156, 2, 198, 21);
@@ -358,26 +565,30 @@ export class PlayScreen extends Component {
       pnl.isBold = true;
       for (const label of [quantity, avg, bid, cost, value, pnl]) label.overflow = Label.Overflow.SHRINK;
       const sell = this.button("卖出", 278, 29, 76, 44, () => {
-        const holding = holdings[i];
-        if (holding) this.openPortfolioSale(holding.category);
+        this.openPortfolioSale(category);
       }, false, card);
-      return { card, name, quantity, avg, bid, cost, value, pnl, sell };
-    });
+      return { name, quantity, avg, bid, cost, value, pnl, sell };
+    };
+    let cards: ReturnType<typeof makeCard>[] = [];
     return () => {
       const { portfolio, portfolioError, market, marketError, orderBusy } = this.screen;
       cash.string = portfolio ? `可用 ${formatMoney(portfolio.availableCash)} / 余额 ${formatMoney(portfolio.cash)}` : "可用 — / 余额 —";
-      holdings = portfolio?.holdings.filter(({ quantity }) => quantity > 0) ?? [];
+      const holdings = portfolio?.holdings.filter(({ quantity }) => quantity > 0) ?? [];
+      const key = JSON.stringify(holdings.map(({ category }) => category));
+      if (key !== rendered) {
+        rendered = key;
+        list.reset(holdings.length * 89);
+        cards = holdings.map(({ category }, i) => makeCard(i, category));
+      }
       note.color = portfolioError ? warning : muted;
       note.string = portfolioError ? (portfolio ? "持仓刷新失败，显示上次数据 · 可重试" : "持仓加载失败 · 点击刷新重试")
-        : !portfolio ? "正在加载持仓…" : holdings.length ? "金币 · 按买价估值，无买价时用最新或参考价" : "当前没有持仓，可前往市场买入商品。";
-      cards.forEach(({ card, name, quantity, avg, bid, cost, value, pnl, sell }, i) => {
+        : !portfolio ? "正在加载持仓…" : holdings.length ? "金币 · 上下滑动查看 · 无买价时按最新或参考价估值" : "当前没有持仓，可前往市场买入商品。";
+      cards.forEach(({ name, quantity, avg, bid, cost, value, pnl, sell }, i) => {
         const holding = holdings[i];
-        card.active = !!holding;
-        if (!holding) return;
         sell.button.interactable = !orderBusy && (this.screen.portfolioSellAvailable(holding.category) ?? 0) > 0;
         sell.label.color = sell.button.interactable ? accent : muted;
         const current = estimateHolding(holding, marketError ? null : market);
-        name.string = categoryName[current.category];
+        name.string = this.itemName(current.category);
         quantity.string = `可用 ${current.availableQuantity} / 持仓 ${current.quantity} 件`;
         avg.string = `平均成本 ${formatAverageCost(current.averageCost)}`;
         bid.string = `当前买价 ${money(current.bid)}`;
@@ -452,7 +663,7 @@ export class PlayScreen extends Component {
 
   private buildTradeRow(parent: Node, trade: PortfolioTrade, y: number) {
     const row = this.box(parent, "Trade", 0, y, 342, 82, white);
-    this.label(row, `${sideName[trade.side]}${categoryName[trade.category]}`, 8, 2, 99, 21, 15).isBold = true;
+    this.label(row, `${sideName[trade.side]}${this.itemName(trade.category)}`, 8, 2, 99, 21, 15).isBold = true;
     const time = this.label(row, `${formatGameHour(trade.hour)} · 小时 ${trade.hour}`, 111, 2, 223, 21, 12, muted);
     time.horizontalAlign = Label.HorizontalAlign.RIGHT;
     const quantity = this.label(row, `数量 ${trade.quantity} 件`, 8, 23, 154, 19, 13);
@@ -467,15 +678,16 @@ export class PlayScreen extends Component {
   }
 
   private buildQuotes(top: number) {
-    this.box(this.root, "Quotes", 12, top, 366, 232, paper);
+    this.box(this.root, "Quotes", 12, top, 366, H - top - 16, paper);
+    const list = this.scrollBox("Quote rows", 24, top + 50, 342, H - top - 100);
     this.label(this.root, "主市场 · 金币 / 件", 24, top + 4, 210, 24, 17).isBold = true;
     const phase = this.label(this.root, "", 244, top + 4, 122, 24, 14, accent);
     phase.horizontalAlign = Label.HorizontalAlign.RIGHT;
     const columns = [112, 204, 289];
     ["最新 / 参考", "买一", "卖一"].forEach((title, i) => this.label(this.root, title, columns[i], top + 29, 77, 19, 12, muted));
-    const rows = categories.map((category, i) => {
-      const y = top + 50 + i * 49;
-      const tab = this.button(`${categoryName[category]} ›`, 24, y, 76, 44, () => {
+    const makeRow = (category: Category, i: number) => {
+      const y = i * 49;
+      const tab = this.button(`${this.itemName(category)} ›`, 0, y, 80, 44, () => {
         if (this.screen.orderBusy || !this.navigation.openCommodity()) return;
         if (category !== this.screen.category) {
           this.priceDraft = this.quantityDraft = "";
@@ -483,20 +695,35 @@ export class PlayScreen extends Component {
         }
         this.screen.selectCategory(category);
         this.build();
-      });
-      const prices = columns.map((x) => this.label(this.root, "—", x, y, 77, 44, 14));
+      }, false, list.content);
+      tab.label.overflow = Label.Overflow.SHRINK;
+      const prices = columns.map((x) => this.label(list.content, "—", x - 24, y, 77, 44, 14));
       for (const label of prices) label.overflow = Label.Overflow.SHRINK;
       prices[0].isBold = true;
       prices[0].color = accent;
       return { category, tab, prices };
-    });
-    this.label(this.root, "点商品查看图表、五档盘口与限价下单。", 24, top + 200, 342, 23, 14, muted);
+    };
+    let rendered = "";
+    let quoteRows: ReturnType<typeof makeRow>[] = [];
+    this.label(this.root, this.signedIn ? "滑动查看更多" : "上下滑动 · 点商品查看详情。", 24, H - 52, this.signedIn ? 114 : 342, 23, 14, muted);
+    if (this.signedIn) {
+      this.button("二手市场", 144, H - 59, 106, 36, () => this.openLiving("二手"));
+      this.button("住房市场", 258, H - 59, 108, 36, () => this.openLiving("住房"));
+    }
     return () => {
       const { market, orderBusy } = this.screen;
       phase.string = market ? phaseName[market.phase] : "—";
-      for (const { category, tab, prices } of rows) {
-        tab.button.interactable = !orderBusy;
+      const catalog = marketCategories(market);
+      const key = JSON.stringify(catalog);
+      if (key !== rendered) {
+        rendered = key;
+        list.reset(catalog.length * 49);
+        quoteRows = catalog.map(makeRow);
+      }
+      for (const { category, tab, prices } of quoteRows) {
+        tab.label.string = `${this.itemName(category)} ›`;
         const quote = quoteFor(market, category);
+        tab.button.interactable = !orderBusy && !!quote;
         const values = [quote?.price, quote?.bid, quote?.ask];
         prices.forEach((label, i) => { label.string = money(values[i]); });
       }
@@ -505,10 +732,13 @@ export class PlayScreen extends Component {
   }
 
   private buildDepth() {
-    const tabs = categories.map((category, i) => this.button(categoryName[category], 12 + i * 124, 88, 118, 44, () => {
+    const list = this.scrollBox("Depth tabs", 12, 88, 366, 44, true);
+    let rendered = "";
+    const makeTab = (category: Category, i: number) => ({ category, ...this.button(this.itemName(category), i * 124, 0, 118, 44, () => {
       this.depthCategory = category;
       this.updateUi();
-    }));
+    }, false, list.content) });
+    let tabs: ReturnType<typeof makeTab>[] = [];
     const summary = this.box(this.root, "Depth quote", 12, 146, 366, 110, paper);
     const title = this.label(summary, "", 12, 8, 342, 28, 17);
     const latest = this.label(summary, "", 12, 36, 342, 46, 31, accent);
@@ -521,13 +751,22 @@ export class PlayScreen extends Component {
     return () => {
       const { market } = this.screen;
       const quote = quoteFor(market, this.depthCategory);
-      tabs.forEach(({ button, label }, i) => {
-        const category = categories[i];
+      const catalog = marketCategories(market);
+      const key = JSON.stringify(catalog);
+      if (key !== rendered) {
+        rendered = key;
+        const scroll = list.reset(catalog.length * 124 - 6);
+        tabs = catalog.map(makeTab);
+        const index = catalog.indexOf(this.depthCategory);
+        if (index >= 3) scroll.scrollToOffset(new Vec2(index * 124, 0));
+      }
+      tabs.forEach(({ category, button, label }) => {
+        label.overflow = Label.Overflow.SHRINK;
         const selected = category === this.depthCategory;
-        label.string = selected ? `• ${categoryName[category]}` : categoryName[category];
-        button.interactable = !selected;
+        label.string = selected ? `• ${this.itemName(category)}` : this.itemName(category);
+        button.interactable = !selected && !!quoteFor(market, category);
       });
-      title.string = `${categoryName[this.depthCategory]} · 最新 / 参考价`;
+      title.string = `${this.itemName(this.depthCategory)} · 最新 / 参考价`;
       latest.string = quote ? `${formatMoney(quote.price)} 金币 / 件` : "--";
       phase.string = market ? phaseName[market.phase] : "";
       updateBids(quote);
@@ -590,7 +829,7 @@ export class PlayScreen extends Component {
       const available = portfolioCategory ? this.screen.portfolioSellAvailable(category) : null;
       if (lastOrder && lastOrder !== this.shownOrder && lastOrder.status !== "cancelled") price.string = quantity.string = "";
       this.shownOrder = lastOrder;
-      detail.string = `${categoryName[category]}限价${portfolioCategory ? "卖单" : "单"}`;
+      detail.string = `${this.itemName(category)}限价${portfolioCategory ? "卖单" : "单"}`;
       if (buy && sell) {
         buy.label.string = orderSide === "buy" ? "• 买入" : "买入";
         sell.label.string = orderSide === "sell" ? "• 卖出" : "卖出";
@@ -604,7 +843,7 @@ export class PlayScreen extends Component {
       status.color = orderError ? warning : muted;
       status.string = orderError ? errorMessage(orderError) : orderBusy ? "正在提交，请勿重复操作。" : lastOrder
         ? `提交结果：#${lastOrder.id} · ${orderStatusName[lastOrder.status]} · 剩余 ${lastOrder.remaining} / ${lastOrder.quantity} 件`
-        : pendingOrder ? `确认${sideName[pendingOrder.side]}${categoryName[pendingOrder.category]} ${pendingOrder.quantity} 件，限价 ${formatMoney(pendingOrder.limitPrice)} 金币 / 件。`
+        : pendingOrder ? `确认${sideName[pendingOrder.side]}${this.itemName(pendingOrder.category)} ${pendingOrder.quantity} 件，限价 ${formatMoney(pendingOrder.limitPrice)} 金币 / 件。`
         : portfolioCategory && available === null ? errorMessage("portfolio_unavailable")
         : portfolioCategory && available === 0 ? errorMessage("insufficient_inventory")
         : market?.phase === "closed" ? "休市委托将排队进入下一次集合竞价。"
@@ -634,7 +873,7 @@ export class PlayScreen extends Component {
         id = order?.id;
         row.active = cancel.button.node.active = !!order;
         if (!order) return;
-        title.string = `${sideName[order.side]}${categoryName[order.category]} · ${orderStatusName[order.status]} · #${order.id}`;
+        title.string = `${sideName[order.side]}${this.itemName(order.category)} · ${orderStatusName[order.status]} · #${order.id}`;
         detail.string = `限价 ${money(order.limitPrice)} · 剩余 ${order.remaining} / ${order.quantity} 件`;
         cancel.button.interactable = !busy;
       };
@@ -806,7 +1045,7 @@ export class PlayScreen extends Component {
       const state = chartError === "chart_unavailable" ? "图表接口不可用 · 可刷新"
         : chartError ? (chart ? "更新失败 · 显示上次数据" : "图表加载失败 · 可刷新")
         : !chart ? "正在加载图表…" : !hasData ? (isDaily ? "暂无日K数据" : "当日暂无分时数据") : "左轴：金币 · 右轴：较昨收 %";
-      status.string = `${categoryName[category]} · ${state}`;
+      status.string = `${this.itemName(category)} · ${state}`;
       status.color = chartError ? warning : ink;
       if (chart === renderedChart && this.chartTab === renderedTab && selectedDay === renderedDay) return;
       renderedChart = chart;

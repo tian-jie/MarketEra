@@ -13,12 +13,12 @@ public class TradingApiTests
 {
     private const string Password = "test-password";
 
-    [Theory]
+    [PostgresTheory]
     [InlineData(null)]
     [InlineData("invalid-token")]
     public async Task PrivateEndpointsRejectMissingOrInvalidSession(string? token)
     {
-        using var environment = new TradingApiTestEnvironment();
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
         await using var factory = environment.CreateFactory();
         using var client = factory.CreateClient();
         var market = await GetMarketAsync(client);
@@ -39,11 +39,11 @@ public class TradingApiTests
         await AssertErrorAsync(cancel, HttpStatusCode.Unauthorized, "unauthorized");
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task AccountsHoldingsFillsAndOpenOrdersSurviveRestartButSessionsDoNot()
     {
-        using var environment = new TradingApiTestEnvironment();
-        environment.SeedOpeningMarket("Bob", Password);
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
+        await environment.SeedOpeningMarketAsync("Bob", Password);
         string oldToken;
         Fill purchase;
         Order restingBuy;
@@ -85,7 +85,7 @@ public class TradingApiTests
             Assert.Empty(await GetOrdersAsync(bob));
         }
 
-        Assert.True(File.Exists(environment.SnapshotPath), "The first host did not write the isolated snapshot.");
+        Assert.True(await environment.HasWorldAsync(), "The first host did not persist the isolated world.");
         await using (var restarted = environment.CreateFactory())
         {
             using var alice = restarted.CreateClient();
@@ -127,11 +127,11 @@ public class TradingApiTests
         }
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task OpeningAuctionFillsQueuedOrdersAndPortfolioListsExecutionsNewestFirst()
     {
-        using var environment = new TradingApiTestEnvironment();
-        environment.SeedOpeningMarket("Seller", Password);
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
+        await environment.SeedOpeningMarketAsync("Seller", Password);
         await using var factory = environment.CreateFactory();
         using var client = factory.CreateClient();
         using var seller = factory.CreateClient();
@@ -221,10 +221,10 @@ public class TradingApiTests
         await AssertErrorAsync(invalid, HttpStatusCode.BadRequest, "invalid_input");
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task LimitsOutsideTheDailyBandAreRejectedWithoutReservingCash()
     {
-        using var environment = new TradingApiTestEnvironment();
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
         await using var factory = environment.CreateFactory();
         using var client = factory.CreateClient();
         await AuthenticateAsync(client, "Trader", register: true);
@@ -247,10 +247,10 @@ public class TradingApiTests
             Assert.Equal("queued", (await PlaceOrderAsync(client, market, "buy", 1, price)).Status);
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task OnlyTheOwnerCanCancelAndReleaseAQueuedOrderReservation()
     {
-        using var environment = new TradingApiTestEnvironment();
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
         await using var factory = environment.CreateFactory();
         using var owner = factory.CreateClient();
         using var other = factory.CreateClient();
@@ -286,7 +286,7 @@ public class TradingApiTests
         await AssertErrorAsync(repeat, HttpStatusCode.NotFound, "order_not_found");
     }
 
-    [Theory]
+    [PostgresTheory]
     [InlineData("POST", "/players")]
     [InlineData("GET", "/players/p1")]
     [InlineData("GET", "/players/p1/ledger")]
@@ -306,7 +306,7 @@ public class TradingApiTests
     [InlineData("GET", "/ops/daily")]
     public async Task LegacyRoutesAreNotMapped(string method, string path)
     {
-        using var environment = new TradingApiTestEnvironment();
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
         await using var factory = environment.CreateFactory();
         using var client = factory.CreateClient();
         using var request = new HttpRequestMessage(new HttpMethod(method), path);
@@ -317,31 +317,11 @@ public class TradingApiTests
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
-    [Fact]
-    public async Task StartupPersistsTheBotInventoryUpgradeEvenForAFullPopulation()
-    {
-        using var environment = new TradingApiTestEnvironment();
-        var world = new TradingWorld().Capture() with { BotStartingInventoryApplied = false };
-        world.Bots[0] = new TradingPortfolio(12_345, []);
-        world.Bots[^1] = new TradingPortfolio(54_321, [new("grain", 2_000)]);
-        await File.WriteAllTextAsync(environment.SnapshotPath, JsonSerializer.Serialize(new TradingSave(world, []), JsonSerializerOptions.Web));
-        await using var factory = environment.CreateFactory();
-        using var client = factory.CreateClient();
-        Assert.Equal(0, (await GetMarketAsync(client)).Hour);
 
-        var persisted = JsonSerializer.Deserialize<TradingSave>(await File.ReadAllTextAsync(environment.SnapshotPath), JsonSerializerOptions.Web)!.World;
-        Assert.True(persisted.BotStartingInventoryApplied);
-        Assert.Equal(10_000, persisted.Bots.Length);
-        Assert.Equal(12_345, persisted.Bots[0].Cash);
-        Assert.Equal(54_321, persisted.Bots[^1].Cash);
-        TradingHolding[] startingHoldings = [new("grain", 1_000), new("cloth", 1_000), new("iron", 1_000)];
-        Assert.All(persisted.Bots, bot => Assert.Equal(startingHoldings, bot.Holdings));
-    }
-
-    [Fact]
+    [PostgresFact]
     public async Task MarketChartIsPublicAndRejectsInvalidCategories()
     {
-        using var environment = new TradingApiTestEnvironment();
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
         await using var factory = environment.CreateFactory();
         using var client = factory.CreateClient();
         var chart = await GetAsync<Chart>(client, "/market/chart?category=grain");
@@ -355,10 +335,10 @@ public class TradingApiTests
         await AssertErrorAsync(unknown, HttpStatusCode.BadRequest, "invalid_input");
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task MarketChartSerializesWideTurnoverAsNumbersAndUnavailableLegacyTurnoverAsNull()
     {
-        using var environment = new TradingApiTestEnvironment();
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
         var world = new TradingWorld().Capture() with { Hour = 24 + 7 };
         var turnover = new TradingTurnover((Int128)long.MaxValue + 1, 100, 200);
         world.Markets[0] = world.Markets[0] with
@@ -372,8 +352,7 @@ public class TradingApiTests
             Open = 15_000, Turnover = null, Intraday = [new(7, 15_000)],
             Candles = [new(1, 15_000, 15_000, 15_000, 15_000)]
         };
-        var json = new JsonSerializerOptions(JsonSerializerOptions.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
-        await File.WriteAllTextAsync(environment.SnapshotPath, JsonSerializer.Serialize(new TradingSave(world, []), json));
+        await environment.SaveWorldAsync(new TradingSave(world, []));
         await using var factory = environment.CreateFactory();
         using var client = factory.CreateClient();
 
@@ -402,10 +381,10 @@ public class TradingApiTests
         Assert.Equal(JsonValueKind.Null, cloth.GetProperty("intraday")[0].GetProperty("turnover").ValueKind);
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task WorkerAdvancesMarketAndRecordsAnHourlyHistoryPoint()
     {
-        using var environment = new TradingApiTestEnvironment();
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
         await using var factory = environment.CreateFactory();
         using var client = factory.CreateClient();
         var now = factory.Time.GetUtcNow();
@@ -423,10 +402,10 @@ public class TradingApiTests
         Assert.Equal(new[] { initialHistory.Points[0], new Point(advanced.Hour, Grain(advanced).Price) }, history.Points);
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task WorkerResumesOnTheNextWallClockSlotAfterSleep()
     {
-        using var environment = new TradingApiTestEnvironment();
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
         await using var factory = environment.CreateFactory();
         using var client = factory.CreateClient();
         var initial = await GetMarketAsync(client);
@@ -442,10 +421,26 @@ public class TradingApiTests
         Assert.Equal(initial.Hour + 1, (await GetMarketAsync(client)).Hour);
     }
 
-    [Fact]
+    [PostgresFact]
+    public async Task WorkerAdvancesEveryMinuteAtNight()
+    {
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
+        await using var factory = environment.CreateFactory();
+        using var client = factory.CreateClient();
+        var initial = await GetMarketAsync(client);
+        var night = factory.Time.GetUtcNow().AddHours(14).AddSeconds(10);
+        await factory.Time.FireNextTimerAsync(night);
+        Assert.Equal(initial.Hour, (await GetMarketAsync(client)).Hour);
+        Assert.Equal(night.AddSeconds(50), await factory.Time.AdvanceToNextScheduledHourAsync());
+        Assert.Equal(initial.Hour + 1, (await GetMarketAsync(client)).Hour);
+        Assert.Equal(night.AddMinutes(1).AddSeconds(50), await factory.Time.AdvanceToNextScheduledHourAsync());
+        Assert.Equal(initial.Hour + 2, (await GetMarketAsync(client)).Hour);
+    }
+
+    [PostgresFact]
     public async Task MarketReportsServerTimeInUnixMilliseconds()
     {
-        using var environment = new TradingApiTestEnvironment();
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
         await using var factory = environment.CreateFactory();
         using var client = factory.CreateClient();
         Assert.Equal(factory.Time.GetUtcNow().ToUnixTimeMilliseconds(), (await GetMarketAsync(client)).ServerTime);
@@ -454,10 +449,10 @@ public class TradingApiTests
         Assert.Equal(slot.ToUnixTimeMilliseconds(), (await GetMarketAsync(client)).ServerTime);
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task OrderMutationsAreStaleOnlyWhenMoreThanOneSecondLateAndFromAPreviousGameDay()
     {
-        using var environment = new TradingApiTestEnvironment();
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
         await using var factory = environment.CreateFactory();
         using var client = factory.CreateClient();
         await AuthenticateAsync(client, "Trader", register: true);
@@ -489,10 +484,10 @@ public class TradingApiTests
         Assert.Empty(await GetOrdersAsync(client));
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task MarketStreamSendsInitialSnapshotSameHourOrderChangesAndScheduledUpdates()
     {
-        using var environment = new TradingApiTestEnvironment();
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
         await using var factory = environment.CreateFactory();
         using var client = factory.CreateClient();
         var token = await AuthenticateAsync(client, "Trader", register: true);

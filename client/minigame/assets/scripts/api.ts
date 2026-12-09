@@ -1,5 +1,8 @@
 export const categories = ["grain", "cloth", "iron"] as const;
-export type Category = typeof categories[number];
+export type Category = string;
+const isCategory = (value: unknown): value is Category => typeof value === "string" && /^[a-z][a-z0-9_-]*$/.test(value);
+
+export type LivingAction = { action: string; item?: string; reference?: string; quantity?: number; limitPrice?: number };
 export type Side = "buy" | "sell";
 export type Account = { username: string };
 export type Session = Account & { token: string };
@@ -70,7 +73,7 @@ export function isMarket(value: unknown): value is Market {
   return (phase === "closed" || phase === "auction" || phase === "continuous")
     && nonnegativeInt(hour) && typeof serverTime === "number" && Number.isFinite(serverTime) && serverTime >= 0
     && (revision === undefined || nonnegativeInt(revision))
-    && Array.isArray(quotes) && quotes.every((q) => q && categories.includes(q.category)
+    && Array.isArray(quotes) && quotes.every((q) => q && isCategory(q.category)
       && nonnegativeInt(q.price) && optionalPrice(q.bid) && optionalPrice(q.ask)
       && isOptionalDepth(q.bids) && isOptionalDepth(q.asks)
       && nonnegativeInt(q.previousClose) && nonnegativeInt(q.lowerLimit) && nonnegativeInt(q.upperLimit)
@@ -87,7 +90,7 @@ function isOptionalTurnover(value: unknown): boolean {
 export function isMarketChart(value: unknown): value is MarketChart {
   if (!value || typeof value !== "object") return false;
   const { category, day, previousClose, intraday, candles, turnover } = value as Partial<MarketChart>;
-  if (category === undefined || !categories.includes(category) || !nonnegativeInt(day) || !nonnegativeInt(previousClose)
+  if (!isCategory(category) || !nonnegativeInt(day) || !nonnegativeInt(previousClose)
     || !isOptionalTurnover(turnover) || !Array.isArray(intraday) || !Array.isArray(candles)) return false;
   return intraday.every((point, i) => point && nonnegativeInt(point.hour) && point.hour <= 23
     && nonnegativeInt(point.price) && isOptionalTurnover(point.turnover)
@@ -103,7 +106,7 @@ function isOrder(value: unknown): value is Order {
   if (!value || typeof value !== "object") return false;
   const { id, category, side, quantity, limitPrice, remaining, status, hour } = value as Partial<Order>;
   return ((typeof id === "string" && id.length > 0) || nonnegativeInt(id))
-    && category !== undefined && categories.includes(category) && (side === "buy" || side === "sell")
+    && isCategory(category) && (side === "buy" || side === "sell")
     && nonnegativeInt(quantity) && quantity > 0 && nonnegativeInt(limitPrice) && limitPrice > 0
     && nonnegativeInt(remaining) && remaining <= quantity && nonnegativeInt(hour)
     && (status === "open" || status === "partial" || status === "filled" || status === "cancelled" || status === "queued");
@@ -209,6 +212,8 @@ export function createApi(baseUrl: string) {
     register: (credentials: Credentials) => authenticate("/accounts", credentials),
     login: (credentials: Credentials) => authenticate("/sessions", credentials),
     portfolio: (token: string) => request<Portfolio>("/portfolio", token),
+    living: (token: string) => request<unknown>("/living", token),
+    livingAction: (token: string, action: LivingAction) => request<unknown>("/living/actions", token, action),
     portfolioTrades: (token: string, offset = 0, limit = tradePageSize) =>
       request<TradePage>(`/portfolio/trades?offset=${offset}&limit=${limit}`, token),
     market: async () => {

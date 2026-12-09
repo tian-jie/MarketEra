@@ -1,0 +1,70 @@
+{
+  "hour": 32,
+  "cash": 40500,
+  "availableCash": 38500,
+  "catalog": [
+    { "id": "grain", "name": "粮食", "kind": 0, "initialPrice": 100, "durabilityHours": 0, "tier": 0 },
+    { "id": "wood", "name": "木料", "kind": 0, "initialPrice": 200, "durabilityHours": 0, "tier": 0 },
+    { "id": "cloth", "name": "布匹", "kind": 0, "initialPrice": 500, "durabilityHours": 0, "tier": 0 },
+    { "id": "iron", "name": "铁料", "kind": 0, "initialPrice": 1000, "durabilityHours": 0, "tier": 0 },
+    { "id": "ration", "name": "基础口粮", "kind": 1, "initialPrice": 800, "durabilityHours": 0, "tier": 1 },
+    { "id": "fine-ration", "name": "高级口粮", "kind": 1, "initialPrice": 9500, "durabilityHours": 0, "tier": 2 },
+    { "id": "farm-tool", "name": "农具", "kind": 2, "initialPrice": 2500, "durabilityHours": 100, "tier": 0 },
+    { "id": "clothes", "name": "普通衣服", "kind": 3, "initialPrice": 2200, "durabilityHours": 100, "tier": 1 },
+    { "id": "fine-clothes", "name": "华丽衣服", "kind": 3, "initialPrice": 13600, "durabilityHours": 100, "tier": 2 }
+  ],
+  "recipes": [
+    { "item": "grain", "quantity": 8, "hours": 1, "fee": 0, "inputs": [], "tool": null, "minimumSkill": 0 },
+    { "item": "wood", "quantity": 6, "hours": 1, "fee": 0, "inputs": [], "tool": null, "minimumSkill": 0 },
+    { "item": "cloth", "quantity": 4, "hours": 1, "fee": 0, "inputs": [], "tool": null, "minimumSkill": 0 },
+    { "item": "iron", "quantity": 3, "hours": 1, "fee": 0, "inputs": [], "tool": null, "minimumSkill": 0 },
+    { "item": "ration", "quantity": 1, "hours": 1, "fee": 500, "inputs": [{ "item": "grain", "quantity": 2 }], "tool": "farm-tool", "minimumSkill": 0 },
+    { "item": "fine-ration", "quantity": 1, "hours": 2, "fee": 5000, "inputs": [{ "item": "ration", "quantity": 5 }], "tool": null, "minimumSkill": 1 },
+    { "item": "farm-tool", "quantity": 1, "hours": 2, "fee": 1000, "inputs": [{ "item": "iron", "quantity": 1 }, { "item": "wood", "quantity": 1 }], "tool": null, "minimumSkill": 0 },
+    { "item": "clothes", "quantity": 1, "hours": 1, "fee": 1000, "inputs": [{ "item": "cloth", "quantity": 2 }], "tool": null, "minimumSkill": 0 },
+    { "item": "fine-clothes", "quantity": 1, "hours": 2, "fee": 10000, "inputs": [{ "item": "cloth", "quantity": 5 }, { "item": "iron", "quantity": 1 }], "tool": null, "minimumSkill": 1 }
+  ],
+  "inventory": [
+    { "item": "grain", "quantity": 4, "availableQuantity": 4 },
+    { "item": "wood", "quantity": 0, "availableQuantity": 0 },
+    { "item": "cloth", "quantity": 0, "availableQuantity": 0 },
+    { "item": "iron", "quantity": 0, "availableQuantity": 0 },
+    { "item": "ration", "quantity": 0, "availableQuantity": 0 },
+    { "item": "fine-ration", "quantity": 1, "availableQuantity": 1 },
+    { "item": "farm-tool", "quantity": 0, "availableQuantity": 0 },
+    { "item": "clothes", "quantity": 0, "availableQuantity": 0 },
+    { "item": "fine-clothes", "quantity": 0, "availableQuantity": 0 }
+  ],
+  "batches": [],
+  "job": {
+    "item": "ration", "quantity": 1, "startedHour": 32, "completesHour": 33, "fee": 500,
+    "inputs": [{ "batchId": 301, "item": "grain", "quantity": 2, "producerId": null, "producerBotIndex": 0, "producedHour": 28, "origin": "production" }],
+    "toolId": 41, "durabilityHours": 0
+  },
+  "assets": [
+    { "id": 41, "item": "farm-tool", "batchId": 112, "remainingHours": 72, "designHours": 100, "askingPrice": null, "source": null },
+    { "id": 42, "item": "clothes", "batchId": 211, "remainingHours": 68, "designHours": 100, "askingPrice": null, "source": null },
+    { "id": 43, "item": "farm-tool", "batchId": 130, "remainingHours": 50, "designHours": 100, "askingPrice": null, "source": null },
+    { "id": 44, "item": "clothes", "batchId": 210, "remainingHours": 82, "designHours": 100, "askingPrice": 1250, "source": null }
+  ],
+  "equippedClothingId": 42,
+  "listings": [
+    { "asset": { "id": 44, "item": "clothes", "batchId": 210, "remainingHours": 82, "designHours": 100, "askingPrice": 1250, "source": null }, "sellerId": "1b428b02-f4bf-403c-a2a3-a1ecfabcce81", "sellerBotIndex": null },
+    { "asset": { "id": 47, "item": "farm-tool", "batchId": 110, "remainingHours": 95, "designHours": 100, "askingPrice": 1690, "source": null }, "sellerId": null, "sellerBotIndex": 0 },
+    { "asset": { "id": 48, "item": "fine-clothes", "batchId": 195, "remainingHours": 91, "designHours": 100, "askingPrice": 12900, "source": null }, "sellerId": "e4d6a312-71df-42f4-9d97-d8b999d7ca51", "sellerBotIndex": null }
+  ],
+  "skills": [{ "item": "wood", "level": 2 }],
+  "status": { "mood": 57, "foodTier": 1, "clothingTier": 1, "housingTier": 0, "needLevel": 2, "appearance": 2, "socialStatus": 0, "promotionDays": 1, "graceDaysRemaining": 0, "nextMealHour": 55, "lastMealHour": 31, "lastMealSatisfied": true },
+  "lastMealBatches": [{ "batchId": 225, "item": "ration", "quantity": 1, "producerId": null, "producerBotIndex": 0, "producedHour": 28, "origin": "production" }],
+  "foodPolicy": { "mealBudget": 1200, "mealEveryHours": 24, "staple": "ration" },
+  "houses": [{
+    "unit": { "id": 2, "kind": 0, "owner": { "playerId": null }, "recipe": { "materials": { "wood": 100, "iron": 10, "cloth": 5 }, "constructionDays": 30, "designLifetimeDays": 3650 }, "remainingDurabilityDays": 3649, "askingPriceFen": null, "lease": null, "work": null },
+    "rent": { "rentFen": 6000, "durationDays": 30 }, "repair": null
+  }],
+  "houseRules": [{
+    "kind": 0, "plan": { "recipe": { "materials": { "wood": 100, "iron": 10, "cloth": 5 }, "constructionDays": 30, "designLifetimeDays": 3650 }, "baselineCostFen": 365000 }, "daysPerMonth": 30
+  }, {
+    "kind": 1, "plan": { "recipe": { "materials": { "wood": 1000, "iron": 100, "cloth": 50 }, "constructionDays": 90, "designLifetimeDays": 7300 }, "baselineCostFen": 1460000 }, "daysPerMonth": 30
+  }],
+  "playerId": "1b428b02-f4bf-403c-a2a3-a1ecfabcce81"
+}

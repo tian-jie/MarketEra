@@ -9,7 +9,10 @@ MarketEra 是一款商品交易游戏，由服务端运行主市场，使用面�
 - 无需登录即可查看 `grain`（粮食）、`cloth`（布匹）、`iron`（铁料）的报价、最近 30 个游戏日的日 K 线及当日小时分时图。两张价格图均保留左侧金币价格轴，右轴显示相对对应昨收的涨跌幅。图表下方显示全市场成交额柱：分时按小时，日 K 按游戏日，区分主动买入、主动卖出和集合竞价。
 - 使用用户名和密码创建账号或登录，登录后可交易并查看余额和持仓。真人新账号默认有 `1000000` 分（10,000 金币）。
 - 在主市场提交限价单、撤销未成交余量，查看可用资金、可卖数量和成交记录。订单按价格、时间优先撮合，成交收取佣金；不直接与 NPC 交易。
-- 服务端自动推进时间。游戏时间 07:00 完成开盘集合竞价，随后连续交易至 22:00，闭市后可预约次日订单。新世界有 10,000 个遵循相同交易规则的机器人，每个初始持有每种商品各 1,000 件。API 中的价格和余额以整数分（fen）表示。
+- 服务端自动推进时间。游戏时间 07:00 完成开盘集合竞价，随后连续交易至 22:00，闭市后可预约次日订单。API 中的价格和余额以整数分（fen）表示。
+- 新版实物经济默认开启，支持生产制造、一日一餐、住房、100 个经营机器人及受保护的蓝色 `/admin` 参数面板，可逐条编辑配置并新增商品和配方；配方耗材按商品分组，可按现有规则新增、修改或确认删除。PostgreSQL 使用关系表保存配置。新版从空存储开始，见[部署与一次性清档](docs/living.md)；只有显式设置 `Living__Enabled=false` 才使用旧三商品、10,000 个随机交易机器人的兼容模式。
+- 后台「商品目录」和「配方耗材」提供「配置产量和工时」入口，可调整采集与制造每批的数量和游戏小时；住房每批一套，其他商品最多 100 件，已开工批次不回算。住房可按原配方维修（耐久须低于 50%），奢侈品从产出开始折旧，可停止使用后出售。
+- 在「经营」中可设置批数并顺序追加采集、制造任务，包括住房及当前正在进行的工作；当前工作按秒显示本次提交任务全部剩余批次的预计真实剩余时间，不包含之后排队的其他任务，完成以服务端结算为准。最多等待 100 批（不含正在执行的一批），每批分别完成，无法开工的任务会跳过并显示原因。更新后需重启 API 并刷新 Creator 预览，操作说明见[客户端指南](client/minigame/README.md#经营--production-and-living)。
 
 ## 目录结构
 
@@ -29,10 +32,10 @@ MarketEra.sln                .NET 解决方案
 - **.NET 10 SDK**：运行 API、模拟器和后端测试。
 - **Cocos Creator 3.x**：运行游戏客户端。
 - **Node.js 22.18.0 或更高版本**：运行客户端脚本测试。
-- **PostgreSQL**：默认使用 `192.168.31.250:5432` 上的关系表保存交易世界，本地开发可显式启用 JSON 文件模式。
+- **PostgreSQL**：默认使用 `192.168.31.250:5432` 上的关系表保存交易世界。
 - 微信构建还需要微信开发者工具、小游戏 AppID 和已配置的 HTTPS API 合法域名。
 
-Docker 之外 API 默认需要数据库凭据；本地文件模式和默认测试不需要数据库或微信凭据。
+API 启动需要数据库凭据；客户端脚本测试不需要数据库或微信凭据。未设置 `MARKETERA_TEST_POSTGRES` 时，PostgreSQL 集成测试自动跳过。
 
 ## Docker
 
@@ -69,17 +72,10 @@ sh scripts/build-docker.sh "/path/to/creator-project"
 
 如果已在 Creator 中导出 Web Mobile，把产物目录里的**全部内容**放到仓库根目录的 `web-build/`（不要多套一层 `web-mobile/`），然后执行 `sh scripts/build-docker.sh --use-web-build`。直接运行 `docker build -t marketera-api:local .` 不会调用 Cocos CLI，也要求该目录已就绪。
 
-镜像监听端口 `8080`，默认使用文件快照。可挂载数据卷持久化快照：
-
-```sh
-docker run --rm -p 8080:8080 -v marketera-data:/app/App_Data marketera-api:local
-```
-
-使用 PostgreSQL 时，将 `Trading__UseFileSnapshots=false` 并提供 `POSTGRES_HOST`、`POSTGRES_PORT`、`POSTGRES_DATABASE`、`POSTGRES_USER` 和 `POSTGRES_PASSWORD`。只设置 `POSTGRES_*` 不会切换存储。如容器名为 `marketera`，可用 `docker exec marketera printenv Trading__UseFileSnapshots` 核对实际模式。切换前请先备份文件快照，再重建容器；单纯重启不会应用新的环境变量：
+镜像监听端口 `8080`，世界只保存在 PostgreSQL。请提供 `POSTGRES_HOST`、`POSTGRES_PORT`、`POSTGRES_DATABASE`、`POSTGRES_USER` 和 `POSTGRES_PASSWORD`：
 
 ```sh
 docker run --rm -p 8080:8080 \
-  -e Trading__UseFileSnapshots=false \
   -e POSTGRES_HOST=postgres-host \
   -e POSTGRES_PORT=5432 \
   -e POSTGRES_DATABASE=marketera \
@@ -97,6 +93,8 @@ dotnet restore MarketEra.sln
 dotnet build MarketEra.sln --no-restore
 dotnet run --project src/MarketEra.Api --no-launch-profile --urls http://127.0.0.1:5000
 ```
+
+上面的 HTTP 命令只能用于游戏/API。如需同时使用 Cocos 预览与 .NET 后台，按[本地后台启动说明](src/MarketEra.Api/Admin/README.md#local-cocos-preview-and-admin-on-one-api-process)启动，访问 `https://localhost:5443/admin`。后台需要独立管理员凭据，不需要 Cocos Web 导出。本地启动可直接在终端隐藏输入密码，无需复制或导出哈希。
 
 API 在当前终端前台运行。另开终端查看公开报价与历史行情：
 
@@ -296,12 +294,10 @@ ASP.NET Core 环境变量使用 `__` 替代配置路径中的 `:`：
 | 配置项 | 环境变量 | 默认值 / 用途 |
 | --- | --- | --- |
 | `Trading:TimeZone` | `Trading__TimeZone` | `Asia/Shanghai`；服务端推进时区 |
-| `Trading:UseFileSnapshots` | `Trading__UseFileSnapshots` | 默认 `false`；无 PostgreSQL 的本地开发可显式设为 `true` |
-| `Trading:SnapshotPath` | `Trading__SnapshotPath` | 仅文件模式使用：API 内容根目录下的 `App_Data/trading-world.json` |
-| `ConnectionStrings:Postgres` | `ConnectionStrings__Postgres` | 用 PostgreSQL 关系表替代本地快照文件；直接配置时优先于 `.env` |
+| `ConnectionStrings:Postgres` | `ConnectionStrings__Postgres` | 用 PostgreSQL 关系表保存交易世界；直接配置时优先于 `.env` |
 | PostgreSQL 字段 | `POSTGRES_HOST`、`POSTGRES_PORT`、`POSTGRES_DATABASE`、`POSTGRES_USER`、`POSTGRES_PASSWORD` | 仓库根目录 `.env`；主机默认 `192.168.31.250:5432`，数据库默认为 `marketera` |
 
-在配置的时区内，服务端从 08:01 到 22:00 每分钟推进一个游戏小时，从 22:25 到次日 08:00 每 25 分钟推进一个游戏小时。没有公开的手动推进接口。进程离线期间世界不推进，重启后从下一个计划时刻继续，不补跑。
+服务端全天每现实分钟推进一个游戏小时，夜间不减速。没有公开的手动推进接口。进程离线期间世界不推进，重启后从下一个计划时刻继续，不补跑。
 
 使用 PostgreSQL 模式时，在仓库根目录的 `.env` 中填入数据库用户名和密码；该文件已被 Git 忽略：
 
@@ -319,19 +315,17 @@ POSTGRES_PASSWORD=你的密码
 dotnet run --project src/MarketEra.Api --no-launch-profile --urls http://127.0.0.1:5000
 ```
 
-不要提交真实凭据。进程环境变量优先于 `.env` 字段，完整的 `ConnectionStrings__Postgres` 优先于两者。请使用专用数据库和数据库角色，授予 EF Core 迁移所需的 DDL 权限，以及读取旧交易行和读写关系表所需的数据权限。本地 JSON 文件模式不变，仍是 Docker 镜像默认模式。切换存储模式前请备份本地快照；不会自动导入 PostgreSQL。
+不要提交真实凭据。进程环境变量优先于 `.env` 字段，完整的 `ConnectionStrings__Postgres` 优先于两者。请使用专用数据库和数据库角色，授予建表所需的 DDL 权限以及读写关系数据所需的数据权限。启动不导入任何快照数据：由旧迁移版本创建的数据库会在首次启动时直接重建，若仍有需要保留的数据请先备份。
 
-### PostgreSQL 升级与回滚
+### PostgreSQL 初始化与回滚
 
-关系表升级后，API 启动时先应用 EF Core 迁移。仅当关系表中没有交易世界时，才将旧 `world_snapshots` 的交易行（`Id=2`，如果存在）一次性、原子地导入；已有关系世界时不重复导入。全新数据库直接使用关系表，不创建旧表。已退役的店铺行（`Id=1`）和旧交易行（`Id=2`）保持原样。缺少凭据、连接或迁移失败、待导入的旧数据无效时，API 启动失败，不回退到文件模式，也不用新世界替代无效数据。
+API 启动时一次性按 EF Core 模型建表，不使用迁移机制，也不写迁移历史。数据库中尚无交易世界时写入全部种子数据：默认行情、10,000 个机器人（每种商品各 1,000 件）、默认商品目录、配方和住房配置及系统房源。启动只读写这些关系表，旧 `world_snapshots` 行和 JSON 世界文件一律忽略。缺少凭据或连接失败时启动失败。
 
-1. 升级前停止旧 API 实例，再备份 PostgreSQL 数据库。
-2. 对该数据库只启动一个升级后的实例。交易数据按变更行增量写入，并原子提交。密码只保存哈希。会话令牌和行情 `revision` 仍只在进程内存中；API 重启或令牌过期后，请重新登录。
-3. 回滚时停止新版实例，恢复升级前的数据库备份，再启动旧版。保留的 `Id=2` 仅供只读查阅，关系表写入后就不再反映当前状态；不会反向同步。
+1. 使用专用数据库和数据库角色；角色需要建表所需的 DDL 权限以及读写关系数据的数据权限。
+2. 交易数据按变更行增量写入，并原子提交。密码只保存哈希。会话令牌和行情 `revision` 仍只在进程内存中；API 重启或令牌过期后，请重新登录。
+3. 旧迁移版本创建的数据库没有升级路径，首次启动时直接重建为空并重新初始化。回滚时停止新版实例，恢复备份后再启动旧版。
 
 表清单和恢复行为见[后端架构](docs/architecture/trading-backend.md)。
-
-首次加载尚未迁移的旧交易快照时，将每个已有机器人的每种商品持仓设为恰好 1,000 件；余额、真人持仓和活动订单保持不变。迁移标记随交易世界保存，之后恢复时保留交易后的实际数量。为补足数量新建的机器人也持有每种商品各 1,000 件。
 
 ### 微信接入与公开部署
 

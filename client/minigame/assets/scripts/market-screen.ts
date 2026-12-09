@@ -1,5 +1,6 @@
-import { ApiError, tradePageSize, type Account, type Category, type Credentials, type Market, type MarketApi, type MarketChart, type Order, type OrderId, type OrderTerms, type Portfolio, type RequestTime, type Side, type TradePage } from "./api.ts";
+import { ApiError, tradePageSize, type Account, type Category, type Credentials, type Market, type MarketApi, type LivingAction, type MarketChart, type Order, type OrderId, type OrderTerms, type Portfolio, type RequestTime, type Side, type TradePage } from "./api.ts";
 import type { ConnectMarketStream } from "./market-stream.ts";
+import { readLiving, type LivingView } from "./living.ts";
 import { parseLimitPrice, parseQuantity, quoteFor } from "./view.ts";
 
 interface StorageLike {
@@ -38,6 +39,12 @@ export class MarketScreen {
   lastOrder: Order | null = null;
   orders: Order[] | null = null;
   ordersError = "";
+  living: LivingView | null = null;
+  livingLoading = false;
+  livingBusy = false;
+  livingError = "";
+  livingActionError = "";
+  livingActionDone = false;
 
   private orderReview: { terms: OrderTerms; fromPortfolio: boolean } | null = null;
   private token = "";
@@ -228,7 +235,74 @@ export class MarketScreen {
     this.clearOrderReview();
     this.orders = null;
     this.ordersError = "";
+    this.living = null;
+    this.livingLoading = this.livingBusy = this.livingActionDone = false;
+    this.livingError = this.livingActionError = "";
     this.changed();
+  }
+
+  async refreshLiving() {
+    if (!this.token || this.livingLoading || this.livingBusy) return;
+    const version = this.accountVersion;
+    this.livingLoading = true;
+    this.changed();
+    try {
+      const started = this.now();
+      const response = await this.api.living(this.token);
+      const view = readLiving(response, Math.round((started + this.now()) / 2));
+      if (version !== this.accountVersion) return;
+      if (!view) throw new ApiError(200, "request_failed");
+      this.living = view;
+      this.livingError = "";
+    } catch (error) {
+      if (version !== this.accountVersion) return;
+      if (unauthorized(error)) this.signOut("session_expired");
+      else {
+        const code = codeFor(error);
+        this.livingError = code === "request_failed" && error instanceof ApiError && [404, 405].includes(error.status)
+          ? "living_unavailable" : code;
+      }
+    } finally {
+      if (version === this.accountVersion) {
+        this.livingLoading = false;
+        this.changed();
+      }
+    }
+  }
+
+  async performLiving(action: LivingAction) {
+    if (!this.token || !this.living || this.livingLoading || this.livingBusy || this.livingError) return;
+    const version = this.accountVersion;
+    this.livingBusy = true;
+    this.livingActionDone = false;
+    this.livingActionError = "";
+    this.changed();
+    try {
+      const started = this.now();
+      const response = await this.api.livingAction(this.token, action);
+      const view = readLiving(response, Math.round((started + this.now()) / 2));
+      if (version !== this.accountVersion) return;
+      if (!view) throw new ApiError(200, "request_failed");
+      this.living = view;
+      this.livingActionDone = true;
+    } catch (error) {
+      if (version !== this.accountVersion) return;
+      if (unauthorized(error)) { this.signOut("session_expired"); return; }
+      const code = codeFor(error);
+      this.livingActionError = error instanceof ApiError && error.status >= 400 && error.status < 500 && code !== "request_failed"
+        ? action.action === "buy-used" && code === "price_out_of_band" ? "used_price_changed" : code
+        : "living_action_unknown";
+    } finally {
+      if (version === this.accountVersion) {
+        this.livingBusy = false;
+        if (this.livingActionDone || this.livingActionError === "living_action_unknown") {
+          this.invalidateAccountData();
+          void this.refreshAccountData();
+        }
+        if (this.livingActionError === "living_action_unknown") await this.refreshLiving();
+        else this.changed();
+      }
+    }
   }
 
   poll() {

@@ -288,7 +288,7 @@ public class TradingWorldTests
     }
 
     [Fact]
-    public void LegacySnapshotPreservesPlayerStateAndGivesAllBotsStartingInventory()
+    public void SnapshotRestorePreservesPlayerStateAndKeepsExistingBotHoldings()
     {
         var player = Guid.NewGuid();
         var snapshot = JsonSerializer.Deserialize<TradingSnapshot>($$$"""
@@ -318,35 +318,10 @@ public class TradingWorldTests
         var bots = world.Capture().Bots;
         Assert.Equal(10_000, bots.Length);
         Assert.Equal(snapshot.Bots[0].Cash, bots[0].Cash);
-        Assert.All(bots, bot => Assert.Equal(StartingBotHoldings, bot.Holdings));
+        Assert.Equal(snapshot.Bots[0].Holdings, bots[0].Holdings);
+        Assert.All(bots.Skip(1), bot => Assert.Equal(StartingBotHoldings, bot.Holdings));
     }
 
-    [Fact]
-    public void BotInventoryMigrationResetsStockOnceAndKeepsActiveOrders()
-    {
-        var buyer = Player();
-        var order = new TradingOrder(1, "grain", "sell", 4, 10_000, 4, "open", 7);
-        var legacy = World(buyer).Capture() with
-        {
-            Hour = 7, BotStartingInventoryApplied = false,
-            Bots = [new TradingPortfolio(100_000, [new("grain", 2_000), new("cloth", 3)])],
-            Orders = [new(order, null, 0, 0)], LastOrderId = 1
-        };
-        var world = new TradingWorld(legacy);
-        var migrated = world.Capture();
-        Assert.True(migrated.BotStartingInventoryApplied);
-        Assert.Equal(StartingBotHoldings, Assert.Single(migrated.Bots).Holdings);
-        Assert.Equal(Assert.Single(legacy.Bots).Cash, Assert.Single(migrated.Bots).Cash);
-        Assert.Equal(legacy.Orders, migrated.Orders);
-        Assert.Equal(new TradingDepthLevel(10_000, 4), Assert.Single(Quote(world).Asks));
-
-        Assert.Equal("filled", world.PlaceOrder(buyer.Id, "grain", "buy", 4, 10_000).Status);
-        var restored = RoundTrip(world).Capture();
-        TradingHolding[] afterSale = [new("grain", 996), new("cloth", 1_000), new("iron", 1_000)];
-        Assert.Equal(afterSale, Assert.Single(restored.Bots).Holdings);
-        Assert.Empty(restored.Orders!);
-        Assert.Equal(4, Assert.Single(Assert.Single(restored.Players).Portfolio.Holdings).Quantity);
-    }
 
     [Fact]
     public void ValuesAndAllocatesLargePositionsWithoutOverflow()
@@ -397,7 +372,6 @@ public class TradingWorldTests
         Assert.Equal(1_000_000, world.Portfolio(player).Cash);
         Assert.Equal(10_000, world.BotPopulation);
         Assert.All(initial.Bots, bot => Assert.Equal(999_999_900L, bot.Cash));
-        Assert.True(initial.BotStartingInventoryApplied);
         Assert.Empty(world.Portfolio(player).Holdings);
         Assert.All(initial.Bots, bot => Assert.Equal(StartingBotHoldings, bot.Holdings));
         AdvanceTo(world, 6);

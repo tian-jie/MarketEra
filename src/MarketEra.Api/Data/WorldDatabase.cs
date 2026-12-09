@@ -1,0 +1,49 @@
+using MarketEra.Api.Services;
+using Microsoft.EntityFrameworkCore;
+
+namespace MarketEra.Api.Data;
+
+// One-shot schema and seed initialization. There is no migration history and no
+// data compatibility path: a database created by the retired migration-based
+// version is rebuilt from scratch, and no snapshot table is ever read or written.
+internal static class WorldDatabase
+{
+    internal static async Task InitializeAsync(IServiceProvider services, IConfiguration configuration)
+    {
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<WorldDbContext>();
+        await EnsureSchemaAsync(db);
+        if (await db.Set<TradingWorldRow>().AsNoTracking().AnyAsync()) return;
+
+        var persistence = scope.ServiceProvider.GetRequiredService<TradingPersistence>();
+        await persistence.SaveAsync(InitialWorld.Create(configuration), previous: null);
+    }
+
+    internal static async Task EnsureSchemaAsync(WorldDbContext db)
+    {
+        if (await TableExistsAsync(db, "\"__EFMigrationsHistory\""))
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                DROP TABLE IF EXISTS
+                    trading_worlds, trading_markets, trading_price_history, trading_intraday_points,
+                    trading_daily_candles, trading_players, trading_accounts, trading_bots,
+                    trading_player_holdings, trading_bot_holdings, trading_fills, trading_orders,
+                    living_settings, living_catalog, living_recipes, living_recipe_inputs,
+                    living_housing_settings, living_housing_plans,
+                    "__EFMigrationsHistory"
+                """);
+        }
+
+        if (await TableExistsAsync(db, "trading_worlds")) return;
+        if (!await db.Database.CanConnectAsync())
+            await db.Database.EnsureCreatedAsync();
+        else
+            await db.Database.ExecuteSqlRawAsync(db.Database.GenerateCreateScript());
+    }
+
+    // The name is passed as a to_regclass text argument; quoted names match case-sensitively.
+    private static Task<bool> TableExistsAsync(WorldDbContext db, string name) =>
+        db.Database.SqlQuery<bool>($"""
+            SELECT to_regclass({name}) IS NOT NULL AS "Value"
+            """).SingleAsync();
+}

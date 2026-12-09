@@ -10,13 +10,13 @@
 
 | 数据 | 表 |
 |---|---|
-| 世界状态 | `trading_worlds` |
+| 世界状态 | `trading_worlds`；新版经营配置、工单、批次和房产快照保存在同一行的 `LivingState`，与其余交易变化同事务提交 |
 | 账号、玩家、机器人 | `trading_accounts`、`trading_players`、`trading_bots` |
 | 玩家和机器人持仓 | `trading_player_holdings`、`trading_bot_holdings` |
 | 成交和订单 | `trading_fills`、`trading_orders` |
 | 市场和价格历史 | `trading_markets`、`trading_price_history` |
 | 分时点和日 K 线 | `trading_intraday_points`、`trading_daily_candles` |
 
-PostgreSQL 模式先应用 EF Core 迁移，再在关系世界不存在时查找并原子导入旧 `world_snapshots` 表的 `Id=2` 交易行。已有关系世界时不再导入；全新库不创建旧表。`Id=1` 是已退役的店铺行，不读取、不修改；`Id=2` 保留原样，仅作只读历史备份，后续不更新。待导入的旧数据无效时启动失败，不回退到文件模式或新世界。
+启动时按 EF Core 模型一次性建表，不使用迁移机制，也不写迁移历史。数据库中尚无交易世界时写入全部种子数据：默认行情、机器人、商品目录、配方和住房配置。不读取、不导入 `world_snapshots` 旧表；带 `__EFMigrationsHistory` 的旧库首次启动直接重建为空并重新初始化，不做数据兼容。
 
-本地 JSON 文件模式不变，Docker 镜像仍默认使用文件模式，不会自动把文件导入 PostgreSQL。真实 PostgreSQL 集成测试通过 `MARKETERA_TEST_POSTGRES` 提供测试库连接串显式启用；测试角色须能创建和删除隔离的 schema。
+世界只保存在 PostgreSQL 关系表中，本地 JSON 文件模式与 `--import-living-file` 已删除。[新版切换和清档](../living.md#切换清档)是单独维护操作。真实 PostgreSQL 集成测试通过 `MARKETERA_TEST_POSTGRES` 提供测试库连接串显式启用；测试角色须能创建和删除隔离的 schema。

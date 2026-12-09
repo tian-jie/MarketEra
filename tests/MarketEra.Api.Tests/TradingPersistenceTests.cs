@@ -4,9 +4,6 @@ using MarketEra.Api.Services;
 using MarketEra.Economy.Trading;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.FileProviders;
-using Microsoft.Extensions.Hosting;
 using Npgsql;
 
 namespace MarketEra.Api.Tests;
@@ -14,16 +11,25 @@ namespace MarketEra.Api.Tests;
 public sealed class TradingPersistenceTests
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
-    private static readonly DateTime LegacyTimestamp = new(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
     private static readonly Int128 WideValue = (Int128)decimal.MaxValue + 12_345;
 
     [PostgresFact]
-    public async Task EmptyDatabaseMigratesAndRoundTripsNormalizedState()
+    public async Task EmptyDatabaseCreatesSchemaAndRoundTripsNormalizedState()
     {
         await using var postgres = await PostgresSchema.CreateAsync();
         var persistence = postgres.CreatePersistence();
         Assert.Null(await persistence.LoadAsync());
         Assert.Equal(0L, await postgres.CountAsync("trading_worlds"));
+        Assert.False(await postgres.TableExistsAsync("\"__EFMigrationsHistory\""));
+        foreach (var table in new[]
+                 {
+                     "trading_worlds", "trading_markets", "trading_price_history", "trading_intraday_points",
+                     "trading_daily_candles", "trading_players", "trading_accounts", "trading_bots",
+                     "trading_player_holdings", "trading_bot_holdings", "trading_fills", "trading_orders",
+                     "living_settings", "living_catalog", "living_recipes", "living_recipe_inputs",
+                     "living_housing_settings", "living_housing_plans",
+                 })
+            Assert.True(await postgres.TableExistsAsync(table), $"Missing table {table}.");
 
         var initial = CreateSave();
         await persistence.SaveAsync(initial, previous: null);
@@ -63,81 +69,78 @@ public sealed class TradingPersistenceTests
     }
 
     [PostgresFact]
-    public async Task FirstLoadImportsOnlyTradingRowAndLaterLoadsTrustRelationalState()
+    public async Task InitializationSeedsDefaultCatalogRecipesAndWorldState()
     {
         await using var postgres = await PostgresSchema.CreateAsync();
-        const string retiredShopJson = "{\"retiredShop\":true}";
-        var legacy = CreateSave();
-        var legacyJson = JsonSerializer.Serialize(legacy, Json);
-        await postgres.ExecuteAsync("""
-            CREATE TABLE world_snapshots (
-                "Id" int PRIMARY KEY,
-                "PayloadJson" text NOT NULL,
-                "UpdatedAt" timestamptz NOT NULL
-            );
-            INSERT INTO world_snapshots ("Id", "PayloadJson", "UpdatedAt")
-            VALUES (1, @shop, @updated), (2, @trading, @updated);
-            """, new("shop", retiredShopJson), new("trading", legacyJson), new("updated", LegacyTimestamp));
+        var settings = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Living:Enabled"] = "true",
+        }).Build();
 
-        var persistence = postgres.CreatePersistence();
-        var imported = Assert.IsType<TradingSave>(await persistence.LoadAsync());
-        AssertSave(legacy, imported);
-        await AssertNormalizedRowsAsync(postgres, legacy);
-        AssertSave(imported, await postgres.CreatePersistence().LoadAsync());
-        await AssertNormalizedRowsAsync(postgres, legacy);
-        await postgres.AssertLegacyRowAsync(1, retiredShopJson, LegacyTimestamp);
-        await postgres.AssertLegacyRowAsync(2, legacyJson, LegacyTimestamp);
+        await WorldDatabase.InitializeAsync(postgres.Services, settings);
 
-        var next = Advance(imported);
-        await persistence.SaveAsync(next, imported);
-        AssertSave(next, await postgres.CreatePersistence().LoadAsync());
-        await postgres.AssertLegacyRowAsync(1, retiredShopJson, LegacyTimestamp);
-        await postgres.AssertLegacyRowAsync(2, legacyJson, LegacyTimestamp);
+        var expected = InitialWorld.Create(settings).World.Living!.Rules;
+        Assert.Equal(1L, await postgres.CountAsync("trading_worlds"));
+        Assert.Equal(100L, await postgres.CountAsync("trading_bots"));
+        Assert.Equal(1L, await postgres.CountAsync("living_settings"));
+        Assert.Equal((long)expected.Catalog.Length, await postgres.CountAsync("living_catalog"));
+        Assert.Equal((long)expected.Recipes.Length, await postgres.CountAsync("living_recipes"));
+        Assert.Equal(2L, await postgres.CountAsync("living_housing_plans"));
 
-        // Simulate an out-of-band change to the rollback copy, not a write by TradingPersistence.
-        var staleJson = JsonSerializer.Serialize(legacy with { World = legacy.World with { Hour = 28 } }, Json);
-        var staleTimestamp = LegacyTimestamp.AddDays(1);
-        await postgres.ExecuteAsync("""
-            UPDATE world_snapshots SET "PayloadJson" = @payload, "UpdatedAt" = @updated WHERE "Id" = 2;
-            """, new("payload", staleJson), new("updated", staleTimestamp));
-        AssertSave(next, await postgres.CreatePersistence().LoadAsync());
-        await AssertNormalizedRowsAsync(postgres, next);
-        await postgres.AssertLegacyRowAsync(1, retiredShopJson, LegacyTimestamp);
-        await postgres.AssertLegacyRowAsync(2, staleJson, staleTimestamp);
+        var loaded = Assert.IsType<TradingSave>(await postgres.CreatePersistence().LoadAsync());
+        Assert.Equal(expected.MealBudget, loaded.World.Living!.Rules.MealBudget);
+        Assert.Equal(expected.Catalog.Select(item => item.Id),
+            loaded.World.Living.Rules.Catalog.Select(item => item.Id));
+        Assert.Equal(100, loaded.World.Bots.Length);
+
+        // Re-running the initializer keeps the committed world instead of reseeding it.
+        await WorldDatabase.InitializeAsync(postgres.Services, settings);
+        Assert.Equal(1L, await postgres.CountAsync("trading_worlds"));
     }
 
     [PostgresFact]
-    public async Task InvalidLegacyStateDoesNotCreateWorldAndCanBeRetried()
+    public async Task WorldSnapshotsAreNeverRead()
     {
         await using var postgres = await PostgresSchema.CreateAsync();
-        const string invalidJson = "null";
         await postgres.ExecuteAsync("""
-            CREATE TABLE world_snapshots (
-                "Id" int PRIMARY KEY,
-                "PayloadJson" text NOT NULL,
-                "UpdatedAt" timestamptz NOT NULL
-            );
-            INSERT INTO world_snapshots ("Id", "PayloadJson", "UpdatedAt") VALUES (2, @payload, @updated);
-            """, new("payload", invalidJson), new("updated", LegacyTimestamp));
+            CREATE TABLE world_snapshots ("Id" int PRIMARY KEY, "PayloadJson" text);
+            INSERT INTO world_snapshots VALUES (2, @payload);
+            """, new NpgsqlParameter("payload", "{\"Hour\":42}"));
 
-        var persistence = postgres.CreatePersistence();
-        await Assert.ThrowsAsync<InvalidDataException>(() => persistence.LoadAsync());
-        Assert.Equal(0L, await postgres.CountAsync("trading_worlds"));
-        Assert.Equal(0L, await postgres.CountAsync("trading_accounts"));
-        await postgres.AssertLegacyRowAsync(2, invalidJson, LegacyTimestamp);
+        await WorldDatabase.InitializeAsync(postgres.Services, new ConfigurationBuilder().Build());
 
-        var repaired = CreateSave();
+        var save = Assert.IsType<TradingSave>(await postgres.CreatePersistence().LoadAsync());
+        Assert.Equal(0L, save.World.Hour);
+        Assert.Equal(10_000L, await postgres.CountAsync("trading_bots"));
+        Assert.Equal(1L, await postgres.CountAsync("world_snapshots",
+            "WHERE \"Id\" = 2 AND \"PayloadJson\" = '{\"Hour\":42}'"));
+    }
+
+    [PostgresFact]
+    public async Task LegacyMigrationHistoryTriggersRebuild()
+    {
+        await using var postgres = await PostgresSchema.CreateAsync();
+        // A database created by the retired migration-based version is rebuilt from scratch.
         await postgres.ExecuteAsync("""
-            UPDATE world_snapshots SET "PayloadJson" = @payload WHERE "Id" = 2;
-            """, new NpgsqlParameter("payload", JsonSerializer.Serialize(repaired, Json)));
-        AssertSave(repaired, await persistence.LoadAsync());
+            CREATE TABLE "__EFMigrationsHistory" ("MigrationId" text PRIMARY KEY, "ProductVersion" text);
+            CREATE TABLE trading_worlds ("Id" int PRIMARY KEY, "Hour" bigint, "Leftover" text);
+            INSERT INTO trading_worlds VALUES (1, 999, 'legacy');
+            """);
+
+        await WorldDatabase.InitializeAsync(postgres.Services, new ConfigurationBuilder().Build());
+
+        Assert.False(await postgres.TableExistsAsync("\"__EFMigrationsHistory\""));
+        var save = Assert.IsType<TradingSave>(await postgres.CreatePersistence().LoadAsync());
+        Assert.Equal(0L, save.World.Hour);
+        Assert.Equal(1L, await postgres.CountAsync("trading_worlds"));
+        Assert.Equal(10_000L, await postgres.CountAsync("trading_bots"));
     }
 
     [PostgresFact]
     public async Task HostRestartRestoresCredentialsAndDoesNotRewriteUnchangedBots()
     {
         await using var postgres = await PostgresSchema.CreateAsync();
-        var first = new TradingHost(postgres.CreatePersistence(), TimeProvider.System);
+        var first = new TradingHost(postgres.CreatePersistence(), TimeProvider.System, new ConfigurationBuilder().Build());
         await first.InitializeAsync();
         Assert.Equal(10_000L, await postgres.CountAsync("trading_bots"));
         Assert.Equal(30_000L, await postgres.CountAsync("trading_bot_holdings"));
@@ -155,7 +158,7 @@ public sealed class TradingPersistenceTests
             """);
         var registered = await first.RegisterAsync("TraderOne", "existing-password");
 
-        var restarted = new TradingHost(postgres.CreatePersistence(), TimeProvider.System);
+        var restarted = new TradingHost(postgres.CreatePersistence(), TimeProvider.System, new ConfigurationBuilder().Build());
         await restarted.InitializeAsync();
         var unauthorized = await Assert.ThrowsAsync<TradingException>(() => restarted.GetPortfolioAsync(registered.Token));
         Assert.Equal("unauthorized", unauthorized.Code);
@@ -195,37 +198,65 @@ public sealed class TradingPersistenceTests
         await AssertNormalizedRowsAsync(postgres, previous);
     }
 
-    [Fact]
-    public async Task FileModeRoundTripsExistingJsonWithoutDatabaseServices()
+    [PostgresFact]
+    public async Task LivingWorldRoundTripsAndResetLeavesUnrelatedRowsAlone()
     {
-        using var services = new ServiceCollection().BuildServiceProvider();
-        var root = Directory.CreateTempSubdirectory("marketera-trading-file-tests-");
-        try
+        await using var postgres = await PostgresSchema.CreateAsync();
+        var settings = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            var path = Path.Combine(root.FullName, "trading-world.json");
-            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Trading:UseFileSnapshots"] = "true",
-                ["Trading:SnapshotPath"] = "trading-world.json",
-            }).Build();
-            var persistence = CreatePersistence(services, configuration, root.FullName);
-            Assert.Null(await persistence.LoadAsync());
-
-            var existing = CreateSave();
-            await File.WriteAllTextAsync(path, JsonSerializer.Serialize(existing, Json));
-            var loaded = Assert.IsType<TradingSave>(await persistence.LoadAsync());
-            AssertSave(existing, loaded);
-
-            var next = Advance(loaded);
-            await persistence.SaveAsync(next, loaded);
-            AssertSave(next, JsonSerializer.Deserialize<TradingSave>(await File.ReadAllTextAsync(path), Json));
-            AssertSave(next, await CreatePersistence(services, configuration, root.FullName).LoadAsync());
-            Assert.False(File.Exists(path + ".tmp"));
-        }
-        finally
+            ["Living:Enabled"] = "true",
+            ["Living:ResetConfirmation"] = "DELETE-MARKETERA-DATA",
+        }).Build();
+        var persistence = postgres.CreatePersistence();
+        var host = new TradingHost(persistence, TimeProvider.System, settings);
+        await host.InitializeAsync();
+        var player = await host.RegisterAsync("EstateOwner", "test-password");
+        await host.ActLivingAsync(player.Token, "produce", "grain", null, 1, null);
+        await host.ActLivingAsync(player.Token, "produce", "wood", null, 3, null);
+        var rules = (await host.GetLivingRulesAsync())!;
+        await host.UpdateLivingRulesAsync(rules with
         {
-            root.Delete(recursive: true);
-        }
+            MealBudget = 777,
+            Catalog = [.. rules.Catalog, new("test-item", "Test item", LivingItemKind.Commodity, 120)],
+            Recipes = [.. rules.Recipes, new("test-item", 2, 1, 0, [new("wood", 1), new("grain", 2)])],
+        });
+        var withWood = (await host.GetLivingRulesAsync())!;
+        await host.UpdateLivingRulesAsync(withWood with { Recipes = withWood.Recipes.Select(recipe => recipe.Item == "clothes"
+            ? recipe with { Inputs = [new("wood", 2)] } : recipe).ToArray() });
+        var withIron = (await host.GetLivingRulesAsync())!;
+        await host.UpdateLivingRulesAsync(withIron with { Recipes = withIron.Recipes.Select(recipe => recipe.Item == "clothes"
+            ? recipe with { Inputs = [new("iron", 3)] } : recipe).ToArray() });
+        var withoutInputs = (await host.GetLivingRulesAsync())!;
+        await host.UpdateLivingRulesAsync(withoutInputs with { Recipes = withoutInputs.Recipes.Select(recipe => recipe.Item == "clothes"
+            ? recipe with { Inputs = [] } : recipe).ToArray() });
+        var first = Assert.IsType<TradingSave>(await persistence.LoadAsync());
+        Assert.Equal(100, first.World.Bots.Length);
+        Assert.Equal(777, first.World.Living!.Rules.MealBudget);
+        Assert.Equal(2, first.World.Living.Rules.Catalog.Count(item => item.Kind == LivingItemKind.Housing));
+        Assert.Equal("grain", Assert.Single(first.World.Living.Players).State.Job!.Item);
+        Assert.Equal(("wood", 3), (Assert.Single(first.World.Living.Players[0].State.WorkQueue!).Item,
+            first.World.Living.Players[0].State.WorkQueue![0].RemainingBatches));
+        Assert.Empty(first.World.Living.Rules.Recipes.Single(recipe => recipe.Item == "clothes").Inputs);
+        AssertSave(first, await postgres.CreatePersistence().LoadAsync());
+        Assert.Equal(1, await postgres.CountAsync("living_settings", "WHERE \"MealBudget\" = 777"));
+        Assert.Equal(1, await postgres.CountAsync("living_catalog", "WHERE \"Item\" = 'test-item'"));
+        Assert.Equal(2, await postgres.CountAsync("living_catalog", "WHERE \"Kind\" = 6"));
+        Assert.Equal(2, await postgres.CountAsync("living_recipe_inputs", "WHERE \"Recipe\" = 'test-item'"));
+        Assert.Equal(2, await postgres.CountAsync("living_housing_plans"));
+        await postgres.ExecuteAsync("CREATE TABLE unrelated (id integer); INSERT INTO unrelated VALUES (42);");
+        await postgres.ExecuteAsync("""
+            CREATE TABLE world_snapshots ("Id" integer PRIMARY KEY, "PayloadJson" text);
+            INSERT INTO world_snapshots VALUES (1, 'legacy-shop'), (2, 'legacy-trading'), (3, 'unrelated');
+            """);
+        await postgres.ResetLivingAsync(settings);
+        Assert.Equal(0, await postgres.CountAsync("trading_worlds"));
+        Assert.Equal(0, await postgres.CountAsync("trading_accounts"));
+        Assert.Equal(0, await postgres.CountAsync("living_settings"));
+        Assert.Equal(0, await postgres.CountAsync("living_recipe_inputs"));
+        Assert.Equal(1, await postgres.CountAsync("unrelated"));
+        Assert.Equal(1, await postgres.CountAsync("world_snapshots", "WHERE \"Id\" = 3"));
+        Assert.Equal(0, await postgres.CountAsync("world_snapshots", "WHERE \"Id\" IN (1, 2)"));
+        Assert.Null(await persistence.LoadAsync());
     }
 
     [Fact]
@@ -273,7 +304,7 @@ public sealed class TradingPersistenceTests
             new(new(41, "grain", "buy", 3, 10_000, 2, "partial", 31), playerId, null, 10_000),
             new(new(42, "grain", "sell", 4, 10_500, 4, "open", 31), null, 0, 0),
         ];
-        return new(new(31, [grain, cloth, iron], [player], bots, orders, LastOrderId: 47, BotStartingInventoryApplied: true),
+        return new(new(31, [grain, cloth, iron], [player], bots, orders, LastOrderId: 47),
             [new(playerId, "TraderOne", "existing-password-hash")]);
     }
 
@@ -322,101 +353,5 @@ public sealed class TradingPersistenceTests
             var actual = await postgres.CountAsync(table);
             Assert.True(actual == count, $"Expected {count} rows in {table}, found {actual}.");
         }
-    }
-
-    private static TradingPersistence CreatePersistence(ServiceProvider services, IConfiguration configuration, string root) =>
-        new(services.GetRequiredService<IServiceScopeFactory>(), configuration, new TestHostEnvironment { ContentRootPath = root });
-
-    private sealed class TestHostEnvironment : IHostEnvironment
-    {
-        public string EnvironmentName { get; set; } = Environments.Development;
-        public string ApplicationName { get; set; } = nameof(TradingPersistenceTests);
-        public required string ContentRootPath { get; set; }
-        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
-    }
-
-    private sealed class PostgresSchema(string schema, string connectionString, ServiceProvider services) : IAsyncDisposable
-    {
-        public static async Task<PostgresSchema> CreateAsync()
-        {
-            var schema = $"marketera_test_{Guid.NewGuid():N}";
-            var connectionString = new NpgsqlConnectionStringBuilder(
-                Environment.GetEnvironmentVariable(PostgresFactAttribute.EnvironmentVariable))
-            {
-                SearchPath = schema,
-                Pooling = false,
-            }.ConnectionString;
-            var options = new DbContextOptionsBuilder<WorldDbContext>().UseNpgsql(connectionString).Options;
-            var services = new ServiceCollection().AddScoped(_ => new WorldDbContext(options)).BuildServiceProvider();
-            var database = new PostgresSchema(schema, connectionString, services);
-            try
-            {
-                await database.ExecuteAsync($"CREATE SCHEMA \"{schema}\"");
-                return database;
-            }
-            catch
-            {
-                await services.DisposeAsync();
-                throw;
-            }
-        }
-
-        public TradingPersistence CreatePersistence() => TradingPersistenceTests.CreatePersistence(
-            services, new ConfigurationBuilder().Build(), AppContext.BaseDirectory);
-
-        public async Task ExecuteAsync(string sql, params NpgsqlParameter[] parameters)
-        {
-            await using var connection = new NpgsqlConnection(connectionString);
-            await connection.OpenAsync();
-            await using var command = new NpgsqlCommand(sql, connection);
-            command.Parameters.AddRange(parameters);
-            await command.ExecuteNonQueryAsync();
-        }
-
-        public async Task<long> CountAsync(string table, string predicate = "")
-        {
-            await using var connection = new NpgsqlConnection(connectionString);
-            await connection.OpenAsync();
-            await using var command = new NpgsqlCommand($"SELECT count(*) FROM \"{table}\" {predicate}", connection);
-            return Assert.IsType<long>(await command.ExecuteScalarAsync());
-        }
-
-        public async Task AssertLegacyRowAsync(int id, string payload, DateTime timestamp)
-        {
-            await using var connection = new NpgsqlConnection(connectionString);
-            await connection.OpenAsync();
-            await using var command = new NpgsqlCommand("""
-                SELECT "PayloadJson", "UpdatedAt" FROM world_snapshots WHERE "Id" = @id
-                """, connection);
-            command.Parameters.AddWithValue("id", id);
-            await using var reader = await command.ExecuteReaderAsync();
-            Assert.True(await reader.ReadAsync(), $"Missing legacy row {id}.");
-            Assert.Equal(payload, reader.GetString(0));
-            Assert.Equal(timestamp, reader.GetDateTime(1));
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            try
-            {
-                await services.DisposeAsync();
-            }
-            finally
-            {
-                await ExecuteAsync($"DROP SCHEMA IF EXISTS \"{schema}\" CASCADE");
-            }
-        }
-    }
-}
-
-[AttributeUsage(AttributeTargets.Method)]
-public sealed class PostgresFactAttribute : FactAttribute
-{
-    internal const string EnvironmentVariable = "MARKETERA_TEST_POSTGRES";
-
-    public PostgresFactAttribute()
-    {
-        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(EnvironmentVariable)))
-            Skip = $"Set {EnvironmentVariable} to a PostgreSQL connection string to run this test.";
     }
 }

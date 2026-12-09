@@ -1,6 +1,5 @@
 using System.Numerics;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Design;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace MarketEra.Api.Data;
@@ -20,6 +19,7 @@ public sealed class WorldDbContext(DbContextOptions<WorldDbContext> options) : D
         });
         TradingMarketRows.Configure(modelBuilder);
         TradingParticipantRows.Configure(modelBuilder);
+        LivingRuleRows.Configure(modelBuilder);
     }
 
     // The host supplies exactly the last committed state. Attach only changed rows, not the entire world.
@@ -42,13 +42,7 @@ public sealed class WorldDbContext(DbContextOptions<WorldDbContext> options) : D
         value => BigInteger.CreateChecked(value), value => Int128.CreateChecked(value));
 }
 
-internal sealed record TradingWorldRow(int Id, long Hour, long LastOrderId, bool BotStartingInventoryApplied, bool HasOrders)
+internal sealed record TradingWorldRow(int Id, long Hour, long LastOrderId, bool HasOrders, string? LivingState = null)
 {
     internal const int SingletonId = 1;
-}
-
-internal sealed class WorldDbContextFactory : IDesignTimeDbContextFactory<WorldDbContext>
-{
-    public WorldDbContext CreateDbContext(string[] args) =>
-        new(new DbContextOptionsBuilder<WorldDbContext>().UseNpgsql().Options);
 }

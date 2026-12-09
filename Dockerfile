@@ -15,8 +15,7 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 
 ENV ASPNETCORE_URLS=http://+:8080 \
-    ASPNETCORE_ENVIRONMENT=Production \
-    Trading__UseFileSnapshots=true
+    ASPNETCORE_ENVIRONMENT=Production
 
 COPY --from=build /app/publish ./
 RUN --mount=type=bind,target=/context \

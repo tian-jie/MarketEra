@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Identity;
 
 namespace MarketEra.Api.Services;
 
-public sealed class TradingHost(TradingPersistence persistence, TimeProvider time)
+public sealed class TradingHost(TradingPersistence persistence, TimeProvider time, IConfiguration configuration)
 {
     private static readonly TimeSpan SessionLifetime = TimeSpan.FromDays(7);
     private readonly SemaphoreSlim _gate = new(1);
@@ -20,15 +20,53 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
         var saved = await persistence.LoadAsync();
         if (saved is not null)
         {
+            if (configuration.GetValue<bool>("Living:Enabled") && saved.World.Living is null)
+                throw new InvalidOperationException("This store contains a legacy world. Run the explicit living-world reset before enabling the new economy.");
             Restore(saved);
             _saved = saved;
-            if (!saved.World.BotStartingInventoryApplied || _world.BotPopulation != saved.World.Bots.Length)
+            if (_world.BotPopulation != saved.World.Bots.Length)
                 await SaveAsync();
         }
         else
         {
+            _world = InitialWorld.CreateWorld(configuration);
             await SaveAsync();
         }
+    }
+
+    public Task<LivingRules?> GetLivingRulesAsync() => Read(() => _world.LivingRules);
+
+    public Task<LivingRules> UpdateLivingRulesAsync(LivingRules rules) => UpdateLivingRulesAsync(_ => rules);
+
+    internal Task<LivingRules> UpdateLivingRulesAsync(Func<LivingRules, LivingRules> update) => Locked(async () =>
+    {
+        var current = _world.LivingRules ?? throw Error("living_disabled");
+        _world.UpdateLivingRules(update(current));
+        await SaveAndPublishAsync();
+        return _world.LivingRules!;
+    });
+
+    public Task<LivingView> GetLivingAsync(string token) => Read(() => AddWorkTiming(_world.GetLiving(Resolve(token).PlayerId)));
+
+    public Task<LivingView> ActLivingAsync(string token, string? action, string? item, string? reference, int quantity,
+        long? limitPrice) => Locked(async () =>
+    {
+        var actor = Resolve(token);
+        var view = _world.ActLiving(actor.PlayerId, action ?? "", item, reference, quantity, limitPrice);
+        await SaveAsync();
+        return AddWorkTiming(view);
+    });
+
+    private LivingView AddWorkTiming(LivingView view)
+    {
+        var now = time.GetUtcNow();
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(configuration["Trading:TimeZone"] ?? "Asia/Shanghai");
+        var remainingHours = view.Job is { } job ? Math.Max(0, job.CompletesHour - view.Hour) : 0;
+        if (view.Job is { } current && view.ActiveWork is { } active && active.Item == current.Item &&
+            view.Recipes.FirstOrDefault(recipe => recipe.Item == active.Item) is { } recipe)
+            remainingHours += (long)active.RemainingBatches * recipe.Hours;
+        var completion = remainingHours > 0 ? TradingClock.EstimateCompletion(now, zone, remainingHours) : null;
+        return view with { ServerTime = now.ToUnixTimeMilliseconds(), WorkCompletesAt = completion?.ToUnixTimeMilliseconds() };
     }
 
     public Task<TradingSession> RegisterAsync(string? username, string? password) => Locked(async () =>
