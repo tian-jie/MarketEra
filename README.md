@@ -9,7 +9,9 @@ MarketEra is a commodity trading game with a server-run market and a portrait Co
 - View quotes, up to 30 game days of daily candlesticks, and today's hourly intraday chart for `grain`, `cloth`, and `iron` without signing in. Both charts keep gold prices on the left and show percentage changes from the applicable previous close on the right. Below each price chart, aligned stacked bars show market-wide turnover by hour or day, split into aggressive buys, aggressive sells, and auction trades.
 - Create an account or sign in with a username and password to trade and view your cash and holdings. New player accounts start with `1000000` fen.
 - Place limit orders on the central order book, cancel unfilled quantities, and view available cash, available holdings, and fills. Orders match by price then time, with commissions charged on fills. There are no direct NPC trades.
-- The server advances game time automatically. Each game day has an opening auction at 07:00, continuous trading until 22:00, and overnight order entry for the next session. A fresh world has 10,000 bots that follow the same trading rules, each starting with 1,000 units of every commodity. Prices and balances use integer fen in the API.
+- The server advances game time automatically. Each game day has an opening auction at 07:00, continuous trading until 22:00, and overnight order entry for the next session. Prices and balances use integer fen in the API.
+- The living world is enabled by default and adds production, manufacturing, daily meals, housing, 100 economic bots, and a protected blue `/admin` dashboard for editing individual configuration records and adding catalog items and recipes. Recipe inputs are grouped by product and can be added, edited, or deleted with confirmation, subject to the existing game rules. PostgreSQL stores the settings in relational tables. It starts from an empty store; see [deployment and the one-time reset](docs/living.md). Set `Living__Enabled=false` only to keep the old three-commodity, 10,000-bot mode for compatibility.
+- In **经营**, set a batch count and append gathering or manufacturing tasks, including housing and the current work, to a FIFO queue of up to 100 waiting batches. The active button shows an estimated real-time countdown, updated each second, for all remaining batches in the current submitted task but not later queued tasks; completion is confirmed by the server. Each batch completes separately; unavailable tasks are skipped with a reason. Housing batches produce one house and other batches at most 100 items; output and hours are configurable. Houses below 50% durability can be repaired; luxuries age from production and can be stopped and sold. Restart the API and refresh the Creator preview after updating; see the [client guide](client/minigame/README.md#经营--production-and-living).
 
 ## Repository layout
 
@@ -69,17 +71,10 @@ For the `cocos/` project, first save a scene with `PlayScreen` under `cocos/asse
 
 If you already exported Web Mobile in Creator, copy the **entire contents** of the export into `web-build/` so `web-build/index.html` is at the top level. Then run `sh scripts/build-docker.sh --use-web-build`. Running `docker build -t marketera-api:local .` directly does not invoke Creator and requires that export to be in place.
 
-The image listens on port `8080` and uses file snapshots by default. Start it with a persistent snapshot volume:
-
-```sh
-docker run --rm -p 8080:8080 -v marketera-data:/app/App_Data marketera-api:local
-```
-
-To use PostgreSQL, override `Trading__UseFileSnapshots=false` and provide `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DATABASE`, `POSTGRES_USER`, and `POSTGRES_PASSWORD`. Setting `POSTGRES_*` alone does not switch storage. If the container is named `marketera`, check its current mode with `docker exec marketera printenv Trading__UseFileSnapshots`. Back up any file snapshot before recreating the container; restarting it does not apply new environment variables:
+The image listens on port `8080` and stores the world in PostgreSQL only. Provide `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DATABASE`, `POSTGRES_USER`, and `POSTGRES_PASSWORD`:
 
 ```sh
 docker run --rm -p 8080:8080 \
-  -e Trading__UseFileSnapshots=false \
   -e POSTGRES_HOST=postgres-host \
   -e POSTGRES_PORT=5432 \
   -e POSTGRES_DATABASE=marketera \
@@ -97,6 +92,10 @@ dotnet restore MarketEra.sln
 dotnet build MarketEra.sln --no-restore
 dotnet run --project src/MarketEra.Api --no-launch-profile --urls http://127.0.0.1:5000
 ```
+
+This HTTP-only command is for game/API use. To use the .NET admin and Cocos Preview together, follow the [local admin setup](src/MarketEra.Api/Admin/README.md#local-cocos-preview-and-admin-on-one-api-process) and open `https://localhost:5443/admin`. Admin requires separate credentials and does not require a Cocos Web export. The local startup command can prompt for the admin password without copying or exporting a hash.
+
+In the admin product catalog or recipe inputs, use “配置产量和工时” to edit the batch size and duration of collection and manufacturing recipes. Running batches keep their original settings.
 
 The API runs in the foreground. Open another terminal to view public quotes and price history:
 
@@ -285,7 +284,7 @@ See [WeChat and public deployment](#wechat-and-public-deployment) for persistenc
 | Requests fail | Check `/market`, the component's API URL, server logs, and browser network errors; check HTTPS request-domain settings for WeChat |
 | Quotes poll but do not update by push after sign-in | Check the WebSocket connection to `/market/stream`, proxy upgrade forwarding, and the WeChat WSS socket domain |
 | Device cannot reach `127.0.0.1` | Use a device-reachable server address, not the phone's loopback address |
-| Asked to sign in again after an API restart | Tokens are in-memory. Sign in with the same credentials; if the account is missing, check the configured snapshot location and permissions |
+| Asked to sign in again after an API restart | Tokens are in-memory. Sign in with the same credentials; if the account is missing, check the database connection and world state |
 
 See the [client setup guide](client/minigame/README.md) for client-specific notes.
 
@@ -296,12 +295,10 @@ ASP.NET Core environment variables use `__` in place of `:`:
 | Setting | Environment variable | Default / purpose |
 | --- | --- | --- |
 | `Trading:TimeZone` | `Trading__TimeZone` | `Asia/Shanghai`; server clock zone |
-| `Trading:UseFileSnapshots` | `Trading__UseFileSnapshots` | `false`; set to `true` for local development without PostgreSQL |
-| `Trading:SnapshotPath` | `Trading__SnapshotPath` | File mode only: `App_Data/trading-world.json` under the API content root |
-| `ConnectionStrings:Postgres` | `ConnectionStrings__Postgres` | PostgreSQL relational storage instead of the local file |
+| `ConnectionStrings:Postgres` | `ConnectionStrings__Postgres` | PostgreSQL relational storage for the world |
 | PostgreSQL fields | `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DATABASE`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | `.env` settings; the repository uses `192.168.31.250:5432` and database `marketera` by default |
 
-The server advances one game hour per minute from 08:01 through 22:00, then one per 25 minutes from 22:25 through 08:00, in the configured time zone. There is no public manual advance. The world does not advance while the process is offline; it resumes at the next scheduled slot without catching up.
+The server advances one game hour per real minute throughout the day and night. There is no public manual advance. The world does not advance while the process is offline; it resumes at the next scheduled slot without catching up.
 
 For PostgreSQL mode, configure the database credentials in the repository-root `.env`; `.env` is ignored by Git:
 
@@ -319,19 +316,17 @@ Then start the API normally:
 dotnet run --project src/MarketEra.Api --no-launch-profile --urls http://127.0.0.1:5000
 ```
 
-Do not commit real credentials. Process environment variables override `.env` fields; a full `ConnectionStrings__Postgres` overrides both. Use a dedicated database and role with the DDL privileges required by EF Core migrations and data privileges to read the legacy trading row and read/write the relational tables. Local JSON file mode is unchanged and remains the Docker default. Back up any local JSON snapshot before switching storage modes; it is not imported automatically into PostgreSQL.
+Do not commit real credentials. Process environment variables override `.env` fields; a full `ConnectionStrings__Postgres` overrides both. Use a dedicated database and role with the DDL privileges required to create the schema and the data privileges to read and write the relational tables. Startup never imports snapshot data: a database created by the retired migration-based version is detected and rebuilt from scratch on first start, so back it up beforehand if it still holds data you need.
 
-### PostgreSQL upgrade and rollback
+### PostgreSQL initialization and rollback
 
-The relational-storage upgrade applies EF Core migrations at API startup. If no relational trading world exists, it imports the legacy `world_snapshots` trading row (`Id=2`), if present, once and atomically. An existing relational world is not reimported. Fresh databases use normalized tables without creating `world_snapshots`. The retired shop row (`Id=1`) and the legacy trading row (`Id=2`) are left untouched. Missing credentials, connection or migration errors, and invalid legacy data encountered during import prevent startup; the API does not fall back to file mode or substitute a fresh world for invalid data.
+At startup the API creates the whole schema in one shot from the EF Core model and keeps no migration history. When the database holds no trading world it writes the complete seed data: default markets, 10,000 bots with 1,000 units of each commodity, the default living configuration (catalog, recipes, housing plans), and the system houses. Nothing is read or written outside these relational tables; legacy `world_snapshots` rows and JSON snapshot files are ignored. Missing credentials or connection errors prevent startup.
 
-1. Stop the old API instance and back up the PostgreSQL database before upgrading.
-2. Start only one upgraded instance against that database. Trading data is saved incrementally and atomically in relational tables. Passwords are stored only as hashes. Session tokens and market `revision` stay in process memory; sign in again after restart or token expiry.
-3. To roll back, stop the upgraded instance and restore the pre-upgrade backup before starting the old version. The retained `Id=2` row is for read-only inspection and is stale after relational writes; there is no reverse sync.
+1. Use a dedicated database and role; the role needs DDL privileges to create the schema and data privileges to read and write the relational tables.
+2. Trading data is saved incrementally and atomically in relational tables. Passwords are stored only as hashes. Session tokens and market `revision` stay in process memory; sign in again after restart or token expiry.
+3. There is no upgrade path for databases created by the retired migration-based version; they are rebuilt from scratch on first start. To roll back, stop the instance and restore the backup before starting the old version.
 
 See the [backend architecture](docs/architecture/trading-backend.md) for the relational tables and restore behavior.
-
-On first load of an unmigrated trading snapshot, each existing bot's holdings are set to exactly 1,000 units of every commodity. Balances, player holdings, and active orders are preserved. The persisted world records a migration marker so later loads keep the quantities resulting from trading. Any bots created to fill missing slots also start with 1,000 units of every commodity.
 
 ### WeChat and public deployment
 

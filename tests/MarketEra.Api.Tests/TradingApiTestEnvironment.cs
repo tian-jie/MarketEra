@@ -13,15 +13,24 @@ using Microsoft.Extensions.Hosting;
 
 namespace MarketEra.Api.Tests;
 
-internal sealed class TradingApiTestEnvironment : IDisposable
+internal sealed class TradingApiTestEnvironment : IAsyncDisposable
 {
-    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("marketera-api-tests-");
+    private readonly PostgresSchema _postgres;
 
-    public string SnapshotPath => Path.Combine(_directory.FullName, "world.json");
+    private TradingApiTestEnvironment(PostgresSchema postgres, string root)
+    {
+        _postgres = postgres;
+        Root = root;
+    }
 
-    public Factory CreateFactory() => new(SnapshotPath);
+    public string Root { get; }
 
-    public void SeedOpeningMarket(string seller, string password)
+    public static async Task<TradingApiTestEnvironment> CreateAsync() => new(
+        await PostgresSchema.CreateAsync(), Directory.CreateTempSubdirectory("marketera-api-tests-").FullName);
+
+    public Factory CreateFactory(bool useApplicationDefaults = false) => new(_postgres.ConnectionString, useApplicationDefaults);
+
+    public Task SeedOpeningMarketAsync(string seller, string password)
     {
         var snapshot = new TradingWorld().Capture();
         var id = Guid.NewGuid();
@@ -35,12 +44,38 @@ internal sealed class TradingApiTestEnvironment : IDisposable
             Players = [new TradingPlayerSnapshot(id, sellerPortfolio)],
             Bots = Enumerable.Repeat(inactiveBot, snapshot.Bots.Length).ToArray(),
         };
-        File.WriteAllText(SnapshotPath, JsonSerializer.Serialize(new TradingSave(seed, [account]), JsonSerializerOptions.Web));
+        return SaveWorldAsync(new TradingSave(seed, [account]));
     }
 
-    public void Dispose() => _directory.Delete(recursive: true);
+    public async Task SaveWorldAsync(TradingSave save)
+    {
+        await using var scope = _postgres.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<MarketEra.Api.Data.WorldDbContext>();
+        await MarketEra.Api.Data.WorldDatabase.EnsureSchemaAsync(db);
+        await _postgres.ExecuteAsync("""
+            TRUNCATE TABLE ONLY trading_worlds, ONLY trading_markets, ONLY trading_price_history,
+                ONLY trading_intraday_points, ONLY trading_daily_candles, ONLY trading_players,
+                ONLY trading_accounts, ONLY trading_bots, ONLY trading_player_holdings,
+                ONLY trading_bot_holdings, ONLY trading_fills, ONLY trading_orders,
+                ONLY living_settings, ONLY living_catalog, ONLY living_recipes, ONLY living_recipe_inputs,
+                ONLY living_housing_settings, ONLY living_housing_plans
+            CONTINUE IDENTITY RESTRICT
+            """);
+        await _postgres.CreatePersistence().SaveAsync(save, previous: null);
+    }
 
-    internal sealed class Factory(string snapshotPath) : WebApplicationFactory<Program>
+    public async Task<string> DumpWorldAsync() => JsonSerializer.Serialize(
+        await _postgres.CreatePersistence().LoadAsync(), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+    public async Task<bool> HasWorldAsync() => (await _postgres.CreatePersistence().LoadAsync()) is not null;
+
+    public async ValueTask DisposeAsync()
+    {
+        await _postgres.DisposeAsync();
+        Directory.Delete(Root, recursive: true);
+    }
+
+    internal sealed class Factory(string connectionString, bool useApplicationDefaults) : WebApplicationFactory<Program>
     {
         public TradingTestTimeProvider Time { get; } = new();
 
@@ -49,12 +84,12 @@ internal sealed class TradingApiTestEnvironment : IDisposable
 
             var settings = new Dictionary<string, string?>
             {
-                ["Trading:UseFileSnapshots"] = "true",
-                ["Trading:SnapshotPath"] = snapshotPath,
+                ["ConnectionStrings:Postgres"] = connectionString,
                 ["Trading:TimeZone"] = "UTC",
                 ["Logging:LogLevel:Default"] = "Warning",
             };
 
+            if (!useApplicationDefaults) settings["Living:Enabled"] = "false";
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings));
             return base.CreateHost(builder);
         }

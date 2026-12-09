@@ -11,8 +11,7 @@ public sealed class TradingWorker(TradingHost world, TimeProvider time, IConfigu
         {
             var slot = TradingClock.NextHourAt(time.GetUtcNow(), _zone);
             var remaining = slot - time.GetUtcNow();
-            // Relative timers can stop during system sleep. Recheck wall time frequently so
-            // an overnight wait cannot keep the world frozen after the machine wakes.
+            // Relative timers can stop during system sleep, so recheck wall time frequently.
             while (remaining > TimeSpan.Zero)
             {
                 await Task.Delay(remaining < ClockCheckInterval ? remaining : ClockCheckInterval, time, stoppingToken);

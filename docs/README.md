@@ -6,6 +6,10 @@
 - [小游戏接入指南](../client/minigame/README.md)：场景、预览和微信构建。
 - [交易版后端架构](architecture/trading-backend.md)：关系表、交易引擎与存储边界。
 - [Agent 协作规则](../agent.md)：已确认的聊天结论如何同步到文档和自动化测试。
+- [新版实物经济](living.md)：启用、清档、管理后台、玩法及接口。
+- [衣食住与流通：本期规则评审](product/living-economy-review.md)：当前优先方向的冲突、压力试算及待确认取舍。
+- [双市场与循环经济：产品方案](product/dual-market-economy.md) / [可研报告](economy/dual-market-feasibility.md)：远期方案与上一轮可研基线；不作为本期实施顺序或预算。
+- [前期调研：挣钱与消费](product/earn-and-spend-proposal.md)：早期单链方案，保留供对照；最新方向以双市场方案为准。
 
 ## 历史文档
 

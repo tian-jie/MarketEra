@@ -1,6 +1,13 @@
-import { depthLevelCount, type Category, type DailyCandle, type DailyTurnover, type Holding, type Market, type OrderStatus, type Phase, type IntradayPoint, type Quote, type Side } from "./api.ts";
+import { categories, depthLevelCount, type Category, type DailyCandle, type DailyTurnover, type Holding, type Market, type OrderStatus, type Phase, type IntradayPoint, type Quote, type Side } from "./api.ts";
 
-export const categoryName: Record<Category, string> = { grain: "粮食", cloth: "布匹", iron: "铁料" };
+const categoryNames = new Map<string, string>([
+  ["grain", "粮食"], ["cloth", "布匹"], ["iron", "铁料"], ["wood", "木料"],
+  ["ration", "基础口粮"], ["fine-ration", "高级口粮"], ["farm-tool", "农具"], ["clothes", "普通衣服"], ["fine-clothes", "华丽衣服"],
+]);
+export const categoryName = (category: Category) => categoryNames.get(category) ?? category;
+export function marketCategories(market: Market | null): Category[] {
+  return [...new Set([...categories, ...(market?.quotes.map(({ category }) => category) ?? [])])];
+}
 export const sideName: Record<Side, string> = { buy: "买入", sell: "卖出" };
 export const phaseName: Record<Phase, string> = { closed: "休市", auction: "集合竞价", continuous: "连续交易" };
 export const orderStatusName: Record<OrderStatus, string> = {
@@ -10,18 +17,27 @@ export const orderStatusName: Record<OrderStatus, string> = {
 type EntryPage = "home" | "market";
 
 export class GameNavigation {
-  private current: EntryPage | "portfolio" | "portfolioSale" | "orders" | "commodity" | "depth" = "home";
+  private current: EntryPage | "portfolio" | "portfolioSale" | "orders" | "commodity" | "depth" | "living" = "home";
   private portfolioOrigin: EntryPage = "home";
+  private livingOrigin: EntryPage = "home";
 
   get page() { return this.current; }
   get backPage(): EntryPage | "commodity" | "portfolio" {
     if (this.current === "depth") return "commodity";
     if (this.current === "portfolioSale") return "portfolio";
     if (this.current === "orders" || this.current === "commodity") return "market";
+    if (this.current === "living") return this.livingOrigin;
     return this.current === "portfolio" ? this.portfolioOrigin : "home";
   }
 
   openMarket() { this.current = "market"; }
+
+  openLiving(signedIn: boolean) {
+    if (!signedIn || (this.current !== "home" && this.current !== "market")) return false;
+    this.livingOrigin = this.current;
+    this.current = "living";
+    return true;
+  }
 
   openCommodity() {
     if (this.current !== "market") return false;
@@ -58,7 +74,8 @@ export class GameNavigation {
 
   syncAccount(signedIn: boolean) {
     if (signedIn) return;
-    if (this.current === "portfolio" || this.current === "portfolioSale") this.current = "home";
+    if (this.current === "living") this.current = this.livingOrigin;
+        if (this.current === "portfolio" || this.current === "portfolioSale") this.current = "home";
     if (this.current === "orders") this.current = "market";
   }
 }
@@ -247,8 +264,32 @@ const errors: Record<string, string> = {
   market_unavailable: "暂时没有最新行情，请刷新后再试。",
   portfolio_unavailable: "暂时没有可用持仓数据，请刷新后再试。",
   stale_request: "请求已跨过游戏日且超时，请查看最新行情后重新确认操作。",
-  insufficient_cash: "可用余额不足，无法下单。",
-  insufficient_inventory: "可用持仓不足，无法卖出。",
+  insufficient_cash: "可用余额不足。",
+  insufficient_inventory: "可用库存不足。",
+  living_unavailable: "此服务器未开放经营接口。",
+  living_disabled: "此交易世界未开启经营功能。",
+  living_action_unknown: "无法确认操作结果。请先核对最新任务、库存或房源，勿重复提交。",
+  job_in_progress: "已有生产任务进行中，请等待完成。",
+  work_queue_full: "等待中的工作最多 100 批，请等待或取消排队任务。",
+  work_not_queued: "任务已开始或不在队列中，请刷新后核对。",
+  limit_exceeded: "超出支持的数量或容量限制。",
+  tool_required: "缺少配方所需工具，或工具剩余耐久不足。",
+  insufficient_skill: "技能等级尚未达到配方要求。",
+  asset_unavailable: "该资产当前不可用，请刷新后核对。",
+  luxury_active: "已有尊重加成，请先停止使用或等待到期。",
+  luxury_inactive: "没有可停止使用的奢侈品。",
+  batch_output_limit: "该配方每批产量超过 100 件，请联系管理员调整。",
+  used_price_changed: "挂牌价超过了已确认的上限，请刷新后重新核对。",
+  housing_disabled: "此交易世界尚未开放住房。",
+  housing_instance_required: "住房按具体房源交易，请前往住房市场。",
+  housing_repair_threshold: "房屋剩余耐久须低于 50% 才能维修。",
+  housing_price_changed: "房源价格已变动，请刷新后重新核对。",
+  housing_unavailable: "该房源状态不允许此操作，请刷新后核对。",
+  housing_settlement_rejected: "房屋结算未成功，请检查可用资金或材料。",
+  housing_not_owner: "只有房屋产权人可以执行此操作。",
+  housing_not_listed: "房源已不在出售列表，请刷新后核对。",
+  housing_not_found: "找不到该房源，请刷新后核对。",
+  housing_same_party: "不能购买或租用自己持有的房源。",
   session_expired: "登录已失效，请重新登录。",
   restore_failed: "暂时无法验证登录，请重试。",
   order_unknown: "未能确认操作结果，请先核对活动订单和成交记录，勿重复提交。",

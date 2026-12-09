@@ -7,13 +7,15 @@ public sealed partial class TradingWorld
     private (string Code, string Message)? Rejection(Account account, Market market, bool buy, int quantity, long price)
     {
         var category = market.Category;
+        if (_livingRules is not null && _livingItems[category].Kind == LivingItemKind.Housing)
+            return ("housing_instance_required", "Housing is traded by individual property listing.");
         var held = account.Holdings.GetValueOrDefault(category).Quantity;
         if (buy)
         {
             var notional = (Int128)price * quantity;
             if (notional + Commission(notional) > account.AvailableCash)
                 return ("insufficient_cash", "Not enough available cash for the order and commission.");
-            if ((long)held + account.ReservedBuys.GetValueOrDefault(category) + quantity > int.MaxValue)
+            if ((long)held + account.ReservedBuys.GetValueOrDefault(category) + PendingOutput(account, category) + quantity > int.MaxValue)
                 return ("limit_exceeded", "The order exceeds the holding limit.");
         }
         else
@@ -79,12 +81,19 @@ public sealed partial class TradingWorld
     {
         var quantity = Math.Min(bid.Remaining, ask.Remaining);
         var total = checked(price * quantity);
-        ApplyFill(bid, quantity, price, total);
-        ApplyFill(ask, quantity, price, total);
+        LivingBatchInput[]? origins = null;
+        if (_livingRules is not null)
+        {
+            var batches = TakeBatches(ask.Owner, ask.Market.Category, quantity);
+            foreach (var batch in batches) AddBatch(bid.Owner, batch);
+            origins = BatchInputs(batches);
+        }
+        ApplyFill(bid, quantity, price, total, origins);
+        ApplyFill(ask, quantity, price, total, origins);
         bid.Market.Print(Hour, price, total, kind);
     }
 
-    private void ApplyFill(BookOrder order, int quantity, long price, long total)
+    private void ApplyFill(BookOrder order, int quantity, long price, long total, LivingBatchInput[]? origins)
     {
         var account = order.Owner;
         var category = order.Market.Category;
@@ -115,7 +124,7 @@ public sealed partial class TradingWorld
         }
         if (remaining == 0) account.Holdings.Remove(category);
         else account.Holdings[category] = (remaining, remainingCost);
-        account.Trades?.Add(new(Hour, category, order.Buy ? "buy" : "sell", quantity, price, total, account.Cash, realizedPnl, fee));
+        account.Trades?.Add(new(Hour, category, order.Buy ? "buy" : "sell", quantity, price, total, account.Cash, realizedPnl, fee, origins));
         if (order.Remaining == 0) Remove(order);
         else Reserve(order);
     }

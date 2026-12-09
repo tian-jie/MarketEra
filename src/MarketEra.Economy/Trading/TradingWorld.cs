@@ -14,7 +14,7 @@ public sealed partial class TradingWorld
     private static readonly (string Category, long InitialPrice)[] Products =
         [("grain", 10_000), ("cloth", 15_000), ("iron", 20_000)];
 
-    private readonly Market[] _markets;
+    private Market[] _markets;
     private readonly Dictionary<Guid, Account> _players = new();
     private readonly Account[] _bots;
     private long _lastOrderId;
@@ -31,17 +31,20 @@ public sealed partial class TradingWorld
         Hour = snapshot.Hour;
         _lastOrderId = snapshot.LastOrderId;
         var markets = snapshot.Markets.ToDictionary(market => market.Category, StringComparer.Ordinal);
-        _markets = Products.Select(product => new Market(markets[product.Category], Hour)).ToArray();
+        _markets = snapshot.Living is null
+            ? Products.Select(product => new Market(markets[product.Category], Hour)).ToArray()
+            : snapshot.Markets.Select(market => new Market(market, Hour)).ToArray();
         foreach (var player in snapshot.Players)
-            _players.Add(player.Id, new Account(player.Portfolio) { PlayerId = player.Id, Trades = new(player.Trades ?? []) });
-        var botCount = replenishBots ? Math.Max(BotCount, snapshot.Bots.Length) : snapshot.Bots.Length;
-        _bots = Enumerable.Range(0, botCount).Select(index =>
+            _players.Add(player.Id, new Account(player.Portfolio) { PlayerId = player.Id, Trades = (player.Trades ?? []).Select(CopyFill).ToList() });
+        var botCount = replenishBots && snapshot.Living is null ? Math.Max(BotCount, snapshot.Bots.Length) : snapshot.Bots.Length;
+        _bots = Enumerable.Range(0, botCount).Select(index => index >= snapshot.Bots.Length
+            ? NewBot(index)
+            : new Account(snapshot.Bots[index]) { BotIndex = index }).ToArray();
+        if (snapshot.Living is { } living)
         {
-            if (index >= snapshot.Bots.Length) return NewBot(index);
-            var bot = new Account(snapshot.Bots[index]) { BotIndex = index };
-            if (!snapshot.BotStartingInventoryApplied) SetBotStartingInventory(bot);
-            return bot;
-        }).ToArray();
+            RestoreLiving(living);
+            _markets = [.. _markets, .. _livingItems.Values.Where(item => !markets.ContainsKey(item.Id)).Select(NewLivingMarket)];
+        }
         foreach (var saved in snapshot.Orders ?? [])
         {
             var order = saved.Order;
@@ -57,6 +60,7 @@ public sealed partial class TradingWorld
             live.Market.Book(live.Buy).Add(live);
             _lastOrderId = Math.Max(_lastOrderId, order.Id);
         }
+        if (_livingRules is not null) ExpireLuxuries();
     }
 
     private static Account NewBot(int index)
@@ -83,11 +87,11 @@ public sealed partial class TradingWorld
     public TradingSnapshot Capture() => new(
         Hour,
         _markets.Select(market => market.Capture()).ToArray(),
-        _players.Select(player => new TradingPlayerSnapshot(player.Key, player.Value.Capture(), player.Value.Trades!.ToArray())).ToArray(),
+        _players.Select(player => new TradingPlayerSnapshot(player.Key, player.Value.Capture(), player.Value.Trades!.Select(CopyFill).ToArray())).ToArray(),
         _bots.Select(bot => bot.Capture()).ToArray(),
         _markets.SelectMany(market => market.Bids.Concat(market.Asks)).OrderBy(order => order.Id)
             .Select(order => new TradingOrderSnapshot(View(order), order.Owner.PlayerId, order.Owner.BotIndex, order.FilledNotional)).ToArray(),
-        _lastOrderId, BotStartingInventoryApplied: true);
+        _lastOrderId, Living: CaptureLiving());
 
     public IReadOnlyList<TradingQuote> Quotes() => _markets.Select(market => market.Quote()).ToArray();
 
@@ -98,7 +102,9 @@ public sealed partial class TradingWorld
     public Guid AddPlayer()
     {
         var id = Guid.NewGuid();
-        _players.Add(id, new Account(PlayerStartingCash) { PlayerId = id, Trades = [] });
+        var account = new Account(PlayerStartingCash) { PlayerId = id, Trades = [] };
+        if (_livingRules is not null) InitializeLiving(account);
+        _players.Add(id, account);
         return id;
     }
 
@@ -132,7 +138,7 @@ public sealed partial class TradingWorld
         var count = Math.Min(limit, trades.Count - offset);
         var page = new TradingFill[count];
         for (var i = 0; i < count; i++)
-            page[i] = trades[trades.Count - 1 - offset - i];
+            page[i] = CopyFill(trades[trades.Count - 1 - offset - i]);
         var next = offset + count;
         return new(page, next < trades.Count ? next : null);
     }
@@ -167,6 +173,7 @@ public sealed partial class TradingWorld
     public void AdvanceHour()
     {
         Hour = checked(Hour + 1);
+        if (_livingRules is not null) ExpireLuxuries();
         switch (Hour % 24)
         {
             case 0:
@@ -193,8 +200,8 @@ public sealed partial class TradingWorld
 
         // Seeding each hour independently makes snapshot continuation independent of RNG state.
         var random = new Random(unchecked(1001 + (int)(Hour ^ (Hour >> 32))));
-        foreach (var bot in _bots)
-            Act(bot, random);
+        if (_livingRules is not null) AdvanceLiving(random);
+        else foreach (var bot in _bots) Act(bot, random);
         foreach (var market in _markets)
             market.Record(Hour);
     }
@@ -256,12 +263,11 @@ public sealed partial class TradingWorld
                 Holdings.Add(holding.Category, (holding.Quantity, holding.CostBasis));
         }
 
-        public TradingPortfolio Capture() => new(Cash,
-            Products.Where(product => Holdings.ContainsKey(product.Category))
-                .Select(product =>
-                {
-                    var (quantity, basis) = Holdings[product.Category];
-                    return new TradingHolding(product.Category, quantity, basis);
-                }).ToArray());
+        public LivingAccount? Living { get; set; }
+
+        public TradingPortfolio Capture() => new(Cash, (Living is null
+            ? Products.Select(product => product.Category).Where(Holdings.ContainsKey)
+            : Holdings.Keys.Order(StringComparer.Ordinal))
+            .Select(item => new TradingHolding(item, Holdings[item].Quantity, Holdings[item].CostBasis)).ToArray());
     }
 }

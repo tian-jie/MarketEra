@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace MarketEra.Economy.Trading;
 
 public sealed record TradingQuote(string Category, long Price, long? Bid, long? Ask,
@@ -20,12 +22,14 @@ public sealed record TradingPosition(string Category, int Quantity, Int128? Tota
     long Bid, Int128 MarketValue, Int128? UnrealizedPnl, decimal? UnrealizedPnlPercent,
     int AvailableQuantity, bool ValuationUsesLastPrice);
 public sealed record TradingFill(long Hour, string Category, string Side, int Quantity, long Price,
-    long Total, long Cash, Int128? RealizedPnl, long? Fee = null);
+    long Total, long Cash, Int128? RealizedPnl, long? Fee = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LivingBatchInput[]? Batches = null);
 public sealed record TradingFillPage(TradingFill[] Trades, int? NextOffset);
 
 public sealed record TradingSnapshot(
     long Hour, TradingMarketSnapshot[] Markets, TradingPlayerSnapshot[] Players, TradingPortfolio[] Bots,
-    TradingOrderSnapshot[]? Orders = null, long LastOrderId = 0, bool BotStartingInventoryApplied = false);
+    TradingOrderSnapshot[]? Orders = null, long LastOrderId = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LivingSnapshot? Living = null);
 
 // Legacy mid and volume fields remain readable; new snapshots store the last price in MidFen.
 public sealed record TradingMarketSnapshot(
