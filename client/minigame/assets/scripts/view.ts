@@ -105,6 +105,17 @@ export function formatHourOfDay(hour: number): string {
   return `${String(hour).padStart(2, "0")}:00`;
 }
 
+export function formatWorldClock(hour: number, serverTime: number | undefined, now: number): string {
+  const elapsedMinutes = serverTime == null || now <= serverTime
+    ? 0
+    : Math.max(0, Math.floor((now - serverTime) / 1000));
+  const estimatedHour = hour + Math.floor(elapsedMinutes / 60);
+  const estimatedMinute = elapsedMinutes % 60;
+  const day = Math.floor(estimatedHour / 24) + 1;
+  const hourOfDay = estimatedHour % 24;
+  return `第 ${day} 天 ${String(hourOfDay).padStart(2, "0")}:${String(estimatedMinute).padStart(2, "0")}`;
+}
+
 export function estimateHolding(holding: Holding, market: Market | null): Holding {
   const quote = quoteFor(market, holding.category);
   if (!quote) return holding;
