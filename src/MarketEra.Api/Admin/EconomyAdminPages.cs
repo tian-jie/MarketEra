@@ -47,8 +47,7 @@ internal static class EconomyAdminPages
         var headers = string.Concat(model.Headers.Select(h => $"<th scope=\"col\">{Encode(h)}</th>"));
         var body = string.Concat(rows.Select(r => $"<tr>{string.Concat(r.Cells.Select(c => $"<td>{(c.Length == 0 ? "—" : Encode(c))}</td>"))}<td><a class=\"edit\" href=\"{Encode(Url(table, r.Key, r.Parent))}\" aria-label=\"{Encode($"编辑 {r.Parent} {r.Key}")}\">编辑</a>" +
             (table == "catalog" && rules.Recipes.Any(recipe => recipe.Item == r.Key)
-                ? $" · <a href=\"{Encode(Url("recipes", r.Key))}\">配置产量和工时</a>" : "") +
-            (table == "city-consumption" ? $" · <a href=\"{Encode(Url(table, r.Key, deleting: true))}\">删除</a>" : "") + "</td></tr>"));
+                ? $" · <a href=\"{Encode(Url("recipes", r.Key))}\">配置产量和工时</a>" : "") + "</td></tr>"));
         var add = table != "inputs" && model.AddLabel is { } label ? $"<a class=\"button\" href=\"{Encode(Url(table, adding: true))}\">{Encode(label)}</a>" : "";
         var content = table == "inputs" ? InputGroups(rules) : $"""
               <div class="scroll" tabindex="0" role="region" aria-label="{Encode(section.Title)}">
@@ -101,27 +100,9 @@ internal static class EconomyAdminPages
         return $"<section class=\"input-group\"><h3>{Encode(title)}</h3>{content}</section>";
     }));
 
-    internal static IResult ConfirmInputDeletion(AntiforgeryTokenSet tokens, LivingRules rules, string key, string? parent,
+    internal static IResult ConfirmInputDeletion(AntiforgeryTokenSet tokens, LivingRules rules, string key, string parent,
         string? error = null, int status = 200)
     {
-        if (parent is null)
-        {
-            _ = EconomyAdminTables.Editor("city-consumption", rules, key, null);
-            var consumed = rules.Catalog.Single(item => item.Id == key);
-            return AdminPage(tokens, $"""
-                {Navigation("city-consumption")}
-                <section class="card">
-                  <h2>确认删除城市消耗规则</h2>
-                  <p>删除居民对 {Encode(consumed.Name)}（{Encode(key)}）的消耗规则？</p>
-                  <p class="hint">删除后立即生效；已记录的消耗和税收不受影响。规则校验失败时不会删除。</p>
-                  {Message(error)}
-                  <form method="post" action="{Encode(Url("city-consumption", key, post: true, deleting: true))}">
-                    {Token(tokens)}
-                    <div class="actions"><button class="danger" type="submit">确认删除</button><a class="button secondary" href="{Encode(Url("city-consumption"))}">取消</a></div>
-                  </form>
-                </section>
-                """, status);
-        }
         _ = EconomyAdminTables.Editor("inputs", rules, key, parent);
         var product = rules.Catalog.Single(item => item.Id == parent);
         var ingredient = rules.Catalog.Single(item => item.Id == key);
@@ -190,42 +171,7 @@ internal static class EconomyAdminPages
     }
 
     private static string Navigation(string table) => "<nav aria-label=\"配置分类\"><ul class=\"tabs\">" +
-        string.Concat(EconomyAdminTables.Sections.Select(s => $"<li><a href=\"{Encode(Url(s.Id))}\"{(s.Id == table ? " aria-current=\"page\"" : "")}>{Encode(s.Title)}</a></li>")) +
-        $"<li><a href=\"/admin/city-records\"{(table == "city-records" ? " aria-current=\"page\"" : "")}>城市记录</a></li></ul></nav>";
-
-    internal static IResult CityRecords(AntiforgeryTokenSet tokens, CitySnapshot city)
-    {
-        var holdings = string.Concat(city.Portfolio.Holdings.Select(holding =>
-            $"<tr><td>{Encode(holding.Category)}</td><td>{holding.Quantity}</td></tr>"));
-        var days = string.Concat(city.Days.Reverse().Select(day =>
-        {
-            var items = string.Concat(day.Items.Select(item =>
-                $"<tr><td>{Encode(item.Item)}</td><td>{item.Demand}</td><td>{item.Consumed}</td><td>{item.Shortfall}</td>" +
-                $"<td>{item.StockAfter}</td><td>{(item.BuyOrderId is { } id ? $"{id} ×{item.BuyQuantity} @{item.BuyLimitPrice}" : "—")}</td></tr>"));
-            return $"""
-                <section class="input-group"><h3>游戏日 {day.Day} · 居民 {day.Residents} · 税收 {day.TaxFen} 分</h3>
-                  <div class="scroll" tabindex="0" role="region" aria-label="游戏日 {day.Day} 消耗记录">
-                    <table><thead><tr><th scope="col">商品</th><th scope="col">需求</th><th scope="col">实际消耗</th><th scope="col">缺口</th><th scope="col">消耗后库存</th><th scope="col">采购单</th></tr></thead><tbody>
-                    {(day.Items.Length == 0 ? "<tr><td colspan=\"6\">当日无消耗配置。</td></tr>" : items)}
-                    </tbody></table>
-                  </div>
-                </section>
-                """;
-        }));
-        return AdminPage(tokens, $"""
-            {Navigation("city-records")}
-            <section class="card">
-              <div class="section-top"><h2>城市记录 <span class="count badge">{city.Days.Length} 天</span></h2></div>
-              <p class="hint">虚拟城市的税收、每日消耗与采购记录；金币储备 {city.Portfolio.Cash} 分。</p>
-              <div class="scroll" tabindex="0" role="region" aria-label="城市库存">
-                <table><thead><tr><th scope="col">库存商品</th><th scope="col">数量</th></tr></thead><tbody>
-                {(city.Portfolio.Holdings.Length == 0 ? "<tr><td colspan=\"2\">库存为空。</td></tr>" : holdings)}
-                </tbody></table>
-              </div>
-            </section>
-            {(days.Length == 0 ? "<section class=\"card\"><p class=\"hint\">暂无每日记录。</p></section>" : days)}
-            """, 200);
-    }
+        string.Concat(EconomyAdminTables.Sections.Select(s => $"<li><a href=\"{Encode(Url(s.Id))}\"{(s.Id == table ? " aria-current=\"page\"" : "")}>{Encode(s.Title)}</a></li>")) + "</ul></nav>";
 
     private static IResult AdminPage(AntiforgeryTokenSet tokens, string body, int status) => Page("经济配置管理", body, status, $"""
         <form method="post" action="/admin/logout">{Token(tokens)}<button type="submit">退出登录</button></form>

@@ -50,20 +50,6 @@ internal static class LivingRuleRows
             e.HasKey(x => new { x.WorldId, x.Kind });
             e.HasOne<LivingHousingSettingsRow>().WithMany().HasForeignKey(x => x.WorldId);
         });
-        model.Entity<LivingCitySettingsRow>(e =>
-        {
-            e.ToTable("living_city_settings");
-            e.HasKey(x => x.WorldId);
-            e.Property(x => x.WorldId).ValueGeneratedNever();
-            e.HasOne<LivingSettingsRow>().WithOne().HasForeignKey<LivingCitySettingsRow>(x => x.WorldId);
-        });
-        model.Entity<LivingCityConsumptionRow>(e =>
-        {
-            e.ToTable("living_city_consumption");
-            e.HasKey(x => new { x.WorldId, x.Item });
-            e.HasOne<LivingCatalogRow>().WithMany().HasForeignKey(x => new { x.WorldId, x.Item })
-                .OnDelete(DeleteBehavior.Restrict);
-        });
     }
 
     internal static void Apply(WorldDbContext db, LivingRules? next, LivingRules? previous)
@@ -74,8 +60,6 @@ internal static class LivingRuleRows
         db.Sync(Inputs(next), Inputs(previous), row => (row.WorldId, row.Recipe, row.Item));
         db.Sync(HousingSettings(next?.Housing), HousingSettings(previous?.Housing), row => row.WorldId);
         db.Sync(Plans(next?.Housing), Plans(previous?.Housing), row => (row.WorldId, row.Kind));
-        db.Sync(CitySettings(next?.City), CitySettings(previous?.City), row => row.WorldId);
-        db.Sync(CityConsumption(next?.City), CityConsumption(previous?.City), row => (row.WorldId, row.Item));
     }
 
     internal static async Task<LivingRules?> ReadAsync(WorldDbContext db, int worldId)
@@ -94,21 +78,8 @@ internal static class LivingRuleRows
             recipes.Select(x => new LivingRecipe(x.Item, x.Quantity, x.Hours, x.Fee,
                 byRecipe[x.Item].Select(input => new LivingIngredient(input.Item, input.Quantity)).ToArray(),
                 x.Tool, x.MinimumSkill, x.SkillItem)).ToArray(),
-            settings.StatusPromotionDays, settings.StatusGraceDays,
-            await ReadHousingAsync(db, worldId),
-            await ReadCityAsync(db, worldId));
-    }
-
-    private static async Task<CityDemandConfig?> ReadCityAsync(WorldDbContext db, int worldId)
-    {
-        var settings = await db.Set<LivingCitySettingsRow>().AsNoTracking().SingleOrDefaultAsync(x => x.WorldId == worldId);
-        if (settings is null) return null;
-        var consumption = await db.Set<LivingCityConsumptionRow>().AsNoTracking().Where(x => x.WorldId == worldId)
-            .OrderBy(x => x.Position).ToArrayAsync();
-        return new(settings.TaxFenPerResidentDay, settings.ResidentsPerPlayer, settings.ActivePlayerWindowDays,
-            settings.ProcurementPremiumBps,
-            consumption.Select(x => new CityConsumptionRule(x.Item, Enum.Parse<CityDemandMode>(x.Mode), x.AmountPerResident,
-                x.IntervalDays, x.MinStockDays, x.MaxStockDays)).ToArray());
+            settings.MealBudget, settings.StatusPromotionDays, settings.StatusGraceDays,
+            await ReadHousingAsync(db, worldId), settings.MealEveryHours);
     }
 
     private static async Task<HousingConfig?> ReadHousingAsync(WorldDbContext db, int worldId)
@@ -129,7 +100,7 @@ internal static class LivingRuleRows
     }
 
     private static LivingSettingsRow[] Settings(LivingRules? rules) => rules is null ? [] :
-        [new(WorldId, rules.StatusPromotionDays, rules.StatusGraceDays)];
+        [new(WorldId, rules.MealBudget, rules.StatusPromotionDays, rules.StatusGraceDays, rules.MealEveryHours)];
 
     private static IEnumerable<LivingCatalogRow> Catalog(LivingRules? rules) => rules?.Catalog.Select((x, position) =>
         new LivingCatalogRow(WorldId, x.Id, position, x.Name, x.Kind, x.InitialPrice, x.DurabilityHours, x.Tier)) ?? [];
@@ -147,17 +118,9 @@ internal static class LivingRuleRows
     private static LivingHousingPlanRow[] Plans(HousingConfig? housing) => housing is null ? [] :
         [LivingHousingPlanRow.FromPlan(WorldId, HousingKind.Plain, housing.Plain),
             LivingHousingPlanRow.FromPlan(WorldId, HousingKind.Luxury, housing.Luxury)];
-
-    private static LivingCitySettingsRow[] CitySettings(CityDemandConfig? city) => city is null ? [] :
-        [new(WorldId, city.TaxFenPerResidentDay, city.ResidentsPerPlayer, city.ActivePlayerWindowDays,
-            city.ProcurementPremiumBps)];
-
-    private static IEnumerable<LivingCityConsumptionRow> CityConsumption(CityDemandConfig? city) =>
-        city?.Consumption?.Select((rule, position) => new LivingCityConsumptionRow(WorldId, rule.Item, position,
-            rule.Mode.ToString(), rule.AmountPerResident, rule.IntervalDays, rule.MinStockDays, rule.MaxStockDays)) ?? [];
 }
 
-internal sealed record LivingSettingsRow(int WorldId, int StatusPromotionDays, int StatusGraceDays);
+internal sealed record LivingSettingsRow(int WorldId, long MealBudget, int StatusPromotionDays, int StatusGraceDays, int MealEveryHours);
 internal sealed record LivingCatalogRow(int WorldId, string Item, int Position, string Name, LivingItemKind Kind,
     long InitialPrice, int DurabilityHours, int Tier);
 internal sealed record LivingRecipeRow(int WorldId, string Item, int Position, int Quantity, int Hours, long Fee,
@@ -165,10 +128,6 @@ internal sealed record LivingRecipeRow(int WorldId, string Item, int Position, i
 internal sealed record LivingRecipeInputRow(int WorldId, string Recipe, string Item, int Position, int Quantity);
 internal sealed record LivingHousingSettingsRow(int WorldId, int DaysPerMonth, int ThresholdBps,
     int MaterialMultiplierBps, int UpperDurationMultiplierBps, int ZeroDurabilityDurationBps);
-internal sealed record LivingCitySettingsRow(int WorldId, long TaxFenPerResidentDay, int ResidentsPerPlayer,
-    int ActivePlayerWindowDays, int ProcurementPremiumBps);
-internal sealed record LivingCityConsumptionRow(int WorldId, string Item, int Position, string Mode,
-    decimal AmountPerResident, int IntervalDays, int MinStockDays, int MaxStockDays);
 internal sealed record LivingHousingPlanRow(int WorldId, HousingKind Kind, int Wood, int Iron, int Cloth,
     int ConstructionDays, int DesignLifetimeDays, long BaselineCostFen)
 {

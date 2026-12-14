@@ -9,9 +9,8 @@ public sealed record LivingRecipe(string Item, int Quantity, int Hours, long Fee
     string? Tool = null, int MinimumSkill = 0, string? SkillItem = null);
 
 // Money is in fen; durations are game hours.
-public sealed record LivingRules(LivingItem[] Catalog, LivingRecipe[] Recipes,
-    int StatusPromotionDays = 3, int StatusGraceDays = 3, HousingConfig? Housing = null,
-    CityDemandConfig? City = null)
+public sealed record LivingRules(LivingItem[] Catalog, LivingRecipe[] Recipes, long MealBudget = 1_200,
+    int StatusPromotionDays = 3, int StatusGraceDays = 3, HousingConfig? Housing = null, int MealEveryHours = 24)
 {
     public const int DefaultLuxuryDurabilityHours = 3_250 * 24;
 
@@ -34,18 +33,16 @@ public sealed record LivingRules(LivingItem[] Catalog, LivingRecipe[] Recipes,
          new("fine-clothes", 1, 2, 10_000, [new("cloth", 5), new("iron", 1)], MinimumSkill: 1, SkillItem: "clothes"),
          new("jewelry", 1, 3, 4_000, [new("iron", 3), new("cloth", 1)], MinimumSkill: 1, SkillItem: "farm-tool"),
          new("decoration", 1, 2, 3_000, [new("wood", 3), new("cloth", 3)], MinimumSkill: 1, SkillItem: "clothes"),
-         new("fine-furnishing", 1, 4, 5_000, [new("wood", 8), new("iron", 2), new("cloth", 2)], MinimumSkill: 1, SkillItem: "farm-tool")])
-    {
-        City = CityDemandConfig.Default,
-    };
+         new("fine-furnishing", 1, 4, 5_000, [new("wood", 8), new("iron", 2), new("cloth", 2)], MinimumSkill: 1, SkillItem: "farm-tool")]);
 
     public void Validate() => Validate(allowLegacyBatchOutput: false);
 
     internal void Validate(bool allowLegacyBatchOutput)
     {
         static void Invalid(string message) => throw new TradingException("invalid_living_rules", message);
-        if (Catalog is null || Recipes is null || StatusPromotionDays <= 0 || StatusGraceDays <= 0)
+        if (Catalog is null || Recipes is null || MealBudget < 0 || StatusPromotionDays <= 0 || StatusGraceDays <= 0)
             Invalid("Catalog, recipes and valid living parameters are required.");
+        if (MealEveryHours is < 1 or > 168) Invalid("Meal interval must be between 1 and 168 game hours.");
         if (Housing is { } housing)
         {
             try { _ = new HousingRules(housing, _ => false); }
@@ -109,14 +106,6 @@ public sealed record LivingRules(LivingItem[] Catalog, LivingRecipe[] Recipes,
         foreach (var item in items.Values.Where(item => item.Kind == LivingItemKind.Luxury ||
                      originalItems.Any(original => original.Id == item.Id)))
             if (!outputs.Contains(item.Id)) Invalid($"Missing required recipe '{item.Id}'.");
-        if (City is { } city)
-        {
-            try { city.Validate(); }
-            catch (TradingException error) { Invalid(error.Message); }
-            foreach (var rule in city.Consumption!)
-                if (!items.TryGetValue(rule.Item, out var consumed) || consumed.Kind is LivingItemKind.Housing)
-                    Invalid($"City consumption must reference a known non-housing item '{rule.Item}'.");
-        }
 
         // Every recipe needs a path from ungated production, including a path to gain each skill.
         var reachable = new HashSet<string>(StringComparer.Ordinal);
@@ -136,11 +125,7 @@ public sealed record LivingRules(LivingItem[] Catalog, LivingRecipe[] Recipes,
     internal LivingRules Copy() => this with
     {
         Catalog = (LivingItem[])Catalog.Clone(),
-        Recipes = Recipes.Select(recipe => recipe with { Inputs = (LivingIngredient[])recipe.Inputs.Clone() }).ToArray(),
-        City = City is null ? null : City with
-        {
-            Consumption = City.Consumption?.Select(rule => rule).ToArray()
-        }
+        Recipes = Recipes.Select(recipe => recipe with { Inputs = (LivingIngredient[])recipe.Inputs.Clone() }).ToArray()
     };
 
     private static bool ValidId(string? id) => id is { Length: > 0 and <= 64 } &&

@@ -27,7 +27,7 @@ public sealed record TradingFill(long Hour, string Category, string Side, int Qu
 public sealed record TradingFillPage(TradingFill[] Trades, int? NextOffset);
 
 public sealed record TradingSnapshot(
-    long Hour, TradingMarketSnapshot[] Markets, TradingPlayerSnapshot[] Players,
+    long Hour, TradingMarketSnapshot[] Markets, TradingPlayerSnapshot[] Players, TradingPortfolio[] Bots,
     TradingOrderSnapshot[]? Orders = null, long LastOrderId = 0,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LivingSnapshot? Living = null);
 
@@ -38,6 +38,5 @@ public sealed record TradingMarketSnapshot(
     long? DayPreviousClose = null, TradingIntradayPoint[]? Intraday = null, TradingCandle[]? Candles = null,
     TradingTurnover? Turnover = null);
 
-public sealed record TradingPlayerSnapshot(Guid Id, TradingPortfolio Portfolio, TradingFill[]? Trades = null,
-    long LastActiveHour = 0);
-public sealed record TradingOrderSnapshot(TradingOrder Order, Guid? PlayerId, bool City, long FilledNotional);
+public sealed record TradingPlayerSnapshot(Guid Id, TradingPortfolio Portfolio, TradingFill[]? Trades = null);
+public sealed record TradingOrderSnapshot(TradingOrder Order, Guid? PlayerId, int? BotIndex, long FilledNotional);

@@ -2,10 +2,7 @@ namespace MarketEra.Economy.Trading;
 
 public sealed partial class TradingWorld
 {
-    // The city settles once per game day, right after the continuous session opens,
-    // so procurement can take existing asks at once and post the remainder as bids.
-    private const int CitySettlementHour = 7;
-    private const int CityDayRecordLimit = 365;
+    private const int BotRawInventoryLimit = 999;
 
     private void AdvanceLiving(Random random)
     {
@@ -16,28 +13,65 @@ public sealed partial class TradingWorld
             CompleteLivingJob(account);
             if (life.EquippedClothingId is { } id && !Wear(life, life.Assets[id], 1)) SetClothing(account, null);
         }
-        if (Hour % 24 == 0)
-            foreach (var account in LivingAccounts()) AssessLivingDay(account);
+        foreach (var bot in _bots) ActLivingBot(bot, random);
+        foreach (var account in LivingAccounts()) AdvanceMeal(account);
     }
 
     // Optional housing subsystem can attach its own hourly state and supply the daily tier and mood curve.
     partial void AdvanceHousingHour();
     partial void AssessHousing(Account account, ref int tier, ref int mood);
 
+    private static long NextContinuousHour(long hour)
+    {
+        var time = hour % 24;
+        return time switch
+        {
+            < ContinuousHour => checked(hour + ContinuousHour - time),
+            >= CloseHour => checked(hour + 24 - time + ContinuousHour),
+            _ => hour
+        };
+    }
+
+    private void AdvanceMeal(Account account)
+    {
+        var life = account.Living!;
+        if (life.Status.PendingMealHour is not null && (Phase == "continuous" || AvailableUnits(account, "ration") > 0))
+        {
+            AssessLivingDay(account);
+            return;
+        }
+        if (life.Status.NextMealHour > Hour) return;
+        var next = checked(Hour + _livingRules!.MealEveryHours);
+        // Keep only the current interval's meal. A closed market may defer it to the next opening,
+        // but never queue it for an opening at or after the following meal.
+        if (AvailableUnits(account, "ration") == 0 && Phase != "continuous" && NextContinuousHour(Hour) < next)
+        {
+            life.Status = life.Status with { NextMealHour = next, PendingMealHour = Hour };
+            return;
+        }
+        life.Status = life.Status with { NextMealHour = next };
+        AssessLivingDay(account);
+    }
+
     private void AssessLivingDay(Account account)
     {
         var life = account.Living!;
+        var bought = AvailableUnits(account, "ration") == 0 && TryBuyMeal(account);
+        var fed = AvailableUnits(account, "ration") > 0;
+        // A just-purchased unit was appended by Fill; older units may all be reserved for sale.
+        life.LastMealBatches = fed ? BatchInputs(UseUnits(account, "ration", 1, latest: bought)) : [];
         var status = life.Status;
-        var foodTier = life.BonusFoodTier;
+        var foodTier = fed ? Math.Max(1, life.BonusFoodTier) : life.BonusFoodTier;
         life.BonusFoodTier = 0;
-        var mood = Math.Clamp(status.Mood + (status.ClothingTier > 0 ? 2 : -5), 0, 100);
+        var mood = Math.Clamp(status.Mood + (fed ? 4 : -12) + (status.ClothingTier > 0 ? 2 : -5), 0, 100);
         var housingTier = 0;
         AssessHousing(account, ref housingTier, ref mood);
         status = DeriveStatus(status with
         {
             Mood = Math.Clamp(mood, 0, 100), FoodTier = foodTier, HousingTier = housingTier,
+            PendingMealHour = null, LastMealHour = Hour, LastMealSatisfied = fed
         });
-        var performance = status.ClothingTier > 0 && status.Mood >= 40 ? 1 : 0;
+        var performance = fed && status.ClothingTier > 0 && status.Mood >= 40 ? 1 : 0;
         if (performance == 1 && status.Mood >= 65 && status.Appearance >= 3) performance = 2;
         if (performance > 0) performance = Math.Min(3, performance + status.Esteem);
         var rules = _livingRules!;
@@ -56,6 +90,21 @@ public sealed partial class TradingWorld
         }
         else status = status with { PromotionDays = 0, GraceDaysRemaining = 0 };
         life.Status = status;
+    }
+
+    private bool TryBuyMeal(Account buyer)
+    {
+        if (Phase != "continuous") return false;
+        var market = GetMarket("ration");
+        // The automatic order is immediate-or-cancel and may not trade against its owner's own asks.
+        // Preserve the working asks and use normal price/time priority among other sellers.
+        var ask = market.Asks.FirstOrDefault(order => order.Owner != buyer);
+        if (ask is null || (Int128)ask.LimitPrice + Commission(ask.LimitPrice) > _livingRules!.MealBudget ||
+            Rejection(buyer, market, true, 1, ask.LimitPrice) is not null) return false;
+        var bid = new BookOrder(checked(++_lastOrderId), market, buyer, true, 1, ask.LimitPrice, Hour);
+        Reserve(bid);
+        Fill(bid, ask, ask.LimitPrice, FillKind.AggressiveBuy);
+        return true;
     }
 
     private void EatBonus(Account account, LivingItem food)
@@ -143,79 +192,82 @@ public sealed partial class TradingWorld
         return status with { Appearance = appearance, NeedLevel = need };
     }
 
-    // ---- Virtual city demand ----
-
-    private void AdvanceCity(Random random)
+    private void ActLivingBot(Account bot, Random random)
     {
-        if (_livingRules?.City is not { } config) return;
-        if (Hour % 24 != CitySettlementHour) return;
-        var day = Hour / 24;
-        var residents = checked(ActivePlayerCount() * config.ResidentsPerPlayer);
-        var tax = checked((long)residents * config.TaxFenPerResidentDay);
-        _city.Cash = checked(_city.Cash + tax);
-        var items = new List<CityItemDay>();
-        foreach (var rule in config.Consumption!)
+        foreach (var order in bot.Orders.Values.ToArray()) Cancel(order);
+        var life = bot.Living!;
+        var wealthy = bot.AvailableCash >= 15_000;
+        if (life.EquippedClothingId is null || (wealthy && life.Status.ClothingTier < 2 && AvailableUnits(bot, "fine-clothes") > 0))
         {
-            var demand = CityDemand(rule, residents, random);
-            var held = AvailableUnits(_city, rule.Item);
-            var consumed = Math.Min(demand, held);
-            if (consumed > 0) UseUnits(_city, rule.Item, consumed);
-            var (buyOrderId, buyQuantity, buyLimitPrice) = ProcureCity(rule, residents, config);
-            items.Add(new(rule.Item, demand, consumed, demand - consumed,
-                _city.Holdings.GetValueOrDefault(rule.Item).Quantity, buyOrderId, buyQuantity, buyLimitPrice));
+            var clothing = wealthy && AvailableUnits(bot, "fine-clothes") > 0 ? "fine-clothes" : "clothes";
+            if (AvailableUnits(bot, clothing) > 0) EquipClothing(bot, clothing, null);
         }
-        _cityDays = [.. _cityDays, new CityDayRecord(day, residents, tax, items.ToArray())];
-        if (_cityDays.Length > CityDayRecordLimit) _cityDays = _cityDays[^CityDayRecordLimit..];
-    }
-
-    private int ActivePlayerCount()
-    {
-        var window = _livingRules?.City?.ActivePlayerWindowDays ?? 7;
-        return _players.Values.Count(player => Hour - player.LastActiveHour <= checked((long)window * 24));
-    }
-
-    private static int CityDemand(CityConsumptionRule rule, int residents, Random random)
-    {
-        if (residents <= 0) return 0;
-        return rule.Mode switch
+        if (wealthy && life.BonusFoodTier == 0 && AvailableUnits(bot, "fine-ration") > 0 && random.Next(8) == 0)
+            EatBonus(bot, _livingItems["fine-ration"]);
+        if (wealthy && life.Status.Esteem == 0 && life.Status.ClothingTier > 0)
         {
-            CityDemandMode.Daily => (int)decimal.Round(residents * rule.AmountPerResident, 0, MidpointRounding.AwayFromZero),
-            CityDemandMode.Random => Enumerable.Range(0, residents).Count(_ => random.Next(rule.IntervalDays) == 0) *
-                (int)decimal.Round(rule.AmountPerResident, 0, MidpointRounding.AwayFromZero),
-            _ => 0
-        };
-    }
+            var luxury = bot.Holdings.Keys.FirstOrDefault(item => _livingItems[item].Kind == LivingItemKind.Luxury &&
+                AvailableUnits(bot, item) > 0);
+            if (luxury is not null) UseLuxury(bot, luxury);
+        }
 
-    private static double CityDailyExpectation(CityConsumptionRule rule, int residents) => rule.Mode switch
-    {
-        CityDemandMode.Daily => residents * (double)rule.AmountPerResident,
-        CityDemandMode.Random => residents * (double)rule.AmountPerResident / rule.IntervalDays,
-        _ => 0
-    };
+        if (life.Job is null)
+        {
+            LivingRecipe? chosen = null;
+            var best = double.NegativeInfinity;
+            foreach (var recipe in _livingRecipes.Values)
+            {
+                if (_livingItems[recipe.Item].Kind == LivingItemKind.Housing) continue;
+                var held = AvailableUnits(bot, recipe.Item);
+                var raw = _livingItems[recipe.Item].Kind == LivingItemKind.Raw;
+                if (held >= (raw ? BotRawInventoryLimit : recipe.Item == "ration" ? 8 : 3) ||
+                    JobRejection(bot, recipe, 1) is not null) continue;
+                var score = random.NextDouble() + (raw ? wealthy ? 0 : 0.8 : wealthy ? 0.75 : 0) - held * 0.025;
+                if (recipe.Item == "ration" && held <= 1) score += 0.55;
+                else if (recipe.Item == "farm-tool" && FindTool(life, "farm-tool", 1) is null && held == 0) score += 0.45;
+                else if (recipe.Item == "clothes" && life.EquippedClothingId is null) score += 0.35;
+                if (score > best) (best, chosen) = (score, recipe);
+            }
+            if (chosen is not null) StartLivingJob(bot, chosen, 1);
+        }
 
-    // Procurement scales with urgency: near the stock floor the city buys the full
-    // gap at a premium, near the ceiling both quantity and price fade toward zero.
-    private (long? OrderId, int Quantity, long LimitPrice) ProcureCity(CityConsumptionRule rule, int residents,
-        CityDemandConfig config)
-    {
-        var expected = CityDailyExpectation(rule, residents);
-        if (expected <= 0) return (null, 0, 0);
-        var market = GetMarket(rule.Item);
-        var stock = _city.Holdings.GetValueOrDefault(rule.Item).Quantity;
-        var cover = stock / expected;
-        if (cover >= rule.MaxStockDays) return (null, 0, 0);
-        var urgency = Math.Clamp((rule.MaxStockDays - cover) / (rule.MaxStockDays - rule.MinStockDays), 0, 1);
-        var gap = rule.MaxStockDays * expected - stock;
-        var quantity = Math.Max(1, (int)Math.Round(gap * urgency));
-        var premium = config.ProcurementPremiumBps / 10_000.0;
-        var price = (long)Math.Round(market.Price * (1 + urgency * premium));
-        price = Math.Clamp(price, market.LowerLimit, market.UpperLimit);
-        if (price < 1) price = 1;
-        var affordable = (int)Math.Max(0, Math.Min(quantity, (_city.AvailableCash - 50) / price));
-        while (affordable > 0 && Rejection(_city, market, true, affordable, price) is not null)
-            affordable = affordable * 9 / 10;
-        if (affordable <= 0) return (null, 0, price);
-        var order = Submit(_city, market, true, affordable, price);
-        return (order.Id, affordable, price);
+        if (Phase == "closed") return;
+        if (wealthy && random.Next(3) == 0)
+        {
+            var wanted = random.Next(10) switch
+            {
+                0 => life.EquippedClothingId is null ? "clothes" : null,
+                1 => life.Status.ClothingTier < 2 ? "fine-clothes" : null,
+                2 => "fine-ration",
+                3 => FindTool(life, "farm-tool", 1) is null ? "farm-tool" : null,
+                4 => "ration",
+                _ => _markets[random.Next(_markets.Length)].Category
+            };
+            if (wanted is not null && _livingItems[wanted].Kind != LivingItemKind.Housing &&
+                AvailableUnits(bot, wanted) < (_livingItems[wanted].Kind == LivingItemKind.Raw ? 5 : 1))
+            {
+                var market = GetMarket(wanted);
+                var price = market.Asks.Min?.LimitPrice ?? market.Price;
+                var quantity = _livingItems[wanted].Kind == LivingItemKind.Raw ? 2 : 1;
+                if (Rejection(bot, market, true, quantity, price) is null) Submit(bot, market, true, quantity, price);
+                return;
+            }
+        }
+        var start = random.Next(_markets.Length);
+        for (var i = 0; i < _markets.Length; i++)
+        {
+            var market = _markets[(start + i) % _markets.Length];
+            if (_livingItems[market.Category].Kind == LivingItemKind.Housing) continue;
+            var retained = market.Category == "ration" ? 1 : wealthy && _livingItems[market.Category].Kind == LivingItemKind.Raw ? 4 : 0;
+            var quantity = Math.Min(4, AvailableUnits(bot, market.Category) - retained);
+            if (quantity <= 0) continue;
+            var price = (long)Int128.Clamp((Int128)market.Price + random.NextInt64(-market.Price / 50, market.Price / 50 + 1),
+                market.LowerLimit, market.UpperLimit);
+            if (Rejection(bot, market, false, quantity, price) is null)
+            {
+                Submit(bot, market, false, quantity, price);
+                return;
+            }
+        }
     }
 }

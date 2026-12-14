@@ -88,7 +88,6 @@ public static class EconomyAdminExtensions
         admin.MapPost("/login", LoginAsync).AllowAnonymous();
         admin.MapGet("/style.css", () => Results.Content(EconomyAdminPages.Style, "text/css; charset=utf-8")).AllowAnonymous();
         admin.MapGet("", ShowEconomyAsync);
-        admin.MapGet("/city-records", ShowCityRecordsAsync);
         admin.MapPost("/economy", SaveEconomyAsync);
         admin.MapPost("/logout", LogoutAsync);
         app.MapFallback("/admin/{**path}", static context =>
@@ -136,12 +135,6 @@ public static class EconomyAdminExtensions
         catch (TradingException) { return Results.NotFound(); }
     }
 
-    private static async Task<IResult> ShowCityRecordsAsync(HttpContext context, IAntiforgery antiforgery, TradingHost host)
-    {
-        var tokens = antiforgery.GetAndStoreTokens(context);
-        return EconomyAdminPages.CityRecords(tokens, await host.GetCityStateAsync());
-    }
-
     private static async Task<IResult> SaveEconomyAsync(HttpContext context, IAntiforgery antiforgery, TradingHost host)
     {
         var form = await ReadProtectedFormAsync(context, antiforgery);
@@ -151,7 +144,7 @@ public static class EconomyAdminExtensions
         try
         {
             await host.UpdateLivingRulesAsync(rules => deleting
-                ? EconomyAdminTables.RemoveRow(table, rules, key!, parent!)
+                ? EconomyAdminTables.RemoveInput(rules, key!, parent!)
                 : EconomyAdminTables.Apply(table, key, parent, form, rules));
         }
         catch (TradingException exception)
@@ -178,9 +171,7 @@ public static class EconomyAdminExtensions
         var selected = table;
         return EconomyAdminTables.Sections.Any(s => s.Id == selected) && query["table"].Count <= 1 &&
             query["key"].Count <= 1 && query["parent"].Count <= 1 && query["new"].Count <= 1 && query["delete"].Count <= 1 &&
-            (!adding || key is null) && (!deleting ||
-                (table is "inputs" or "city-consumption") && !adding && key is not null &&
-                (table == "city-consumption" || parent is not null)) &&
+            (!adding || key is null) && (!deleting || table == "inputs" && !adding && key is not null && parent is not null) &&
             (table == "inputs" ? key is null ? adding || parent is null : parent is not null : parent is null);
     }
 

@@ -70,20 +70,6 @@ internal sealed class PostgresSchema(string schema, string connectionString, Ser
         return Assert.IsType<bool>(await command.ExecuteScalarAsync());
     }
 
-    public async Task<bool> ColumnExistsAsync(string table, string column)
-    {
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand("""
-            SELECT EXISTS (SELECT 1 FROM information_schema.columns
-                WHERE table_schema = current_schema() AND lower(table_name) = lower(@table)
-                    AND lower(column_name) = lower(@column))
-            """, connection);
-        command.Parameters.AddWithValue("table", table);
-        command.Parameters.AddWithValue("column", column);
-        return Assert.IsType<bool>(await command.ExecuteScalarAsync());
-    }
-
     public async ValueTask DisposeAsync()
     {
         try

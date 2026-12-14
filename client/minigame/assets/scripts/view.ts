@@ -6,12 +6,7 @@ const categoryNames = new Map<string, string>([
 ]);
 export const categoryName = (category: Category) => categoryNames.get(category) ?? category;
 export function marketCategories(market: Market | null): Category[] {
-  // Array spread of a Set compiles to concat under the Creator bundler and yields [Set].
-  const seen: string[] = [];
-  const add = (category: Category) => { if (!seen.includes(category)) seen.push(category); };
-  categories.forEach(add);
-  market?.quotes.forEach(({ category }) => add(category));
-  return seen;
+  return [...new Set([...categories, ...(market?.quotes.map(({ category }) => category) ?? [])])];
 }
 export const sideName: Record<Side, string> = { buy: "买入", sell: "卖出" };
 export const phaseName: Record<Phase, string> = { closed: "休市", auction: "集合竞价", continuous: "连续交易" };
@@ -19,60 +14,23 @@ export const orderStatusName: Record<OrderStatus, string> = {
   open: "待成交", partial: "部分成交", filled: "已成交", cancelled: "已撤单", queued: "排队中",
 };
 
-export type ThemeName = "orange" | "tech";
-export type ThemePalette = {
-  name: string;
-  pageBg: string; panelBg: string; panelAlt: string;
-  ink: string; muted: string; accent: string; onAccent: string; bright: string; balance: string;
-  header: string; headerSoft: string; line: string; track: string; tile: string;
-  workActive: string; green: string; positive: string; warning: string; warningBg: string;
-  inputBorder: string; heroFrom: string; heroMid: string; heroTo: string;
-  candleUp: string; auction: string;
-};
-export const themes: Record<ThemeName, ThemePalette> = {
-  orange: {
-    name: "橘红经典",
-    pageBg: "#fff4e9", panelBg: "#fffdf9", panelAlt: "#ffffff",
-    ink: "#382820", muted: "#947c6d", accent: "#9d2e16", onAccent: "#fff8f2", bright: "#ffffff", balance: "#681f16",
-    header: "#681f16", headerSoft: "#f2d6c5", line: "#f0dfd2", track: "#f1e7de", tile: "#fae7d9",
-    workActive: "#b34d2c", green: "#557c58", positive: "#276342", warning: "#921e24", warningBg: "#921e24",
-    inputBorder: "#9c604b", heroFrom: "#f8d9c5", heroMid: "#ffe6d6", heroTo: "#f6d4bd",
-    candleUp: "#a62b26", auction: "#79746f",
-  },
-  tech: {
-    name: "深蓝科技",
-    pageBg: "#0b1424", panelBg: "#121e33", panelAlt: "#16223a",
-    ink: "#dce8f7", muted: "#7c8fb0", accent: "#38bdf8", onAccent: "#052036", bright: "#eaf6ff", balance: "#7dd3fc",
-    header: "#0e1c31", headerSoft: "#7fa8d8", line: "#223252", track: "#1a2942", tile: "#1a2a44",
-    workActive: "#22d3ee", green: "#34d399", positive: "#34d399", warning: "#f87171", warningBg: "#57222a",
-    inputBorder: "#2c4066", heroFrom: "#142844", heroMid: "#1d3a63", heroTo: "#122743",
-    candleUp: "#f87171", auction: "#64748b",
-  },
-};
-export const isThemeName = (value: unknown): value is ThemeName => value === "orange" || value === "tech";
-export const nextTheme = (current: ThemeName): ThemeName => current === "orange" ? "tech" : "orange";
-
 type EntryPage = "home" | "market";
 
 export class GameNavigation {
   private current: EntryPage | "portfolio" | "portfolioSale" | "orders" | "commodity" | "depth" | "living" = "home";
   private portfolioOrigin: EntryPage = "home";
   private livingOrigin: EntryPage = "home";
-  private ordersOrigin: EntryPage = "market";
 
   get page() { return this.current; }
   get backPage(): EntryPage | "commodity" | "portfolio" {
     if (this.current === "depth") return "commodity";
     if (this.current === "portfolioSale") return "portfolio";
-    if (this.current === "orders") return this.ordersOrigin;
-    if (this.current === "commodity") return "market";
+    if (this.current === "orders" || this.current === "commodity") return "market";
     if (this.current === "living") return this.livingOrigin;
     return this.current === "portfolio" ? this.portfolioOrigin : "home";
   }
 
   openMarket() { this.current = "market"; }
-
-  goHome() { this.current = "home"; }
 
   openLiving(signedIn: boolean) {
     if (!signedIn || (this.current !== "home" && this.current !== "market")) return false;
@@ -107,8 +65,7 @@ export class GameNavigation {
   }
 
   openOrders(signedIn: boolean) {
-    if (!signedIn || (this.current !== "home" && this.current !== "market")) return false;
-    this.ordersOrigin = this.current;
+    if (!signedIn || this.current !== "market") return false;
     this.current = "orders";
     return true;
   }
@@ -118,8 +75,8 @@ export class GameNavigation {
   syncAccount(signedIn: boolean) {
     if (signedIn) return;
     if (this.current === "living") this.current = this.livingOrigin;
-    if (this.current === "portfolio" || this.current === "portfolioSale") this.current = "home";
-    if (this.current === "orders") this.current = this.ordersOrigin;
+        if (this.current === "portfolio" || this.current === "portfolioSale") this.current = "home";
+    if (this.current === "orders") this.current = "market";
   }
 }
 
@@ -146,16 +103,6 @@ export function formatGameHour(hour: number): string {
 
 export function formatHourOfDay(hour: number): string {
   return `${String(hour).padStart(2, "0")}:00`;
-}
-
-// One real second advances one game minute; the clock ticks between market snapshots.
-export function formatWorldClock(hour: number, serverTime: number | undefined, now: number): string {
-  const elapsed = serverTime !== undefined && Number.isSafeInteger(serverTime) && Number.isFinite(now)
-    ? Math.max(0, Math.floor((now - serverTime) / 1000)) : 0;
-  const total = hour * 60 + elapsed;
-  const day = Math.floor(total / 1440) + 1;
-  const minuteOfDay = total % 1440;
-  return `第 ${day} 天 ${String(Math.floor(minuteOfDay / 60)).padStart(2, "0")}:${String(minuteOfDay % 60).padStart(2, "0")}`;
 }
 
 export function estimateHolding(holding: Holding, market: Market | null): Holding {

@@ -7,22 +7,20 @@ namespace MarketEra.Api.Tests;
 public sealed class LivingWorldResetTests
 {
     [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("false")]
-    [InlineData("delete-marketera-data")]
-    [InlineData("DELETE-MARKETERA-DATA ")]
-    [InlineData("DELETE-MARKETERA-DAT")]
-    public async Task RefusesResetWithoutTheExactConfirmation(string? confirmation)
+    [InlineData(null, "DELETE-MARKETERA-DATA")]
+    [InlineData("false", "DELETE-MARKETERA-DATA")]
+    [InlineData("true", null)]
+    [InlineData("true", "delete-marketera-data")]
+    [InlineData("true", "DELETE-MARKETERA-DATA ")]
+    public async Task RefusesResetUnlessBothGuardsPass(string? enabled, string? confirmation)
     {
         using var services = new ServiceCollection().BuildServiceProvider();
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
+            ["Living:Enabled"] = enabled,
             ["Living:ResetConfirmation"] = confirmation,
         }).Build();
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => LivingWorldReset.RunAsync(services, configuration));
-        Assert.Contains("Living:ResetConfirmation", error.Message);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => LivingWorldReset.RunAsync(services, configuration));
     }
 }
