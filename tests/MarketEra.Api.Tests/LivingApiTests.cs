@@ -14,7 +14,7 @@ public sealed class LivingApiTests
     public async Task ManufacturingCanBeQueuedAndTheCurrentManufacturingJobCanBeAppended()
     {
         await using var environment = await TradingApiTestEnvironment.CreateAsync();
-        await using var factory = environment.CreateFactory(useApplicationDefaults: true);
+        await using var factory = environment.CreateFactory();
         using var client = factory.CreateClient();
         await SignIn(client, "/accounts");
         var host = factory.Services.GetRequiredService<TradingHost>();
@@ -44,7 +44,7 @@ public sealed class LivingApiTests
     public async Task LivingTimingCountsDownTheEntireCurrentSubmittedTask()
     {
         await using var environment = await TradingApiTestEnvironment.CreateAsync();
-        await using var factory = environment.CreateFactory(useApplicationDefaults: true);
+        await using var factory = environment.CreateFactory();
         using var client = factory.CreateClient();
         await SignIn(client, "/accounts");
         var host = factory.Services.GetRequiredService<TradingHost>();
@@ -72,7 +72,7 @@ public sealed class LivingApiTests
     public async Task FreshWorldProductionAndHousingPersistThroughRestart()
     {
         await using var environment = await TradingApiTestEnvironment.CreateAsync();
-        await using (var factory = environment.CreateFactory(useApplicationDefaults: true))
+        await using (var factory = environment.CreateFactory())
         using (var client = factory.CreateClient())
         {
             Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/living")).StatusCode);
@@ -92,7 +92,7 @@ public sealed class LivingApiTests
             var queued = await Act(client, new { action = "produce", item = "wood", quantity = 2 });
             Assert.Equal(2, Assert.Single(queued.WorkQueue!).RemainingBatches);
         }
-        await using (var factory = environment.CreateFactory(useApplicationDefaults: true))
+        await using (var factory = environment.CreateFactory())
         using (var client = factory.CreateClient())
         {
             await SignIn(client, "/sessions");
@@ -114,21 +114,6 @@ public sealed class LivingApiTests
             Assert.Equal(12, completed.Inventory.Single(line => line.Item == "wood").AvailableQuantity);
         }
     }
-
-    [PostgresFact]
-    public async Task EnablingLivingDoesNotSilentlyReplaceAnExistingWorld()
-    {
-        await using var environment = await TradingApiTestEnvironment.CreateAsync();
-        await using (var legacy = environment.CreateFactory())
-        using (var client = legacy.CreateClient())
-            await SignIn(client, "/accounts");
-        var oldSnapshot = await environment.DumpWorldAsync();
-        await using var living = environment.CreateFactory(useApplicationDefaults: true);
-        var error = Record.Exception(() => living.CreateClient());
-        Assert.Contains("explicit living-world reset", error?.ToString());
-        Assert.Equal(oldSnapshot, await environment.DumpWorldAsync());
-    }
-
 
     private static async Task SignIn(HttpClient client, string path)
     {

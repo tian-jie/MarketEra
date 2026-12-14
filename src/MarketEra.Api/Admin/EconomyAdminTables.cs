@@ -7,11 +7,13 @@ internal static class EconomyAdminTables
 {
     internal static readonly (string Id, string Title, string Description)[] Sections =
     [
-        ("settings", "生活参数", "管理用餐预算、频率及身份状态周期。"),
+        ("settings", "生活参数", "管理身份状态晋升与宽限周期。"),
         ("catalog", "商品目录", "新增商品或修改名称、初始参考价和耐久。参考价不改变已有行情。"),
         ("recipes", "生产配方", "管理产出数量、工时、费用，以及工具与技能要求。"),
         ("inputs", "配方耗材", "按产出商品查看并管理配方中的耗材及用量。"),
         ("housing", "住房", "管理每月游戏天数；住房商品、配方、耐久和造价在商品目录与生产配方中配置。"),
+        ("city", "城市需求", "管理虚拟城市的居民税收、人口倍数和采购溢价。"),
+        ("city-consumption", "城市消耗", "管理居民每天消耗的商品、数量与城市库存天数。"),
     ];
 
     internal sealed record Row(string Key, string[] Cells, string? Parent = null);
@@ -21,8 +23,8 @@ internal static class EconomyAdminTables
 
     internal static Table Describe(string table, LivingRules rules) => table switch
     {
-        "settings" => new(["用餐预算（分）", "用餐间隔（小时）", "晋升周期（天）", "宽限期（天）"],
-            [new("settings", Cells(rules.MealBudget, rules.MealEveryHours, rules.StatusPromotionDays, rules.StatusGraceDays))]),
+        "settings" => new(["晋升周期（天）", "宽限期（天）"],
+            [new("settings", Cells(rules.StatusPromotionDays, rules.StatusGraceDays))]),
         "catalog" => new(["商品 ID", "名称", "类别", "初始参考价（分）", "耐久（小时）", "等级"],
             rules.Catalog.Select(x => new Row(x.Id, Cells(x.Id, x.Name, KindLabel(x.Kind), x.InitialPrice, x.DurabilityHours, x.Tier))), "新增商品"),
         "recipes" => new(["产出商品", "产量", "工时", "费用（分）", "工具", "最低技能", "技能来源"],
@@ -33,6 +35,17 @@ internal static class EconomyAdminTables
         "housing" => new(["每月（天）"],
             rules.Housing is { } h ? [new("housing", Cells(h.DaysPerMonth))] : [],
             rules.Housing is null ? "启用住房" : null),
+        "city" => new(["每居民每日税（分）", "每玩家居民数", "活跃窗口（现实天）", "采购溢价上限（基点）"],
+            [new("city", Cells(
+                (rules.City ?? CityDemandConfig.Default).TaxFenPerResidentDay,
+                (rules.City ?? CityDemandConfig.Default).ResidentsPerPlayer,
+                (rules.City ?? CityDemandConfig.Default).ActivePlayerWindowDays,
+                (rules.City ?? CityDemandConfig.Default).ProcurementPremiumBps))]),
+        "city-consumption" => new(["商品", "模式", "每人数额", "随机间隔（天）", "库存下限（天）", "库存上限（天）"],
+            rules.City?.Consumption is { } consumption
+                ? consumption.Select(x => new Row(x.Item, Cells(x.Item, x.Mode == CityDemandMode.Daily ? "每日" : "随机",
+                    x.AmountPerResident, x.IntervalDays, x.MinStockDays, x.MaxStockDays)))
+                : [], "新增消耗规则"),
         _ => throw Invalid("未知的配置表。"),
     };
 
@@ -54,8 +67,7 @@ internal static class EconomyAdminTables
         ];
         switch (table)
         {
-            case "settings": return [Number("mealBudget", "用餐预算（分）", rules.MealBudget), Number("mealEveryHours", "用餐间隔（游戏小时）", rules.MealEveryHours),
-                Number("promotion", "晋升周期（游戏天）", rules.StatusPromotionDays), Number("grace", "宽限期（游戏天）", rules.StatusGraceDays)];
+            case "settings": return [Number("promotion", "晋升周期（游戏天）", rules.StatusPromotionDays), Number("grace", "宽限期（游戏天）", rules.StatusGraceDays)];
             case "catalog":
                 var item = rules.Catalog.FirstOrDefault(i => i.Id == key);
                 return [new("item", "商品 ID（小写字母开头，可包含数字和连字符）", key ?? "", Locked: !adding), new("name", "商品名称", item?.Name ?? ""),
@@ -78,12 +90,36 @@ internal static class EconomyAdminTables
             case "housing":
                 var h = rules.Housing ?? HousingConfig.Defaults(32_500, 325_000);
                 return [Number("month", "每月（游戏天）", h.DaysPerMonth)];
+            case "city":
+                var city = rules.City ?? CityDemandConfig.Default;
+                return [Number("tax", "每居民每日税（分）", city.TaxFenPerResidentDay),
+                    Number("residents", "每玩家居民数", city.ResidentsPerPlayer),
+                    Number("window", "活跃玩家窗口（现实天）", city.ActivePlayerWindowDays),
+                    Number("premium", "采购溢价上限（基点，10000 = 100%）", city.ProcurementPremiumBps)];
+            case "city-consumption":
+                var rule = rules.City?.Consumption?.FirstOrDefault(r => r.Item == key);
+                return [adding ? Choice("item", "商品", null, catalog) : new("item", "商品", key!, Locked: true),
+                    Choice("mode", "消耗模式", rule?.Mode.ToString() ?? nameof(CityDemandMode.Daily),
+                        [(nameof(CityDemandMode.Daily), "每日固定"), (nameof(CityDemandMode.Random), "随机概率")]),
+                    Number("amount", "每居民每次数额", (long)(rule?.AmountPerResident ?? 1)),
+                    Number("interval", "随机间隔（天，随机模式下平均每隔几天一次）", rule?.IntervalDays ?? 30),
+                    Number("minDays", "库存下限（天）", rule?.MinStockDays ?? 10),
+                    Number("maxDays", "库存上限（天）", rule?.MaxStockDays ?? 30)];
             default: throw Invalid("未知的配置表。");
         }
     }
 
-    internal static LivingRules RemoveInput(LivingRules rules, string key, string parent)
+    internal static LivingRules RemoveRow(string table, LivingRules rules, string key, string? parent)
     {
+        if (table == "city-consumption")
+        {
+            _ = Editor("city-consumption", rules, key, null);
+            var city = rules.City ?? CityDemandConfig.Default;
+            return rules with { City = city with
+            {
+                Consumption = (city.Consumption ?? []).Where(rule => rule.Item != key).ToArray(),
+            } };
+        }
         _ = Editor("inputs", rules, key, parent);
         return rules with { Recipes = rules.Recipes.Select(recipe => recipe.Item == parent
             ? recipe with { Inputs = recipe.Inputs.Where(input => input.Item != key).ToArray() } : recipe).ToArray() };
@@ -116,8 +152,7 @@ internal static class EconomyAdminTables
         LivingIngredient[] FirstInput() => Get("ingredient") is { } item ? [new(item, Int("inputQuantity"))] : [];
         switch (table)
         {
-            case "settings": return rules with { MealBudget = Long("mealBudget"), MealEveryHours = Int("mealEveryHours"),
-                StatusPromotionDays = Int("promotion"), StatusGraceDays = Int("grace") };
+            case "settings": return rules with { StatusPromotionDays = Int("promotion"), StatusGraceDays = Int("grace") };
             case "catalog":
                 var kind = Enum.Parse<LivingItemKind>(Get("kind")!);
                 var durability = Int("durability");
@@ -142,6 +177,24 @@ internal static class EconomyAdminTables
                 return rules with { Housing = (rules.Housing ?? HousingConfig.Defaults(32_500, 325_000)) with
                 {
                     DaysPerMonth = Int("month"),
+                } };
+            case "city":
+                return rules with { City = (rules.City ?? CityDemandConfig.Default) with
+                {
+                    TaxFenPerResidentDay = Long("tax"),
+                    ResidentsPerPlayer = Int("residents"),
+                    ActivePlayerWindowDays = Int("window"),
+                    ProcurementPremiumBps = Int("premium"),
+                } };
+            case "city-consumption":
+                var consumed = Get("item")!;
+                var mode = Enum.Parse<CityDemandMode>(Get("mode")!);
+                var demand = new CityConsumptionRule(consumed, mode, Int("amount"), Int("interval"), Int("minDays"), Int("maxDays"));
+                var consumption = rules.City?.Consumption ?? CityDemandConfig.Default.Consumption!;
+                return rules with { City = (rules.City ?? CityDemandConfig.Default) with
+                {
+                    Consumption = adding ? [.. consumption, demand]
+                        : consumption.Select(r => r.Item == key ? demand : r).ToArray(),
                 } };
             default: throw Invalid("未知的配置表。");
         }

@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-MarketEra 是一款商品交易游戏，由服务端运行主市场，使用面向微信小游戏的 Cocos Creator 竖屏客户端。[用户需求](docs/user-rq.md)是唯一需求来源。旧版店铺经营规格见[历史文档](docs/README.md#历史文档)。
+MarketEra 是一款商品交易游戏，由服务端运行主市场。活跃客户端是 [`client/webui`](client/webui/README.md) 的 Vue 3 + TDesign 网页；Cocos 2d 开发暂停（决策 [0006](docs/decisions/0006-web-client.md)）。[用户需求](docs/user-rq.md)是唯一需求来源。旧版店铺经营规格见[历史文档](docs/README.md#历史文档)。
 
 ## 项目功能
 
@@ -10,9 +10,9 @@ MarketEra 是一款商品交易游戏，由服务端运行主市场，使用面�
 - 使用用户名和密码创建账号或登录，登录后可交易并查看余额和持仓。真人新账号默认有 `1000000` 分（10,000 金币）。
 - 在主市场提交限价单、撤销未成交余量，查看可用资金、可卖数量和成交记录。订单按价格、时间优先撮合，成交收取佣金；不直接与 NPC 交易。
 - 服务端自动推进时间。游戏时间 07:00 完成开盘集合竞价，随后连续交易至 22:00，闭市后可预约次日订单。API 中的价格和余额以整数分（fen）表示。
-- 新版实物经济默认开启，支持生产制造、一日一餐、住房、100 个经营机器人及受保护的蓝色 `/admin` 参数面板，可逐条编辑配置并新增商品和配方；配方耗材按商品分组，可按现有规则新增、修改或确认删除。PostgreSQL 使用关系表保存配置。新版从空存储开始，见[部署与一次性清档](docs/living.md)；只有显式设置 `Living__Enabled=false` 才使用旧三商品、10,000 个随机交易机器人的兼容模式。
+- 实物经济是唯一模式，支持生产制造、住房、承担居民需求的虚拟城市（税收驱动的市场采购）及受保护的蓝色 `/admin` 参数面板，可逐条编辑配置、新增商品和配方、管理城市消耗规则；配方耗材按商品分组，可按现有规则新增、修改或确认删除。PostgreSQL 使用关系表保存配置。新世界从空存储开始，见[部署与一次性清档](docs/living.md)。没有随机机器人，也不再保留旧交易模式。
 - 后台「商品目录」和「配方耗材」提供「配置产量和工时」入口，可调整采集与制造每批的数量和游戏小时；住房每批一套，其他商品最多 100 件，已开工批次不回算。住房可按原配方维修（耐久须低于 50%），奢侈品从产出开始折旧，可停止使用后出售。
-- 在「经营」中可设置批数并顺序追加采集、制造任务，包括住房及当前正在进行的工作；当前工作按秒显示本次提交任务全部剩余批次的预计真实剩余时间，不包含之后排队的其他任务，完成以服务端结算为准。最多等待 100 批（不含正在执行的一批），每批分别完成，无法开工的任务会跳过并显示原因。更新后需重启 API 并刷新 Creator 预览，操作说明见[客户端指南](client/minigame/README.md#经营--production-and-living)。
+- 在「经营」中可设置批数并顺序追加采集、制造任务，包括住房及当前正在进行的工作；当前工作按秒显示本次提交任务全部剩余批次的预计真实剩余时间，不包含之后排队的其他任务，完成以服务端结算为准。最多等待 100 批（不含正在执行的一批），每批分别完成，无法开工的任务会跳过并显示原因。更新后需重启 API，操作说明见[网页客户端指南](client/webui/README.md)（活跃）与暂停的 [Cocos 客户端指南](client/minigame/README.md#经营--production-and-living)。
 
 ## 目录结构
 
@@ -20,7 +20,8 @@ MarketEra 是一款商品交易游戏，由服务端运行主市场，使用面�
 src/MarketEra.Economy/       交易规则与旧版经济模拟
 src/MarketEra.Api/           ASP.NET Core HTTP API 与世界时钟任务
 src/MarketEra.Sim/           旧版命令行场景模拟器
-client/minigame/             Cocos Creator 脚本和 Node.js 测试
+client/webui/             Vue 3 + TDesign 网页客户端（活跃）和 vitest 测试
+client/minigame/             Cocos Creator 脚本和 Node.js 测试（暂停）
 scenarios/                   旧版模拟场景与参数
 tests/                       .NET 经济与 API 测试
 docs/                        产品、架构、经济和合规文档
@@ -30,8 +31,8 @@ MarketEra.sln                .NET 解决方案
 ## 环境要求
 
 - **.NET 10 SDK**：运行 API、模拟器和后端测试。
-- **Cocos Creator 3.x**：运行游戏客户端。
-- **Node.js 22.18.0 或更高版本**：运行客户端脚本测试。
+- **Node.js 22.18.0 或更高版本**：运行 `client/webui`（活跃网页客户端，Vue 3 + TDesign）与暂停的 Cocos 客户端脚本测试（`client/minigame`）。
+- **Cocos Creator 3.x**：仅在需要重新生成暂停的 Cocos Web 产物时使用；webui 开发不需要。
 - **PostgreSQL**：默认使用 `192.168.31.250:5432` 上的关系表保存交易世界。
 - 微信构建还需要微信开发者工具、小游戏 AppID 和已配置的 HTTPS API 合法域名。
 
@@ -177,23 +178,24 @@ rsync -rc --exclude='*.meta' client/minigame/assets/scripts/ /path/to/creator-pr
 <creator-project>/assets/scripts/
 ├── PlayScreen.ts       界面入口组件，运行时创建 UI
 ├── api.ts              通过 fetch 或 wx.request 发起 API 请求
+├── living.ts           经营视图模型与卡片构建
 ├── market-screen.ts    会话、行情、持仓和交易状态
 ├── market-stream.ts    浏览器和微信 WebSocket 连接
 └── view.ts             报价、图表与提示文案辅助函数
 ```
 
-请以普通文件导入全部五个脚本，不要使用符号链接，也不要把 Node 测试文件导入 Creator。保留现用脚本已有的 `.meta` 文件，避免组件引用失效。如果已导入旧版店铺客户端，请先备份修改，再从 Creator 工程移除旧的 `menu.ts` 和 `locale/`；复制命令不会删除它们。等待资源导入和编译完成，先处理**控制台（Console）**中的错误，再进行下一步。
+请以普通文件导入全部六个脚本，不要使用符号链接，也不要把 Node 测试文件导入 Creator。保留现用脚本已有的 `.meta` 文件，避免组件引用失效。如果已导入旧版店铺客户端，请先备份修改，再从 Creator 工程移除旧的 `menu.ts` 和 `locale/`；复制命令不会删除它们。等待资源导入和编译完成，先处理**控制台（Console）**中的错误，再进行下一步。
 
 #### 可选方案：使用硬链接导入
 
-**重建仓库内 `cocos/` 工程的硬链接（macOS/Linux）**：先关闭 Creator，在仓库根目录执行下列命令。它会把目标目录中已有的五个同名脚本移到终端显示的临时备份目录，再从 `client/minigame/assets/scripts/` 创建硬链接。不会移动 `.meta`、场景或其他文件。
+**重建仓库内 `cocos/` 工程的硬链接（macOS/Linux）**：先关闭 Creator，在仓库根目录执行下列命令。它会把目标目录中已有的六个同名脚本移到终端显示的临时备份目录，再从 `client/minigame/assets/scripts/` 创建硬链接。不会移动 `.meta`、场景或其他文件。
 
 ```sh
 (
   set -eu
   src=client/minigame/assets/scripts
   dst=cocos/assets/scripts
-  files='PlayScreen.ts api.ts market-screen.ts market-stream.ts view.ts'
+  files='PlayScreen.ts api.ts living.ts market-screen.ts market-stream.ts view.ts'
   test -d "$dst"
   for file in $files; do
     test -f "$src/$file" && test ! -L "$src/$file" && test ! -d "$dst/$file" || exit 1
@@ -218,7 +220,7 @@ rsync -rc --exclude='*.meta' client/minigame/assets/scripts/ /path/to/creator-pr
 
 ```sh
 mkdir -p "/path/to/creator-project/assets/scripts"
-ln client/minigame/assets/scripts/PlayScreen.ts client/minigame/assets/scripts/api.ts client/minigame/assets/scripts/market-screen.ts client/minigame/assets/scripts/market-stream.ts client/minigame/assets/scripts/view.ts "/path/to/creator-project/assets/scripts/"
+ln client/minigame/assets/scripts/PlayScreen.ts client/minigame/assets/scripts/api.ts client/minigame/assets/scripts/living.ts client/minigame/assets/scripts/market-screen.ts client/minigame/assets/scripts/market-stream.ts client/minigame/assets/scripts/view.ts "/path/to/creator-project/assets/scripts/"
 ```
 
 以上 macOS/Linux 命令**不会覆盖已有文件**。如果工程中已经导入过脚本，先备份，确认后只移除目标工程中对应的 `.ts` 文件，再创建链接；保留所有 `.meta` 文件。不要用 `ln -f` 直接覆盖已有工作。完成后重新打开 Creator，等待资源导入。Windows 可使用 `mklink /H` 创建文件硬链接，限制相同；也可以继续采用上面的复制方案。
@@ -278,7 +280,7 @@ ls -li client/minigame/assets/scripts/PlayScreen.ts "/path/to/creator-project/as
 | 现象 | 检查方法 |
 | --- | --- |
 | Dashboard 无法打开 `client/minigame/` | 这是纯源码目录；先创建独立 Creator 工程，再复制脚本 |
-| 添加组件中找不到 `PlayScreen`，或提示模块缺失 | 复制全部五个脚本，包括 `market-stream.ts`；查看控制台，重启 Creator，等待重新导入后开启新预览。仅刷新浏览器不会重新扫描脚本 |
+| 添加组件中找不到 `PlayScreen`，或提示模块缺失 | 复制全部六个脚本，包括 `living.ts` 和 `market-stream.ts`；查看控制台，重启 Creator，等待重新导入后开启新预览。仅刷新浏览器不会重新扫描脚本 |
 | 场景空白 / 没有按钮 | 确认打开正确场景、启用的 Canvas 带有 UI 相机，并只挂一个启用的 `PlayScreen`；需要运行预览，UI 才会生成 |
 | 接口请求失败 | 检查 `/market`、组件中的 API 地址、服务端日志和浏览器网络错误；微信环境还需检查 HTTPS request 合法域名 |
 | 登录后仍走轮询，没有行情推送 | 检查 `/market/stream` 连接、反向代理是否转发 WebSocket 升级，以及微信 WSS socket 合法域名 |
@@ -319,7 +321,7 @@ dotnet run --project src/MarketEra.Api --no-launch-profile --urls http://127.0.0
 
 ### PostgreSQL 初始化与回滚
 
-API 启动时一次性按 EF Core 模型建表，不使用迁移机制，也不写迁移历史。数据库中尚无交易世界时写入全部种子数据：默认行情、10,000 个机器人（每种商品各 1,000 件）、默认商品目录、配方和住房配置及系统房源。启动只读写这些关系表，旧 `world_snapshots` 行和 JSON 世界文件一律忽略。缺少凭据或连接失败时启动失败。
+API 启动时一次性按 EF Core 模型建表，不使用迁移机制，也不写迁移历史。数据库中尚无交易世界时写入全部种子数据：默认行情、默认商品目录、配方、住房配置、系统房源和城市需求配置。启动只读写这些关系表，旧 `world_snapshots` 行和 JSON 世界文件一律忽略。缺少凭据或连接失败时启动失败。
 
 1. 使用专用数据库和数据库角色；角色需要建表所需的 DDL 权限以及读写关系数据的数据权限。
 2. 交易数据按变更行增量写入，并原子提交。密码只保存哈希。会话令牌和行情 `revision` 仍只在进程内存中；API 重启或令牌过期后，请重新登录。

@@ -2,7 +2,7 @@
 
 English | [简体中文](readme.cn.md)
 
-MarketEra is a commodity trading game with a server-run market and a portrait Cocos Creator client targeting WeChat Mini Games. [User requirements](docs/user-rq.md) is the sole requirements source. The former shop-management specs are [historical](docs/README.md#历史文档).
+MarketEra is a commodity trading game with a server-run market. The active client is the Vue 3 + TDesign web app in [`client/webui`](client/webui/README.md); Cocos 2d development is paused (decision [0006](docs/decisions/0006-web-client.md)). [User requirements](docs/user-rq.md) is the sole requirements source. The former shop-management specs are [historical](docs/README.md#历史文档).
 
 ## Features
 
@@ -10,8 +10,8 @@ MarketEra is a commodity trading game with a server-run market and a portrait Co
 - Create an account or sign in with a username and password to trade and view your cash and holdings. New player accounts start with `1000000` fen.
 - Place limit orders on the central order book, cancel unfilled quantities, and view available cash, available holdings, and fills. Orders match by price then time, with commissions charged on fills. There are no direct NPC trades.
 - The server advances game time automatically. Each game day has an opening auction at 07:00, continuous trading until 22:00, and overnight order entry for the next session. Prices and balances use integer fen in the API.
-- The living world is enabled by default and adds production, manufacturing, daily meals, housing, 100 economic bots, and a protected blue `/admin` dashboard for editing individual configuration records and adding catalog items and recipes. Recipe inputs are grouped by product and can be added, edited, or deleted with confirmation, subject to the existing game rules. PostgreSQL stores the settings in relational tables. It starts from an empty store; see [deployment and the one-time reset](docs/living.md). Set `Living__Enabled=false` only to keep the old three-commodity, 10,000-bot mode for compatibility.
-- In **经营**, set a batch count and append gathering or manufacturing tasks, including housing and the current work, to a FIFO queue of up to 100 waiting batches. The active button shows an estimated real-time countdown, updated each second, for all remaining batches in the current submitted task but not later queued tasks; completion is confirmed by the server. Each batch completes separately; unavailable tasks are skipped with a reason. Housing batches produce one house and other batches at most 100 items; output and hours are configurable. Houses below 50% durability can be repaired; luxuries age from production and can be stopped and sold. Restart the API and refresh the Creator preview after updating; see the [client guide](client/minigame/README.md#经营--production-and-living).
+- The living world is the only mode and adds production, manufacturing, housing, a virtual city that supplies resident demand (tax-funded purchases on the market), and a protected blue `/admin` dashboard for editing individual configuration records, adding catalog items and recipes, and configuring city consumption rules. Recipe inputs are grouped by product and can be added, edited, or deleted with confirmation, subject to the existing game rules. PostgreSQL stores the settings in relational tables. It starts from an empty store; see [deployment and the one-time reset](docs/living.md). There are no trading bots and no legacy mode.
+- In **经营**, set a batch count and append gathering or manufacturing tasks, including housing and the current work, to a FIFO queue of up to 100 waiting batches. The active button shows an estimated real-time countdown, updated each second, for all remaining batches in the current submitted task but not later queued tasks; completion is confirmed by the server. Each batch completes separately; unavailable tasks are skipped with a reason. Housing batches produce one house and other batches at most 100 items; output and hours are configurable. Houses below 50% durability can be repaired; luxuries age from production and can be stopped and sold. Restart the API after updating; see the [web client guide](client/webui/README.md) (active) and the paused [Cocos client guide](client/minigame/README.md#经营--production-and-living).
 
 ## Repository layout
 
@@ -19,7 +19,8 @@ MarketEra is a commodity trading game with a server-run market and a portrait Co
 src/MarketEra.Economy/       Trading rules and legacy economy simulation
 src/MarketEra.Api/           ASP.NET Core HTTP API and world worker
 src/MarketEra.Sim/           Legacy command-line scenario runner
-client/minigame/             Cocos Creator scripts and Node.js tests
+client/webui/             Vue 3 + TDesign web client (active) and vitest tests
+client/minigame/             Cocos Creator scripts and Node.js tests (paused)
 scenarios/                   Legacy simulation scenarios and parameters
 tests/                       .NET economy and API tests
 docs/                        Product, architecture, economy, and compliance docs
@@ -29,8 +30,8 @@ MarketEra.sln                .NET solution
 ## Requirements
 
 - **.NET 10 SDK** for the API, simulator, and backend tests.
-- **Cocos Creator 3.x** for the game client.
-- **Node.js 22.18.0 or later** for client script tests.
+- **Node.js 22.18.0 or later** for `client/webui` (active web client, Vue 3 + TDesign) and the paused Cocos client script tests in `client/minigame`.
+- **Cocos Creator 3.x** only if regenerating the paused Cocos Web build; not required for webui development.
 - **PostgreSQL** at `192.168.31.250:5432` for relational trading storage via repository-root `.env`; local development can explicitly select JSON file mode.
 - For WeChat builds: WeChat Developer Tools, a Mini Game AppID, and an allowed HTTPS API domain.
 
@@ -178,23 +179,24 @@ Replace the destination with your actual Creator project path; create its `asset
 <creator-project>/assets/scripts/
 ├── PlayScreen.ts       UI entry component; creates the interface at runtime
 ├── api.ts              HTTP API requests via fetch or wx.request
+├── living.ts           Living/production view models and card builders
 ├── market-screen.ts    Session, market, portfolio, and trade state
 ├── market-stream.ts    Browser and WeChat WebSocket transport
 └── view.ts             Quote, chart, and message helpers
 ```
 
-Import all five scripts as regular files, not symlinks, and leave the Node test files out of Creator. Keep existing `.meta` files for the current scripts so component references remain valid. If you imported the old shop client, back up your changes and remove its obsolete `menu.ts` and `locale/` from Creator; the copy command does not delete them. Wait for imports and compilation to finish; resolve any errors in the **Console** before proceeding.
+Import all six scripts as regular files, not symlinks, and leave the Node test files out of Creator. Keep existing `.meta` files for the current scripts so component references remain valid. If you imported the old shop client, back up your changes and remove its obsolete `menu.ts` and `locale/` from Creator; the copy command does not delete them. Wait for imports and compilation to finish; resolve any errors in the **Console** before proceeding.
 
 #### Alternative: import with hard links
 
-**Rebuild links for the in-repository `cocos/` project (macOS/Linux).** Close Creator and run this from the repository root. It moves any existing destination scripts with the five matching names into the printed temporary backup directory before linking them from `client/minigame/assets/scripts/`. It leaves `.meta` files, scenes, and other files untouched.
+**Rebuild links for the in-repository `cocos/` project (macOS/Linux).** Close Creator and run this from the repository root. It moves any existing destination scripts with the six matching names into the printed temporary backup directory before linking them from `client/minigame/assets/scripts/`. It leaves `.meta` files, scenes, and other files untouched.
 
 ```sh
 (
   set -eu
   src=client/minigame/assets/scripts
   dst=cocos/assets/scripts
-  files='PlayScreen.ts api.ts market-screen.ts market-stream.ts view.ts'
+  files='PlayScreen.ts api.ts living.ts market-screen.ts market-stream.ts view.ts'
   test -d "$dst"
   for file in $files; do
     test -f "$src/$file" && test ! -L "$src/$file" && test ! -d "$dst/$file" || exit 1
@@ -219,7 +221,7 @@ Close Creator first. From the repository root, replace `/path/to/creator-project
 
 ```sh
 mkdir -p "/path/to/creator-project/assets/scripts"
-ln client/minigame/assets/scripts/PlayScreen.ts client/minigame/assets/scripts/api.ts client/minigame/assets/scripts/market-screen.ts client/minigame/assets/scripts/market-stream.ts client/minigame/assets/scripts/view.ts "/path/to/creator-project/assets/scripts/"
+ln client/minigame/assets/scripts/PlayScreen.ts client/minigame/assets/scripts/api.ts client/minigame/assets/scripts/living.ts client/minigame/assets/scripts/market-screen.ts client/minigame/assets/scripts/market-stream.ts client/minigame/assets/scripts/view.ts "/path/to/creator-project/assets/scripts/"
 ```
 
 These macOS/Linux commands do **not overwrite existing files**. For an already imported project, back up its scripts and deliberately remove only the corresponding destination `.ts` files before linking; preserve every `.meta` file. Never use `ln -f` to overwrite work blindly. Reopen Creator and wait for asset import. On Windows, use file hard links such as `mklink /H` with the same constraints, or use the copy method above.
@@ -279,7 +281,7 @@ See [WeChat and public deployment](#wechat-and-public-deployment) for persistenc
 | Symptom | What to check |
 | --- | --- |
 | Dashboard cannot open `client/minigame/` | Create a separate Creator project and copy the scripts into it; this is a source-only directory |
-| `PlayScreen` missing from Add Component or module-not-found errors | Copy all five scripts, including `market-stream.ts`; check the Console, restart Creator, wait for reimport, and launch a new preview. Browser refresh alone does not rescan scripts |
+| `PlayScreen` missing from Add Component or module-not-found errors | Copy all six scripts, including `living.ts` and `market-stream.ts`; check the Console, restart Creator, wait for reimport, and launch a new preview. Browser refresh alone does not rescan scripts |
 | Blank scene / no buttons | Open the correct scene; ensure one enabled `PlayScreen` is on an active Canvas with a UI camera; run preview because UI is generated at runtime |
 | Requests fail | Check `/market`, the component's API URL, server logs, and browser network errors; check HTTPS request-domain settings for WeChat |
 | Quotes poll but do not update by push after sign-in | Check the WebSocket connection to `/market/stream`, proxy upgrade forwarding, and the WeChat WSS socket domain |
@@ -320,7 +322,7 @@ Do not commit real credentials. Process environment variables override `.env` fi
 
 ### PostgreSQL initialization and rollback
 
-At startup the API creates the whole schema in one shot from the EF Core model and keeps no migration history. When the database holds no trading world it writes the complete seed data: default markets, 10,000 bots with 1,000 units of each commodity, the default living configuration (catalog, recipes, housing plans), and the system houses. Nothing is read or written outside these relational tables; legacy `world_snapshots` rows and JSON snapshot files are ignored. Missing credentials or connection errors prevent startup.
+At startup the API creates the whole schema in one shot from the EF Core model and keeps no migration history. When the database holds no trading world it writes the complete seed data: default markets, the default living configuration (catalog, recipes, housing plans, city demand rules), and the system houses. Nothing is read or written outside these relational tables; legacy `world_snapshots` rows and JSON snapshot files are ignored. Missing credentials or connection errors prevent startup.
 
 1. Use a dedicated database and role; the role needs DDL privileges to create the schema and data privileges to read and write the relational tables.
 2. Trading data is saved incrementally and atomically in relational tables. Passwords are stored only as hashes. Session tokens and market `revision` stay in process memory; sign in again after restart or token expiry.

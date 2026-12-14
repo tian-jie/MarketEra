@@ -6,49 +6,49 @@ public sealed partial class TradingWorld
     private const int AuctionHour = 6;
     private const int ContinuousHour = 7;
     private const int CloseHour = 22;
-    private const int BotCount = 10_000;
-    private const int BotStartingQuantity = 1_000;
     private const long PlayerStartingCash = 10_000L * 100;
-    private const long BotStartingCash = 9_999_999L * 100;
-
-    private static readonly (string Category, long InitialPrice)[] Products =
-        [("grain", 10_000), ("cloth", 15_000), ("iron", 20_000)];
 
     private Market[] _markets;
     private readonly Dictionary<Guid, Account> _players = new();
-    private readonly Account[] _bots;
+    private readonly Account _city;
     private long _lastOrderId;
 
-    public TradingWorld()
+    public TradingWorld(LivingRules rules) : this(rules, null) { }
+
+    private TradingWorld(LivingRules rules, TradingSnapshot? snapshot)
     {
-        _markets = Products.Select(product => new Market(new TradingMarketSnapshot(
-            product.Category, product.InitialPrice, 0, 0, 0, [new(0, product.InitialPrice)]), Hour)).ToArray();
-        _bots = Enumerable.Range(0, BotCount).Select(NewBot).ToArray();
+        // Restored snapshots may still carry legacy batch outputs; jobs stay blocked at start time.
+        SetLivingRules(rules, allowLegacyBatchOutput: snapshot is not null);
+        _markets = _livingRules!.Catalog.Select(NewLivingMarket).ToArray();
+        _city = new Account(0) { IsCity = true, Trades = [] };
+        InitializeLiving(_city);
+        if (snapshot is not null) RestoreCore(snapshot);
     }
 
-    public TradingWorld(TradingSnapshot snapshot, bool replenishBots = false)
+    public TradingWorld(TradingSnapshot snapshot)
+        : this(snapshot.Living?.Rules ?? throw new TradingException("invalid_snapshot", "A living world snapshot is required."), snapshot)
+    {
+    }
+
+    private void RestoreCore(TradingSnapshot snapshot)
     {
         Hour = snapshot.Hour;
         _lastOrderId = snapshot.LastOrderId;
         var markets = snapshot.Markets.ToDictionary(market => market.Category, StringComparer.Ordinal);
-        _markets = snapshot.Living is null
-            ? Products.Select(product => new Market(markets[product.Category], Hour)).ToArray()
-            : snapshot.Markets.Select(market => new Market(market, Hour)).ToArray();
+        _markets = snapshot.Markets.Select(market => new Market(market, Hour)).ToArray();
         foreach (var player in snapshot.Players)
-            _players.Add(player.Id, new Account(player.Portfolio) { PlayerId = player.Id, Trades = (player.Trades ?? []).Select(CopyFill).ToList() });
-        var botCount = replenishBots && snapshot.Living is null ? Math.Max(BotCount, snapshot.Bots.Length) : snapshot.Bots.Length;
-        _bots = Enumerable.Range(0, botCount).Select(index => index >= snapshot.Bots.Length
-            ? NewBot(index)
-            : new Account(snapshot.Bots[index]) { BotIndex = index }).ToArray();
-        if (snapshot.Living is { } living)
-        {
-            RestoreLiving(living);
-            _markets = [.. _markets, .. _livingItems.Values.Where(item => !markets.ContainsKey(item.Id)).Select(NewLivingMarket)];
-        }
+            _players.Add(player.Id, new Account(player.Portfolio)
+            {
+                PlayerId = player.Id,
+                Trades = (player.Trades ?? []).Select(CopyFill).ToList(),
+                LastActiveHour = player.LastActiveHour
+            });
+        RestoreLiving(snapshot.Living!);
+        _markets = [.. _markets, .. _livingItems.Values.Where(item => !markets.ContainsKey(item.Id)).Select(NewLivingMarket)];
         foreach (var saved in snapshot.Orders ?? [])
         {
             var order = saved.Order;
-            var account = saved.PlayerId is { } playerId ? _players[playerId] : _bots[saved.BotIndex!.Value];
+            var account = saved.PlayerId is { } playerId ? _players[playerId] : _city;
             var live = new BookOrder(order.Id, GetMarket(order.Category), account, order.Side == "buy",
                 order.Quantity, order.LimitPrice, order.Hour)
             {
@@ -60,21 +60,7 @@ public sealed partial class TradingWorld
             live.Market.Book(live.Buy).Add(live);
             _lastOrderId = Math.Max(_lastOrderId, order.Id);
         }
-        if (_livingRules is not null) ExpireLuxuries();
-    }
-
-    private static Account NewBot(int index)
-    {
-        var bot = new Account(BotStartingCash) { BotIndex = index };
-        SetBotStartingInventory(bot);
-        return bot;
-    }
-
-    private static void SetBotStartingInventory(Account bot)
-    {
-        foreach (var product in Products)
-            if (bot.Holdings.GetValueOrDefault(product.Category).Quantity != BotStartingQuantity)
-                bot.Holdings[product.Category] = (BotStartingQuantity, null);
+        ExpireLuxuries();
     }
 
     public long Hour { get; private set; }
@@ -82,15 +68,15 @@ public sealed partial class TradingWorld
     {
         AuctionHour => "auction", >= ContinuousHour and < CloseHour => "continuous", _ => "closed"
     };
-    public int BotPopulation => _bots.Length;
 
     public TradingSnapshot Capture() => new(
         Hour,
         _markets.Select(market => market.Capture()).ToArray(),
-        _players.Select(player => new TradingPlayerSnapshot(player.Key, player.Value.Capture(), player.Value.Trades!.Select(CopyFill).ToArray())).ToArray(),
-        _bots.Select(bot => bot.Capture()).ToArray(),
+        _players.Select(player => new TradingPlayerSnapshot(player.Key, player.Value.Capture(),
+            player.Value.Trades!.Select(CopyFill).ToArray(), player.Value.LastActiveHour)).ToArray(),
         _markets.SelectMany(market => market.Bids.Concat(market.Asks)).OrderBy(order => order.Id)
-            .Select(order => new TradingOrderSnapshot(View(order), order.Owner.PlayerId, order.Owner.BotIndex, order.FilledNotional)).ToArray(),
+            .Select(order => new TradingOrderSnapshot(View(order), order.Owner.PlayerId, order.Owner.IsCity,
+                order.FilledNotional)).ToArray(),
         _lastOrderId, Living: CaptureLiving());
 
     public IReadOnlyList<TradingQuote> Quotes() => _markets.Select(market => market.Quote()).ToArray();
@@ -102,10 +88,15 @@ public sealed partial class TradingWorld
     public Guid AddPlayer()
     {
         var id = Guid.NewGuid();
-        var account = new Account(PlayerStartingCash) { PlayerId = id, Trades = [] };
-        if (_livingRules is not null) InitializeLiving(account);
+        var account = new Account(PlayerStartingCash) { PlayerId = id, Trades = [], LastActiveHour = Hour };
+        InitializeLiving(account);
         _players.Add(id, account);
         return id;
+    }
+
+    public void TouchPlayer(Guid playerId)
+    {
+        if (_players.TryGetValue(playerId, out var account)) account.LastActiveHour = Hour;
     }
 
     public TradingPortfolioDetail Portfolio(Guid playerId)
@@ -173,7 +164,7 @@ public sealed partial class TradingWorld
     public void AdvanceHour()
     {
         Hour = checked(Hour + 1);
-        if (_livingRules is not null) ExpireLuxuries();
+        ExpireLuxuries();
         switch (Hour % 24)
         {
             case 0:
@@ -200,8 +191,8 @@ public sealed partial class TradingWorld
 
         // Seeding each hour independently makes snapshot continuation independent of RNG state.
         var random = new Random(unchecked(1001 + (int)(Hour ^ (Hour >> 32))));
-        if (_livingRules is not null) AdvanceLiving(random);
-        else foreach (var bot in _bots) Act(bot, random);
+        AdvanceLiving(random);
+        AdvanceCity(random);
         foreach (var market in _markets)
             market.Record(Hour);
     }
@@ -212,24 +203,6 @@ public sealed partial class TradingWorld
     private Account GetPlayer(Guid id) => _players.TryGetValue(id, out var player)
         ? player
         : throw new TradingException("player_not_found", "Unknown trading player.");
-
-    private void Act(Account bot, Random random)
-    {
-        // Each bot refreshes at most one working order per hour, after any session transition.
-        if (bot.Orders.Count != 0) Cancel(bot.Orders.Values.First());
-        var action = random.Next(3);
-        if (action == 2) return;
-
-        var buy = action == 0;
-        var market = _markets[random.Next(_markets.Length)];
-        var offset = market.Price / 100;
-        var price = (long)Int128.Clamp((Int128)market.Price + random.NextInt64(-offset, offset + 1),
-            market.LowerLimit, market.UpperLimit);
-        var quantity = random.Next(1, 21);
-        if (!buy) quantity = Math.Min(quantity, bot.Holdings.GetValueOrDefault(market.Category).Quantity);
-        if (quantity > 0 && Rejection(bot, market, buy, quantity, price) is null)
-            Submit(bot, market, buy, quantity, price);
-    }
 
     private static Int128 RoundFen(decimal value) => (Int128)decimal.Round(value, 0, MidpointRounding.AwayFromZero);
 
@@ -243,7 +216,8 @@ public sealed partial class TradingWorld
     private sealed class Account
     {
         public Guid? PlayerId { get; init; }
-        public int? BotIndex { get; init; }
+        public bool IsCity { get; init; }
+        public long LastActiveHour { get; set; }
         public long Cash { get; set; }
         public long ReservedCash { get; set; }
         public long ReservedProceeds { get; set; }
@@ -265,9 +239,8 @@ public sealed partial class TradingWorld
 
         public LivingAccount? Living { get; set; }
 
-        public TradingPortfolio Capture() => new(Cash, (Living is null
-            ? Products.Select(product => product.Category).Where(Holdings.ContainsKey)
-            : Holdings.Keys.Order(StringComparer.Ordinal))
+        public TradingPortfolio Capture() => new(Cash,
+            Holdings.Keys.Order(StringComparer.Ordinal)
             .Select(item => new TradingHolding(item, Holdings[item].Quantity, Holdings[item].CostBasis)).ToArray());
     }
 }

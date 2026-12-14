@@ -11,7 +11,7 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
     private readonly PasswordHasher<string> _passwords = new();
     private readonly Dictionary<string, TradingAccount> _accounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (TradingAccount Account, DateTimeOffset Expires)> _sessions = new(StringComparer.Ordinal);
-    private TradingWorld _world = new();
+    private TradingWorld _world = new TradingWorld(LivingRules.Default);
     private TradingSave? _saved;
     private long _marketRevision;
 
@@ -20,12 +20,8 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
         var saved = await persistence.LoadAsync();
         if (saved is not null)
         {
-            if (configuration.GetValue<bool>("Living:Enabled") && saved.World.Living is null)
-                throw new InvalidOperationException("This store contains a legacy world. Run the explicit living-world reset before enabling the new economy.");
             Restore(saved);
             _saved = saved;
-            if (_world.BotPopulation != saved.World.Bots.Length)
-                await SaveAsync();
         }
         else
         {
@@ -35,6 +31,8 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
     }
 
     public Task<LivingRules?> GetLivingRulesAsync() => Read(() => _world.LivingRules);
+
+    public Task<CitySnapshot> GetCityStateAsync() => Read(_world.CaptureCityState);
 
     public Task<LivingRules> UpdateLivingRulesAsync(LivingRules rules) => UpdateLivingRulesAsync(_ => rules);
 
@@ -166,7 +164,7 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
 
     private void Restore(TradingSave saved)
     {
-        _world = new TradingWorld(saved.World, replenishBots: true);
+        _world = new TradingWorld(saved.World);
         _accounts.Clear();
         foreach (var account in saved.Accounts)
             _accounts.Add(account.Username, account);
@@ -179,6 +177,7 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
             _sessions.Remove(expired);
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         _sessions.Add(token, (account, now.Add(SessionLifetime)));
+        _world.TouchPlayer(account.PlayerId);
         return new TradingSession(account.Username, token);
     }
 
@@ -186,7 +185,11 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
     {
         if (_sessions.TryGetValue(token, out var session))
         {
-            if (session.Expires > time.GetUtcNow()) return session.Account;
+            if (session.Expires > time.GetUtcNow())
+            {
+                _world.TouchPlayer(session.Account.PlayerId);
+                return session.Account;
+            }
             _sessions.Remove(token);
         }
         throw Error("unauthorized");

@@ -1,0 +1,130 @@
+/*
+ * MarketEra webui design tokens.
+ * Palette mirrors the web prototype (marketera-web-prototype/styles.css :root).
+ * Type scale = prototype font sizes + 2px, per "字体偏小，稍微大 1-2 号".
+ * Prototype size → token: 8→2xs(10) 9→xs(11) 10→sm(12) 11→md(13) 12→base(14)
+ * 14→body(16) 16→lg(18) 19→xl(21) 22→2xl(24) 25→3xl(27) 27→4xl(29) 29→5xl(31) 34→6xl(36)
+ */
+:root {
+  /* prototype palette */
+  --wine: #562219;
+  --wine-2: #713024;
+  --brick: #a8472e;
+  --brick-dark: #913a27;
+  --cream: #f7f3eb;
+  --paper: #fffdf8;
+  --peach: #f5e3d4;
+  --peach-2: #f9eee5;
+  --ink: #30251f;
+  --muted: #8f8178;
+  --line: #eee3d8;
+  --green: #527d63;
+  --green-soft: #e6efe7;
+  --gold: #b78a4b;
+
+  /* semantic surfaces */
+  --bg: var(--cream);
+  --surface: var(--paper);
+  --surface-soft: #fbf6ef;
+  --surface-raised: #fffaf4;
+  --surface-tint: #faf5ef;
+  --accent: var(--brick);
+  --accent-strong: var(--brick-dark);
+  --accent-soft: #f5e5d8;
+  --accent-text: #fff8ef;
+  --sidebar-bg: var(--wine);
+  --sidebar-text: rgba(255, 247, 237, 0.72);
+  --sidebar-dim: rgba(255, 248, 239, 0.61);
+  --sidebar-line: rgba(255, 255, 255, 0.12);
+  --sidebar-active-bg: #f3dfcf;
+  --sidebar-active-text: var(--wine);
+  --hero-bg: #f0d9c5;
+  --hero-ink: #4c281e;
+  --hero-copy: #886957;
+  --positive: #5d8c68;
+  --negative: #b65e52;
+  --neutral: #8d9d86;
+  --on-accent: #fff8ef;
+
+  --shadow: 0 12px 35px rgba(68, 39, 25, 0.055);
+  --shadow-soft: 0 4px 20px rgba(68, 39, 25, 0.025);
+  --radius: 18px;
+  --radius-sm: 11px;
+
+  /* type scale (prototype + 2px) */
+  --fs-2xs: 10px;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-base: 14px;
+  --fs-body: 16px;
+  --fs-lg: 18px;
+  --fs-xl: 21px;
+  --fs-2xl: 24px;
+  --fs-3xl: 27px;
+  --fs-4xl: 29px;
+  --fs-5xl: 31px;
+  --fs-6xl: 36px;
+  --lh-tight: 1.24;
+  --lh-copy: 1.6;
+
+  /* TDesign bridge */
+  --td-brand-color: var(--accent);
+  --td-brand-color-hover: var(--accent-strong);
+  --td-brand-color-active: var(--accent-strong);
+  --td-brand-color-light: var(--accent-soft);
+  --td-text-color-primary: var(--ink);
+  --td-text-color-secondary: var(--muted);
+  --td-text-color-placeholder: var(--muted);
+  --td-bg-color-page: var(--bg);
+  --td-bg-color-container: var(--surface);
+  --td-bg-color-secondarycontainer: var(--surface-soft);
+  --td-border-level-1-color: var(--line);
+  --td-border-level-2-color: var(--line);
+  --td-component-radius: var(--radius-sm);
+  --td-font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', Arial, sans-serif;
+}
+
+/* 深蓝科技：深蓝底色、冷色高亮（docs/user-rq.md 界面需求 8） */
+.theme-tech {
+  --wine: #0c1c33;
+  --wine-2: #12294a;
+  --brick: #4d9be6;
+  --brick-dark: #3a7fc4;
+  --cream: #0b1626;
+  --paper: #122238;
+  --peach: #17304e;
+  --peach-2: #152c47;
+  --ink: #e7eef8;
+  --muted: #93a7c0;
+  --line: rgba(147, 167, 192, 0.18);
+  --green: #4fc79b;
+  --green-soft: rgba(79, 199, 155, 0.14);
+  --gold: #d9b06a;
+
+  --bg: var(--cream);
+  --surface: var(--paper);
+  --surface-soft: #16294240;
+  --surface-raised: #1a3050;
+  --surface-tint: #162942;
+  --accent: var(--brick);
+  --accent-strong: var(--brick-dark);
+  --accent-soft: rgba(77, 155, 230, 0.18);
+  --accent-text: #06121f;
+  --sidebar-bg: #0a1730;
+  --sidebar-text: rgba(214, 230, 248, 0.72);
+  --sidebar-dim: rgba(214, 230, 248, 0.55);
+  --sidebar-line: rgba(214, 230, 248, 0.12);
+  --sidebar-active-bg: #1d3d63;
+  --sidebar-active-text: #eaf3ff;
+  --hero-bg: #14294a;
+  --hero-ink: #eaf3ff;
+  --hero-copy: #a8bed8;
+  --positive: #4fc79b;
+  --negative: #e2795f;
+  --neutral: #7fc4a8;
+  --on-accent: #06121f;
+
+  --shadow: 0 12px 35px rgba(2, 10, 22, 0.4);
+  --shadow-soft: 0 4px 20px rgba(2, 10, 22, 0.25);
+}

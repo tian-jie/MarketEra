@@ -28,23 +28,32 @@ internal sealed class TradingApiTestEnvironment : IAsyncDisposable
     public static async Task<TradingApiTestEnvironment> CreateAsync() => new(
         await PostgresSchema.CreateAsync(), Directory.CreateTempSubdirectory("marketera-api-tests-").FullName);
 
-    public Factory CreateFactory(bool useApplicationDefaults = false) => new(_postgres.ConnectionString, useApplicationDefaults);
+    public Factory CreateFactory() => new(_postgres.ConnectionString);
 
-    public Task SeedOpeningMarketAsync(string seller, string password)
+    public Task SeedOpeningMarketAsync(string seller, string password) =>
+        SeedPlayerAsync(seller, password, new TradingPortfolio(1_000_000, [new TradingHolding("grain", 3, 27_000)]));
+
+    // Seeds a living world at hour 5 with one registered player whose holdings are backed
+    // by production batches, so sales can settle against real inventory.
+    public async Task SeedPlayerAsync(string username, string password, TradingPortfolio portfolio)
     {
-        var snapshot = new TradingWorld().Capture();
-        var id = Guid.NewGuid();
-        var account = new TradingAccount(id, seller, new PasswordHasher<string>().HashPassword(seller, password));
-        var sellerPortfolio = new TradingPortfolio(1_000_000, [new TradingHolding("grain", 3, 27_000)]);
-        // Keep the full bot population so startup does not add funded bots to the fixture.
-        var inactiveBot = new TradingPortfolio(0, []);
+        var world = new TradingWorld(LivingRules.Default);
+        var id = world.AddPlayer();
+        var account = new TradingAccount(id, username, new PasswordHasher<string>().HashPassword(username, password));
+        var snapshot = world.Capture();
+        var batches = portfolio.Holdings.Select((holding, index) =>
+            new LivingBatch(index + 1, holding.Category, holding.Quantity, 0, id, "production", [])).ToArray();
         var seed = snapshot with
         {
             Hour = 5,
-            Players = [new TradingPlayerSnapshot(id, sellerPortfolio)],
-            Bots = Enumerable.Repeat(inactiveBot, snapshot.Bots.Length).ToArray(),
+            Players = [new TradingPlayerSnapshot(id, portfolio, null, 5)],
+            Living = snapshot.Living! with
+            {
+                LastBatchId = batches.Length,
+                Players = [new LivingPlayerSnapshot(id, snapshot.Living.Players[0].State with { Batches = batches })],
+            },
         };
-        return SaveWorldAsync(new TradingSave(seed, [account]));
+        await SaveWorldAsync(new TradingSave(seed, [account]));
     }
 
     public async Task SaveWorldAsync(TradingSave save)
@@ -55,17 +64,15 @@ internal sealed class TradingApiTestEnvironment : IAsyncDisposable
         await _postgres.ExecuteAsync("""
             TRUNCATE TABLE ONLY trading_worlds, ONLY trading_markets, ONLY trading_price_history,
                 ONLY trading_intraday_points, ONLY trading_daily_candles, ONLY trading_players,
-                ONLY trading_accounts, ONLY trading_bots, ONLY trading_player_holdings,
-                ONLY trading_bot_holdings, ONLY trading_fills, ONLY trading_orders,
+                ONLY trading_accounts, ONLY trading_player_holdings,
+                ONLY trading_fills, ONLY trading_orders,
                 ONLY living_settings, ONLY living_catalog, ONLY living_recipes, ONLY living_recipe_inputs,
-                ONLY living_housing_settings, ONLY living_housing_plans
+                ONLY living_housing_settings, ONLY living_housing_plans,
+                ONLY living_city_settings, ONLY living_city_consumption
             CONTINUE IDENTITY RESTRICT
             """);
         await _postgres.CreatePersistence().SaveAsync(save, previous: null);
     }
-
-    public async Task<string> DumpWorldAsync() => JsonSerializer.Serialize(
-        await _postgres.CreatePersistence().LoadAsync(), new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
     public async Task<bool> HasWorldAsync() => (await _postgres.CreatePersistence().LoadAsync()) is not null;
 
@@ -75,21 +82,18 @@ internal sealed class TradingApiTestEnvironment : IAsyncDisposable
         Directory.Delete(Root, recursive: true);
     }
 
-    internal sealed class Factory(string connectionString, bool useApplicationDefaults) : WebApplicationFactory<Program>
+    internal sealed class Factory(string connectionString) : WebApplicationFactory<Program>
     {
         public TradingTestTimeProvider Time { get; } = new();
 
         protected override IHost CreateHost(IHostBuilder builder)
         {
-
             var settings = new Dictionary<string, string?>
             {
                 ["ConnectionStrings:Postgres"] = connectionString,
                 ["Trading:TimeZone"] = "UTC",
                 ["Logging:LogLevel:Default"] = "Warning",
             };
-
-            if (!useApplicationDefaults) settings["Living:Enabled"] = "false";
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings));
             return base.CreateHost(builder);
         }

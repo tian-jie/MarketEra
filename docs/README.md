@@ -2,8 +2,10 @@
 
 **唯一需求来源：[用户需求](user-rq.md)**。需求范围和验收以该文件为准。[交易版参考](trading.md)说明重置后的规则解释、HTTP 接口和运行配置，不新增需求，也不代表验收通过。
 
-- [项目说明（中文）](../readme.cn.md) / [Project README (English)](../README.md)：启动、配置和 Cocos Creator 导入。
-- [小游戏接入指南](../client/minigame/README.md)：场景、预览和微信构建。
+- [项目说明（中文）](../readme.cn.md) / [Project README (English)](../README.md)：启动、配置与客户端指引。
+- [网页客户端指南](../client/webui/README.md)：Vue 3 + TDesign 界面、演示数据、主题与 `npm test`。
+- [小游戏接入指南](../client/minigame/README.md)：Cocos 场景、预览和微信构建（开发暂停，见 [0006](decisions/0006-web-client.md)）。
+- [决策 0006：Web 客户端](decisions/0006-web-client.md)：暂停 Cocos 2d，`client/webui` 为活跃前端。
 - [交易版后端架构](architecture/trading-backend.md)：关系表、交易引擎与存储边界。
 - [Agent 协作规则](../agent.md)：已确认的聊天结论如何同步到文档和自动化测试。
 - [新版实物经济](living.md)：启用、清档、管理后台、玩法及接口。

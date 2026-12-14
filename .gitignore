@@ -15,3 +15,5 @@ appsettings.Development.json
 /client/minigame/assets/**/*.meta
 /src/MarketEra.Api/App_Data/
 /web-build/
+/client/webui/dist/
+/.playwright-cli/

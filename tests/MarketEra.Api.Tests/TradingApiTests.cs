@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using MarketEra.Api.Services;
 using MarketEra.Economy.Trading;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace MarketEra.Api.Tests;
 
@@ -181,12 +182,12 @@ public class TradingApiTests
 
         await factory.Time.AdvanceToNextScheduledHourAsync();
         var continuous = await GetMarketAsync(client);
-        var executionPrice = openingPrice + 100;
+        var executionPrice = Grain(continuous).UpperLimit;
         await PlaceOrderAsync(seller, continuous, "buy", 1, executionPrice);
         var sale = await PlaceOrderAsync(client, continuous, "sell", 1, openingPrice);
         Assert.Equal("filled", sale.Status);
         Assert.Equal(0, sale.Remaining);
-        var liveBid = openingPrice - 200;
+        var liveBid = Grain(continuous).LowerLimit;
         await PlaceOrderAsync(seller, continuous, "buy", 1, liveBid);
         using var rejected = await PostOrderAsync(client, continuous, "sell", 3, liveBid);
         await AssertErrorAsync(rejected, HttpStatusCode.BadRequest, "insufficient_inventory");
@@ -271,7 +272,8 @@ public class TradingApiTests
         var fee = Math.Max(50L, (long)decimal.Round(notional * 0.0005m, 0, MidpointRounding.AwayFromZero));
         Assert.Equal(originalCash - notional - fee, reserved.AvailableCash);
 
-        using var overBudget = await PostOrderAsync(owner, market, "buy", 2, price);
+        // The reservation leaves less cash than one more unit at this limit price needs.
+        using var overBudget = await PostOrderAsync(owner, market, "buy", (int)(reserved.AvailableCash / price) + 1, price);
         await AssertErrorAsync(overBudget, HttpStatusCode.BadRequest, "insufficient_cash");
         using var foreignCancel = await PostCancelAsync(other, market, order.Id);
         await AssertErrorAsync(foreignCancel, HttpStatusCode.NotFound, "order_not_found");
@@ -325,13 +327,13 @@ public class TradingApiTests
         await using var factory = environment.CreateFactory();
         using var client = factory.CreateClient();
         var chart = await GetAsync<Chart>(client, "/market/chart?category=grain");
-        Assert.Equal(("grain", 0L, 10_000L), (chart.Category, chart.Day, chart.PreviousClose));
+        Assert.Equal(("grain", 0L, 100L), (chart.Category, chart.Day, chart.PreviousClose));
         Assert.Empty(chart.Intraday);
         Assert.Empty(chart.Candles);
         Assert.Equal(new Turnover(0, 0, 0), chart.Turnover);
         using var missing = await client.GetAsync("/market/chart");
         await AssertErrorAsync(missing, HttpStatusCode.BadRequest, "invalid_input");
-        using var unknown = await client.GetAsync("/market/chart?category=wood");
+        using var unknown = await client.GetAsync("/market/chart?category=no-such-item");
         await AssertErrorAsync(unknown, HttpStatusCode.BadRequest, "invalid_input");
     }
 
@@ -339,19 +341,23 @@ public class TradingApiTests
     public async Task MarketChartSerializesWideTurnoverAsNumbersAndUnavailableLegacyTurnoverAsNull()
     {
         await using var environment = await TradingApiTestEnvironment.CreateAsync();
-        var world = new TradingWorld().Capture() with { Hour = 24 + 7 };
+        var world = new TradingWorld(LivingRules.Default).Capture() with { Hour = 24 + 7 };
         var turnover = new TradingTurnover((Int128)long.MaxValue + 1, 100, 200);
-        world.Markets[0] = world.Markets[0] with
+        var markets = world.Markets.ToArray();
+        var grainIndex = Array.FindIndex(markets, market => market.Category == "grain");
+        markets[grainIndex] = markets[grainIndex] with
         {
-            Open = 10_000, Turnover = turnover,
+            Open = 10_000, DayPreviousClose = 10_000, Turnover = turnover,
             Intraday = [new(6, 10_000, default(TradingTurnover)), new(7, 10_000, turnover)],
             Candles = [new(0, 10_000, 10_000, 10_000, 10_000), new(1, 10_000, 10_000, 10_000, 10_000, turnover)]
         };
-        world.Markets[1] = world.Markets[1] with
+        var clothIndex = Array.FindIndex(markets, market => market.Category == "cloth");
+        markets[clothIndex] = markets[clothIndex] with
         {
             Open = 15_000, Turnover = null, Intraday = [new(7, 15_000)],
             Candles = [new(1, 15_000, 15_000, 15_000, 15_000)]
         };
+        world = world with { Markets = markets };
         await environment.SaveWorldAsync(new TradingSave(world, []));
         await using var factory = environment.CreateFactory();
         using var client = factory.CreateClient();
@@ -390,8 +396,7 @@ public class TradingApiTests
         var now = factory.Time.GetUtcNow();
         var initial = await GetMarketAsync(client);
         Assert.Equal(0L, initial.Hour);
-        var initialHistory = await GetHistoryAsync(client);
-        Assert.Equal(new Point(initial.Hour, Grain(initial).Price), Assert.Single(initialHistory.Points));
+        Assert.Empty((await GetHistoryAsync(client)).Points);
 
         var slot = await factory.Time.AdvanceToNextScheduledHourAsync();
         Assert.Equal(now.AddMinutes(1), slot);
@@ -399,7 +404,7 @@ public class TradingApiTests
         Assert.Equal(initial.Hour + 1, advanced.Hour);
         var history = await GetHistoryAsync(client);
         Assert.Equal("grain", history.Category);
-        Assert.Equal(new[] { initialHistory.Points[0], new Point(advanced.Hour, Grain(advanced).Price) }, history.Points);
+        Assert.Equal(new[] { new Point(advanced.Hour, Grain(advanced).Price) }, history.Points);
     }
 
     [PostgresFact]
@@ -529,6 +534,79 @@ public class TradingApiTests
         }
     }
 
+    [PostgresFact]
+    public async Task CityBuyOrderAppearsInTheMarketAndFillsAgainstAPlayerAsk()
+    {
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
+        await environment.SeedPlayerAsync("Seller", Password,
+            new TradingPortfolio(1_000_000, [new TradingHolding("ration", 50)]));
+        await using var factory = environment.CreateFactory();
+        using var seller = factory.CreateClient();
+        await AuthenticateAsync(seller, "Seller", register: false);
+        var market = await GetMarketAsync(seller);
+        Assert.Equal("closed", market.Phase);
+        var ask = await PlaceOrderAsync(seller, market, "sell", 10, 800, "ration");
+        Assert.Equal("queued", ask.Status);
+
+        await factory.Time.AdvanceToNextScheduledHourAsync();
+        var auction = await GetMarketAsync(seller);
+        Assert.Equal("auction", auction.Phase);
+        Assert.Equal(800, Assert.Single(auction.Quotes, quote => quote.Category == "ration").Ask);
+
+        // Hour 7 is the city settlement hour: the city buys the resting ask at once and
+        // leaves the rest of its procurement as a visible bid.
+        await factory.Time.AdvanceToNextScheduledHourAsync();
+        var settled = await GetMarketAsync(seller);
+        Assert.Equal("continuous", settled.Phase);
+        var ration = Assert.Single(settled.Quotes, quote => quote.Category == "ration");
+        Assert.Equal(800, ration.Price);
+        Assert.Equal(880, ration.Bid);
+        Assert.Null(ration.Ask);
+        Assert.Empty(await GetOrdersAsync(seller));
+
+        var fill = Assert.Single((await GetAsync<TradePage>(seller, "/portfolio/trades")).Trades);
+        Assert.Equal((7L, "ration", "sell", 10, 800L), (fill.Hour, fill.Category, fill.Side, fill.Quantity, fill.Price));
+        var portfolio = await GetPortfolioAsync(seller);
+        Assert.Equal(1_000_000 + 10 * 800 - 50, portfolio.Cash);
+        var holding = Assert.Single(portfolio.Holdings);
+        Assert.Equal(("ration", 40), (holding.Category, holding.Quantity));
+    }
+
+    [PostgresFact]
+    public async Task CityStateAndDayRecordsSurviveHostRestart()
+    {
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
+        await environment.SeedPlayerAsync("Seller", Password,
+            new TradingPortfolio(1_000_000, [new TradingHolding("ration", 50)]));
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        CitySnapshot before;
+        await using (var factory = environment.CreateFactory())
+        {
+            using var seller = factory.CreateClient();
+            await AuthenticateAsync(seller, "Seller", register: false);
+            var market = await GetMarketAsync(seller);
+            await PlaceOrderAsync(seller, market, "sell", 10, 800, "ration");
+            await factory.Time.AdvanceToNextScheduledHourAsync();
+            await factory.Time.AdvanceToNextScheduledHourAsync();
+            before = await factory.Services.GetRequiredService<TradingHost>().GetCityStateAsync();
+        }
+
+        var day = Assert.Single(before.Days);
+        Assert.Equal((0L, 10, 10_000L), (day.Day, day.Residents, day.TaxFen));
+        var item = Assert.Single(day.Items, entry => entry.Item == "ration");
+        Assert.Equal((10, 0, 10, 10), (item.Demand, item.Consumed, item.Shortfall, item.StockAfter));
+        Assert.NotNull(item.BuyOrderId);
+        Assert.Equal((11, 880), (item.BuyQuantity, item.BuyLimitPrice));
+        Assert.Equal(10, Assert.Single(before.Portfolio.Holdings, holding => holding.Category == "ration").Quantity);
+        Assert.Contains(before.Trades, trade => trade is { Side: "buy", Category: "ration", Quantity: 10, Price: 800 });
+
+        await using (var restarted = environment.CreateFactory())
+        {
+            var after = await restarted.Services.GetRequiredService<TradingHost>().GetCityStateAsync();
+            Assert.Equal(JsonSerializer.Serialize(before, json), JsonSerializer.Serialize(after, json));
+        }
+    }
+
     private static async Task<string> AuthenticateAsync(HttpClient client, string username, bool register)
     {
         using var response = await client.PostAsJsonAsync(register ? "/accounts" : "/sessions", new { username, password = Password });
@@ -575,20 +653,22 @@ public class TradingApiTests
     private static Task<Order[]> GetOrdersAsync(HttpClient client) => GetAsync<Order[]>(client, "/market/orders");
     private static Quote Grain(Market market) => Assert.Single(market.Quotes, quote => quote.Category == "grain");
 
-    private static Task<HttpResponseMessage> PostOrderAsync(HttpClient client, Market market, string side, int quantity, long limitPrice) =>
+    private static Task<HttpResponseMessage> PostOrderAsync(HttpClient client, Market market, string side, int quantity,
+        long limitPrice, string category = "grain") =>
         client.PostAsJsonAsync("/market/orders", new
         {
-            category = "grain", side, quantity, limitPrice, gameDay = market.Hour / 24, sentAt = market.ServerTime,
+            category, side, quantity, limitPrice, gameDay = market.Hour / 24, sentAt = market.ServerTime,
         });
 
     private static Task<HttpResponseMessage> PostCancelAsync(HttpClient client, Market market, long id) =>
         client.PostAsJsonAsync($"/market/orders/{id}/cancel", new { gameDay = market.Hour / 24, sentAt = market.ServerTime });
 
-    private static async Task<Order> PlaceOrderAsync(HttpClient client, Market market, string side, int quantity, long limitPrice)
+    private static async Task<Order> PlaceOrderAsync(HttpClient client, Market market, string side, int quantity,
+        long limitPrice, string category = "grain")
     {
-        using var response = await PostOrderAsync(client, market, side, quantity, limitPrice);
+        using var response = await PostOrderAsync(client, market, side, quantity, limitPrice, category);
         var order = await ReadAsync<Order>(response);
-        Assert.Equal(("grain", side, quantity, limitPrice), (order.Category, order.Side, order.Quantity, order.LimitPrice));
+        Assert.Equal((category, side, quantity, limitPrice), (order.Category, order.Side, order.Quantity, order.LimitPrice));
         Assert.True(order.Id > 0);
         return order;
     }

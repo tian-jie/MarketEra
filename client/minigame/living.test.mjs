@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ApiError, createApi, isMarket, isMarketChart } from "./assets/scripts/api.ts";
 import snapshotJson from "./living-response.fixture.json" with { type: "json" };
-import { dailyCards, housingCards, livingLayout, pricedLivingAction, readLiving, sizedWorkAction, usedAssetCards, workCards } from "./assets/scripts/living.ts";
+import { dailyCards, homeProduction, homeQuality, housingCards, inventoryStrip, livingLayout, maxNewBatches, pricedLivingAction, queuePanel, readLiving, recipeCatalog, sizedWorkAction, taskFinishHour, usedAssetCards, workButtonLabel, workCountdown } from "./assets/scripts/living.ts";
 import { MarketScreen } from "./assets/scripts/market-screen.ts";
 import { GameNavigation, marketCategories, quoteFor } from "./assets/scripts/view.ts";
 
@@ -18,10 +18,9 @@ const recipes = [
   { item: "ration", quantity: 1, hours: 1, fee: 500, inputs: [{ item: "grain", quantity: 2 }], tool: "farm-tool" },
   { item: "fine-ration", quantity: 1, hours: 2, fee: 5000, inputs: [{ item: "ration", quantity: 5 }], minimumSkill: 1 },
 ];
-const status = { mood: 55, lastMealSatisfied: false, lastMealHour: 7, nextMealHour: 31, clothingTier: 0 };
+const status = { mood: 55, foodTier: 0, clothingTier: 0 };
 const job = { item: "wood", quantity: 4, startedHour: 24, completesHour: 25 };
-const snapshot = { catalog, recipes, status, cash: 1200, availableCash: 800, job: null,
-  foodPolicy: { mealBudget: 1200, staple: "ration", mealEveryHours: 24 } };
+const snapshot = { catalog, recipes, status, cash: 1200, availableCash: 800, job: null };
 const actions = (cards) => cards.flatMap(({ buttons }) => buttons?.map(({ action }) => action) ?? []);
 
 function deferred() {
@@ -39,17 +38,17 @@ function screenWith(overrides, now = Date.now) {
 
 test("living cards use the available height and leave room only for visible controls", () => {
   const plain = livingLayout(780, false, false);
-  assert.deepEqual(plain, { listTop: 182, listHeight: 586, priceY: undefined, reviewY: undefined });
+  assert.deepEqual(plain, { listTop: 291, listHeight: 383, priceY: undefined, reviewY: undefined });
   const price = livingLayout(780, true, false);
   const review = livingLayout(780, false, true);
   const both = livingLayout(780, true, true);
   assert.equal(price.listTop + price.listHeight + 6, price.priceY);
-  assert.equal(price.priceY + 44, 768);
+  assert.equal(price.priceY + 44, 674);
   assert.equal(review.listTop + review.listHeight + 6, review.reviewY);
-  assert.equal(review.reviewY + 48, 768);
+  assert.equal(review.reviewY + 48, 674);
   assert.equal(both.listTop + both.listHeight + 6, both.reviewY);
   assert.equal(both.reviewY + 48 + 6, both.priceY);
-  assert.equal(both.priceY + 44, 768);
+  assert.equal(both.priceY + 44, 674);
   assert.ok(plain.listHeight > price.listHeight && price.listHeight > both.listHeight);
 });
 
@@ -73,55 +72,68 @@ test("four raw jobs, manufacturing requirements, and current job are server-driv
   assert.equal(readLiving({ rules: null, status: null, jobs: "bad" }), undefined);
   assert.deepEqual(readLiving({ rules: { items: [null, 7], recipes: "bad" }, jobs: [null] }).jobs, []);
   const normalized = readLiving({ ...snapshot, rules: { items: catalog, recipes }, jobs: [job] });
-  const raw = workCards(normalized, true);
-  assert.deepEqual(actions(raw), ["grain", "wood", "cloth", "iron"].map((item) => ({ action: "produce", item, quantity: 1 })));
-  assert.match(raw[0].lines[0], /木料 ×4.*第 2 天 01:00/);
-  assert.ok(raw.slice(1).every(({ buttons }) => !buttons[0].unavailable));
-  const manufacture = workCards(readLiving(snapshot), false);
-  assert.deepEqual(actions(manufacture), ["ration", "fine-ration"].map((item) => ({ action: "craft", item, quantity: 1 })));
-  assert.match(manufacture[1].lines.join(" "), /5\.00 金币.*粮食 ×2.*农具/);
-  assert.match(manufacture[2].lines.join(" "), /最低技能：1/);
-  assert.ok(!manufacture[1].buttons[0].unavailable);
+  const raw = recipeCatalog(normalized, true);
+  assert.deepEqual(raw.map(({ action }) => action), ["grain", "wood", "cloth", "iron"].map((item) => ({ action: "produce", item, quantity: 1 })));
+  assert.equal(raw.find(({ item }) => item === "wood").working, true);
+  assert.match(raw.find(({ item }) => item === "wood").outputText, /4 份 ／ 1h/);
+  assert.match(raw.find(({ item }) => item === "wood").formulaText, /自然资源/);
+  assert.ok(raw.filter(({ item }) => item !== "wood").every(({ buttonLabel, working }) => !working && buttonLabel === "采集"));
+  const manufacture = recipeCatalog(readLiving(snapshot), false);
+  assert.deepEqual(manufacture.map(({ action }) => action), ["ration", "fine-ration"].map((item) => ({ action: "craft", item, quantity: 1 })));
+  assert.match(manufacture[0].formulaText, /🌾×2 ＋ 🔨×1/);
+  assert.match(manufacture[0].costText, /5\.00 G/);
+  assert.match(manufacture[1].formulaText, /🥣×5/);
+  assert.match(manufacture[1].sublabel, /技能 ≥1/);
+  assert.ok(manufacture.every(({ buttonLabel }) => buttonLabel === "安排"));
 });
 
 test("work buttons count down estimated real time while awaiting server settlement", () => {
   const timing = { serverTime: 500000, workCompletesAt: 503001 };
   const view = readLiving({ ...snapshot, hour: 24, job: { ...job, completesHour: 27 }, ...timing }, 100000);
-  const raw = workCards(view, true, 100000);
-  const wood = raw.find(({ title }) => title === "木料").buttons[0];
+  const wood = recipeCatalog(view, true, "all", 100000).find(({ item }) => item === "wood");
   assert.equal(wood.working, true);
-  assert.equal(wood.unavailable, undefined);
-  assert.equal(wood.label, "正在工作中\n预计剩余 4秒\n追加排队");
-  assert.ok(raw.slice(1).filter(({ title }) => title !== "木料").every(({ buttons }) => !buttons[0].unavailable && buttons[0].label === "加入队列"));
-  assert.ok(workCards(view, false).slice(1).every(({ buttons }) => !buttons[0].unavailable && !buttons[0].working));
+  assert.equal(wood.buttonLabel, "追加排队\n剩余 4秒");
+  assert.ok(recipeCatalog(view, true, "all", 100000).filter(({ item }) => item !== "wood")
+    .every(({ buttonLabel, working }) => !working && buttonLabel === "采集"));
+  assert.ok(recipeCatalog(view, false).every(({ working }) => !working));
 
-  assert.equal(workCards(view, true, 101001).find(({ title }) => title === "木料").buttons[0].label, "正在工作中\n预计剩余 2秒\n追加排队");
-  assert.equal(workCards(view, true, 103001).find(({ title }) => title === "木料").buttons[0].label, "正在工作中\n等待服务器结算\n追加排队");
-  assert.equal(workCards(view, true, 200000).find(({ title }) => title === "木料").buttons[0].label, "正在工作中\n等待服务器结算\n追加排队");
+  assert.equal(workCountdown(view, 101001), "剩余 2秒");
+  assert.equal(workCountdown(view, 103001), "等待结算");
+  assert.equal(workCountdown(view, 200000), "等待结算");
+  assert.equal(workButtonLabel(view, 101001), "追加排队\n剩余 2秒");
   const settled = readLiving({ ...snapshot, hour: 27, job: null });
-  assert.ok(workCards(settled, true).slice(1).every(({ buttons }) => !buttons[0].unavailable && !buttons[0].working));
+  assert.ok(recipeCatalog(settled, true).every(({ working, buttonLabel }) => !working && buttonLabel === "采集"));
 
   const manufacturing = readLiving({ ...snapshot, hour: 32, job: { ...job, item: "ration", completesHour: 33 },
     serverTime: 500000, workCompletesAt: 4161000 }, 100000);
-  assert.equal(workCards(manufacturing, false, 100000).find(({ title }) => title === "基础口粮").buttons[0].label,
-    "正在工作中\n预计剩余 1时1分1秒\n追加排队");
-  assert.equal(workCards(readLiving({ ...snapshot, job }), true).find(({ title }) => title === "木料").buttons[0].label, "正在工作中\n剩余时间：—\n追加排队");
-  assert.equal(workCards(readLiving({ ...snapshot, job, serverTime: "bad", workCompletesAt: 503001 }, 100000), true, 100000)
-    .find(({ title }) => title === "木料").buttons[0].label, "正在工作中\n剩余时间：—\n追加排队");
+  assert.equal(workButtonLabel(manufacturing, 100000), "追加排队\n剩余 1时1分1秒");
+  assert.equal(workCountdown(readLiving({ ...snapshot, job }), 0), "剩余 —");
+  assert.equal(workCountdown(readLiving({ ...snapshot, job, serverTime: "bad", workCompletesAt: 503001 }, 100000), 100000), "剩余 —");
 });
 
 test("work queue displays waiting tasks, skipped reasons and supports valid batch counts", () => {
   const view = readLiving({ ...snapshot, hour: 24, job, activeWork: { id: 1, item: "wood", remainingBatches: 2 },
     workQueue: [{ id: 2, item: "grain", remainingBatches: 3 }, { id: 3, item: "ration", remainingBatches: 4 }],
     workFailures: [{ id: 4, item: "cloth", remainingBatches: 2, reason: "insufficient_inventory" }] });
-  const cards = workCards(view, true);
-  assert.match(cards[0].lines.join(" "), /全部预计剩余 10 游戏小时/);
-  assert.match(cards[0].lines.join(" "), /等待中：9 \/ 100 批/);
-  const failure = cards.find(({ title }) => title === "已跳过的任务");
-  assert.match(failure.lines[0], /布匹.*库存不足/);
-  assert.deepEqual(failure.buttons[0].action, { action: "clear-work-failures" });
-  assert.deepEqual(cards.find(({ title }) => title.startsWith("排队 1")).buttons[0].action, { action: "cancel-work", reference: "2" });
-  assert.match(cards.find(({ title }) => title.startsWith("排队 2")).title, /基础口粮/);
+  const panel = queuePanel(view, 0);
+  assert.match(panel.estimateLabel, /全部预计剩余 10 游戏小时/);
+  assert.match(panel.estimateLabel, /资源不足时跳过/);
+  assert.equal(panel.waitingLabel, "9 / 100");
+  assert.equal(panel.pendingCount, 3);
+  assert.equal(panel.stateLabel, "队列运行中");
+  assert.match(panel.taskLabel, /木料 · 采集 ×3/);
+  assert.equal(panel.tasks[0].current, true);
+  assert.match(panel.tasks[0].name, /木料 · 采集 ×3/);
+  assert.match(panel.tasks[0].batchLabel, /预计 第 2 天 03:00/);
+  const queued = panel.tasks.filter(({ current }) => !current);
+  assert.equal(queued.length, 2);
+  assert.deepEqual(queued[0].action, { action: "cancel-work", reference: "2" });
+  assert.match(queued[1].name, /基础口粮/);
+  assert.equal(panel.failures.length, 1);
+  assert.match(panel.failures[0].text, /布匹.*库存不足/);
+  assert.deepEqual(panel.failures[0].action, { action: "clear-work-failures" });
+  assert.equal(taskFinishHour(view), 27);
+  assert.equal(maxNewBatches(view), 91);
   assert.deepEqual(sizedWorkAction({ action: "produce", item: "wood", quantity: 1 }, "42"),
     { action: "produce", item: "wood", quantity: 42 });
   for (const invalid of ["", "0", "-1", "1.5", "2147483648"])
@@ -129,23 +141,53 @@ test("work queue displays waiting tasks, skipped reasons and supports valid batc
   assert.equal(sizedWorkAction({ action: "cancel-work", reference: "2" }, "1"), undefined);
 });
 
+test("home panels summarize the running task, quality tiers and common stock", () => {
+  const view = readLiving({ ...snapshot, hour: 24, job: { ...job, completesHour: 25 },
+    activeWork: { id: 1, item: "wood", remainingBatches: 2 }, serverTime: 500000, workCompletesAt: 503001,
+    status: { mood: 55, foodTier: 0, clothingTier: 0, housingTier: 1, needLevel: 3 },
+    skills: [{ item: "wood", level: 2 }],
+    inventory: [{ item: "grain", availableQuantity: 4 }, { item: "wood", availableQuantity: 0 }] }, 100000);
+  const home = homeProduction(view, 100000);
+  assert.equal(home.jobName, "木料 · 采集");
+  assert.equal(home.batchLabel, "×3 批");
+  assert.equal(home.finishText, "预计 03:00 完成");
+  assert.equal(home.remainingText, "剩余约 4 秒");
+  assert.equal(home.waitingLabel, "2 / 100");
+  assert.equal(home.stateLabel, "队列运行中");
+  assert.equal(homeProduction(readLiving({ ...snapshot, job: null }), 0).jobName, "队列暂时空闲");
+  assert.equal(homeProduction(readLiving({ ...snapshot, job: null }), 0).stateLabel, "队列空闲");
+  const idle = homeProduction(readLiving({ ...snapshot, job: null, serverTime: 500000, workCompletesAt: 500000 }), 100000);
+  assert.equal(idle.remainingText, "等待安排");
+  const quality = homeQuality(view);
+  assert.equal(quality.tag, "舒适生活");
+  assert.deepEqual(quality.metrics.map(({ label, value }) => `${label}:${value}`),
+    ["居住:普通木屋", "饮食:基础保障", "专业:木料 Lv.2"]);
+  assert.equal(homeQuality(readLiving({ ...snapshot, status: { mood: 55, foodTier: 2, clothingTier: 0 }, skills: [] })).metrics[1].value, "高级餐食");
+  assert.equal(homeQuality(null).metrics[0].value, "—");
+  const stock = inventoryStrip(view);
+  assert.deepEqual(stock.map(({ name, count }) => `${name} ${count}`), ["粮食 4", "木料 0"]);
+  assert.equal(stock[0].glyph, "🌾");
+});
+
 test("manufacturing and the active job remain actionable ahead of long queues", () => {
   const workQueue = Array.from({ length: 100 }, (_, i) => ({ id: i + 2, item: "wood", remainingBatches: 1 }));
   const view = readLiving({ ...snapshot, hour: 32, job: { ...job, item: "ration", completesHour: 33 }, workQueue });
-  const cards = workCards(view, false);
-  const ration = cards.find(({ title }) => title === "基础口粮");
-  const fine = cards.find(({ title }) => title === "高级口粮");
-  assert.ok(cards.indexOf(ration) < cards.findIndex(({ title }) => title.startsWith("排队 1")));
-  assert.ok(cards.indexOf(fine) < cards.findIndex(({ title }) => title.startsWith("排队 1")));
-  assert.equal(ration.buttons[0].working, true);
-  assert.ok(!ration.buttons[0].unavailable);
-  assert.match(ration.buttons[0].label, /追加排队/);
-  assert.equal(fine.buttons[0].label, "加入队列");
-  assert.deepEqual(sizedWorkAction(ration.buttons[0].action, "3"), { action: "craft", item: "ration", quantity: 3 });
-  assert.deepEqual(sizedWorkAction(fine.buttons[0].action, "4"), { action: "craft", item: "fine-ration", quantity: 4 });
+  const cards = recipeCatalog(view, false);
+  const ration = cards.find(({ item }) => item === "ration");
+  const fine = cards.find(({ item }) => item === "fine-ration");
+  assert.equal(ration.working, true);
+  assert.match(ration.buttonLabel, /追加排队/);
+  assert.equal(fine.working, false);
+  assert.equal(fine.buttonLabel, "安排");
+  assert.deepEqual(sizedWorkAction(ration.action, "3"), { action: "craft", item: "ration", quantity: 3 });
+  assert.deepEqual(sizedWorkAction(fine.action, "4"), { action: "craft", item: "fine-ration", quantity: 4 });
+  assert.equal(maxNewBatches(view), 0);
+  assert.equal(maxNewBatches(readLiving({ ...snapshot, job: null })), 101);
+  assert.equal(queuePanel(view, 0).stateLabel, "队列运行中");
+  assert.equal(queuePanel(view, 0).taskLabel, "基础口粮 · 制造 ×1 · 剩余 —");
 });
 
-test("life cards show real food budget, missed meal, skills, and equipment capabilities", () => {
+test("life cards show skills and equipment capabilities without meal upkeep", () => {
   const cards = dailyCards(readLiving({ ...snapshot, inventory: [{ item: "ration", availableQuantity: 0 },
     { item: "fine-ration", availableQuantity: 2 }, { item: "clothes", availableQuantity: 1 }],
     skills: [{ item: "wood", level: 2 }], equippedClothingId: 2, assets: [
@@ -154,7 +196,8 @@ test("life cards show real food budget, missed meal, skills, and equipment capab
       { id: 4, item: "clothes", remainingHours: 40, designHours: 100, askingPrice: 100 },
     ] }));
   assert.match(cards[0].lines.join(" "), /心情 55.*衣物等级 0.*木料 2/);
-  assert.match(cards[1].lines.join(" "), /未满足.*基础口粮可用：0.*缺货时按市场规则补货.*12\.00 金币.*24 游戏小时/);
+  assert.ok(!cards.some(({ title }) => title.includes("餐食")));
+  assert.match(cards.find(({ title }) => title === "高级口粮").lines[0], /食用可提升心情和餐食等级/);
   assert.match(cards.find(({ title }) => title.includes("已装备")).lines[0], /30 \/ 100/);
   assert.deepEqual(actions(cards), [{ action: "eat", item: "fine-ration" }, { action: "equip", item: "clothes" },
     { action: "unequip" }, { action: "equip", item: "clothes", reference: "3" }]);
@@ -185,30 +228,31 @@ test("housing shows per-unit offers and only emits operations with sufficiently 
   assert.match(housingCards(readLiving(snapshot))[0].title, /未提供住房/);
 });
 
-test("camelCase LivingView JSON uses numeric enum kinds, per-instance IDs, and a global meal policy", () => {
+test("camelCase LivingView JSON uses numeric enum kinds and per-instance IDs", () => {
   const view = readLiving(snapshotJson);
-  const raw = workCards(view, true);
-  assert.match(raw[0].lines[0], /基础口粮 ×1.*第 2 天 09:00/);
-  assert.equal(raw[2].title, "木料");
-  assert.match(raw[2].lines[0], /产出 6/);
+  const panel = queuePanel(view, 0);
+  assert.match(panel.taskLabel, /基础口粮 · 制造 ×1/);
+  assert.match(panel.tasks[0].batchLabel, /预计 第 2 天 09:00/);
+  const wood = recipeCatalog(view, true).find(({ item }) => item === "wood");
+  assert.equal(wood.name, "木料");
+  assert.match(wood.outputText, /6 份 ／ 1h/);
   assert.equal(view.playerId, snapshotJson.playerId);
   assert.deepEqual(actions(housingCards(view)), [{ action: "build-house", item: "plain" },
     { action: "build-house", item: "luxury" }, { action: "rent-house", reference: "2", limitPrice: 6000 }]);
   const life = dailyCards(view);
   assert.match(life[0].lines.join(" "), /心情 57.*需求层次 2.*精神面貌 2.*餐食等级 1.*衣物等级 1/);
-  assert.match(life[1].lines.join(" "), /12\.00 金币（全服，含手续费）.*上次口粮批次：基础口粮 #225 ×1/);
-  assert.match(dailyCards(readLiving({ ...snapshotJson, foodPolicy: { ...snapshotJson.foodPolicy, mealBudget: 0 } }))[1].lines.join(" "), /全服预算为零，不补货/);
+  assert.ok(!life.some(({ title }) => title.includes("餐食")));
   assert.deepEqual(actions(life), [{ action: "eat", item: "fine-ration" }, { action: "unequip" }]);
 
   const used = usedAssetCards(view);
   assert.match(used.find(({ title }) => title.endsWith("#41")).lines.join(" "), /72 \/ 100.*任务使用中/);
   assert.match(used.find(({ title }) => title.endsWith("#42")).lines.join(" "), /已装备/);
-  assert.match(used.find(({ title }) => title.endsWith("#47")).lines.join(" "), /95 \/ 100.*16\.90 金币.*机器人 #0/);
+  assert.match(used.find(({ title }) => title.endsWith("#47")).lines.join(" "), /95 \/ 100.*16\.90 金币.*玩家/);
   assert.equal(used.filter(({ title }) => title.endsWith("#44")).length, 1);
   assert.deepEqual(actions(used), [{ action: "list-used", reference: "43" }, { action: "unlist-used", reference: "44" },
     { action: "buy-used", reference: "47", limitPrice: 1690 }, { action: "buy-used", reference: "48", limitPrice: 12900 }]);
   assert.deepEqual(actions(usedAssetCards(readLiving({ ...snapshotJson, playerId: null }))).filter(({ action }) => action === "buy-used"),
-    [{ action: "buy-used", reference: "47", limitPrice: 1690 }]);
+    []);
   assert.deepEqual(actions(usedAssetCards(readLiving({ ...snapshotJson, assets: [], listings: [null, { asset: {} },
     { ...snapshotJson.listings[1], asset: { ...snapshotJson.listings[1].asset, askingPrice: 0 } }] }))), []);
 });
@@ -241,7 +285,7 @@ test("real-shaped GET and POST JSON drive listing, unlisting, buying, and premiu
     if (action.action === "list-used" || action.action === "unlist-used") {
       const asset = world.assets.find(({ id }) => id === Number(action.reference));
       asset.askingPrice = action.limitPrice ?? null;
-      if (asset.askingPrice) world.listings.push({ asset, sellerId: world.playerId, sellerBotIndex: null });
+      if (asset.askingPrice) world.listings.push({ asset, sellerId: world.playerId });
       else world.listings = world.listings.filter((listing) => listing.asset.id !== asset.id);
     } else if (action.action === "buy-used") {
       const listing = world.listings.find(({ asset }) => asset.id === 47);
@@ -284,7 +328,6 @@ test("real-shaped GET and POST JSON drive listing, unlisting, buying, and premiu
   await screen.performLiving(food().action);
   assert.equal(food().unavailable, true);
   assert.match(dailyCards(screen.living)[0].lines.join(" "), /心情 65.*餐食等级 2/);
-  assert.equal(screen.living.status.nextMealHour, 55);
   assert.deepEqual(requests, expected);
 });
 
@@ -299,7 +342,7 @@ test("luxury use locks the item until stopped and gates other luxuries", async (
   const before = { ...snapshotJson, catalog: [...snapshotJson.catalog, ...luxuryItems], inventory,
     status: { ...snapshotJson.status, esteem: 0 }, lastLuxuryUse: null };
   const after = { ...before, status: { ...before.status, esteem: 1 }, lastLuxuryUse: { usedHour: 32, expiresHour: 104, assetId: 99,
-    source: { batchId: 584, item: "jewelry", quantity: 1, producerId: null, producerBotIndex: 0, producedHour: 30, origin: "production" } },
+    source: { batchId: 584, item: "jewelry", quantity: 1, producerId: null, producedHour: 30, origin: "production" } },
     assets: [...(before.assets ?? []), { id: 99, item: "jewelry", remainingHours: 72, designHours: 78000 }],
     inventory: inventory.map((entry) => entry.item === "jewelry" ? { ...entry, quantity: 1, availableQuantity: 1 } : entry) };
   const posts = [];
@@ -440,6 +483,8 @@ test("dynamic commodities flow through market, chart, and order using quoted pri
   assert.deepEqual(marketCategories(null), ["grain", "cloth", "iron"]);
   const actual = await api.market();
   assert.deepEqual(marketCategories(actual), ["grain", "cloth", "iron", "wood", "new-product"]);
+  // Creator's bundler compiles array spread of a Set to concat, which yields [Set]; keep plain strings.
+  assert.ok(marketCategories(actual).every((id) => typeof id === "string"));
   assert.equal(quoteFor(actual, "wood").price, 437);
   assert.equal(quoteFor(actual, "grain"), undefined);
   assert.deepEqual(await api.chart("new-product"), chart);

@@ -21,7 +21,11 @@ internal static class WorldDatabase
 
     internal static async Task EnsureSchemaAsync(WorldDbContext db)
     {
-        if (await TableExistsAsync(db, "\"__EFMigrationsHistory\""))
+        // Databases created before the meal requirement was removed still carry its columns;
+        // bot-era tables are dropped because the city demand system replaces them.
+        if (await TableExistsAsync(db, "\"__EFMigrationsHistory\"") ||
+            await ColumnExistsAsync(db, "living_settings", "mealbudget") ||
+            await TableExistsAsync(db, "trading_bots"))
         {
             await db.Database.ExecuteSqlRawAsync("""
                 DROP TABLE IF EXISTS
@@ -30,6 +34,7 @@ internal static class WorldDatabase
                     trading_player_holdings, trading_bot_holdings, trading_fills, trading_orders,
                     living_settings, living_catalog, living_recipes, living_recipe_inputs,
                     living_housing_settings, living_housing_plans,
+                    living_city_settings, living_city_consumption,
                     "__EFMigrationsHistory"
                 """);
         }
@@ -45,5 +50,12 @@ internal static class WorldDatabase
     private static Task<bool> TableExistsAsync(WorldDbContext db, string name) =>
         db.Database.SqlQuery<bool>($"""
             SELECT to_regclass({name}) IS NOT NULL AS "Value"
+            """).SingleAsync();
+
+    private static Task<bool> ColumnExistsAsync(WorldDbContext db, string table, string column) =>
+        db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema = current_schema() AND lower(table_name) = lower({table})
+                    AND lower(column_name) = lower({column})) AS "Value"
             """).SingleAsync();
 }
