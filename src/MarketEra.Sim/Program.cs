@@ -1,9 +1,16 @@
 using MarketEra.Economy.Scenario;
 using MarketEra.Economy.Simulation;
+using MarketEra.Sim;
+
+if (args is ["--city-rations"])
+{
+    CityRationReport.Write(Console.Out);
+    return 0;
+}
 
 if (args.Length < 1)
 {
-    Console.Error.WriteLine("Usage: dotnet run --project src/MarketEra.Sim -- <scenario.json>");
+    Console.Error.WriteLine("Usage: dotnet run --project src/MarketEra.Sim -- <scenario.json> | --city-rations");
     return 1;
 }
 
