@@ -16,6 +16,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\MarketEra.Economy\MarketEra.Economy.csproj" />
+    <ProjectReference Include="..\..\src\MarketEra.Sim\MarketEra.Sim.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="..\..\scenarios\phase0-parameters.json" Link="scenarios\phase0-parameters.json" CopyToOutputDirectory="PreserveNewest" />

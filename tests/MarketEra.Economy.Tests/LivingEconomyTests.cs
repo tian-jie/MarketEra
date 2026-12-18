@@ -7,6 +7,28 @@ namespace MarketEra.Economy.Tests;
 public sealed class LivingEconomyTests
 {
     [Fact]
+    public void ExpandingAnExistingCityPreservesJobsAndOnlySeedsNewBotsOnce()
+    {
+        var seed = TradingWorld.CreateCityWorld().Capture();
+        var world = new TradingWorld(seed with
+        {
+            Bots = seed.Bots[..100],
+            Living = seed.Living! with { Bots = seed.Living!.Bots[..100] },
+        });
+        world.AdvanceHour();
+        var before = world.Capture();
+        Assert.Contains(before.Living!.Bots, bot => bot.Job is not null);
+        Assert.True(world.ExpandCityBots());
+        var after = world.Capture();
+        Assert.Equal(160, after.Bots.Length);
+        Assert.Equal(160, after.Living!.Bots.Length);
+        Assert.Equal(before.Bots.Select(bot => bot.Cash), after.Bots[..100].Select(bot => bot.Cash));
+        Assert.Equal(before.Living.Bots.Select(bot => bot.Job?.Item), after.Living.Bots[..100].Select(bot => bot.Job?.Item));
+        Assert.All(after.Bots[100..], bot => Assert.Equal(300_000, bot.Cash));
+        Assert.False(new TradingWorld(after).ExpandCityBots());
+    }
+
+    [Fact]
     public void CityAndBotsTradeBothResidentGoodsWithoutPlayerOrders()
     {
         var world = TradingWorld.CreateCityWorld();
@@ -15,63 +37,72 @@ public sealed class LivingEconomyTests
         var city = state.Living!.City!;
         Assert.InRange(city.RationsConsumed, 1, 7 * 160);
         Assert.InRange(city.ClothesConsumed, 1, 2 * 160);
-        Assert.InRange(Assert.Single(state.Players).Portfolio.Cash, 0, 54_618_239);
+        Assert.Equal(0, Assert.Single(state.Players).Portfolio.Cash);
     }
 
     [Fact]
-    public void FreshCityConsumesRealFillsWithoutCarryingOverShortagesOrRefillingItsCash()
+    public void CityFundsTheShortfallOnFillsAndKeepsBuyingAfterRestoreWithZeroCash()
     {
         var seed = TradingWorld.CreateCityWorld().Capture();
-        Assert.Equal(100, seed.Bots.Length);
+        Assert.Equal(160, seed.Bots.Length);
         Assert.All(seed.Bots, bot => Assert.Equal(300_000, bot.Cash));
         Assert.Null(seed.Living!.Rules.Housing);
         var buyer = Assert.Single(seed.Players);
-        Assert.Equal(160L * (30 * 3_150 + 8 * 30_858), buyer.Portfolio.Cash);
+        Assert.Equal(0, buyer.Portfolio.Cash);
         var world = new TradingWorld(seed with { Bots = [], Living = seed.Living with { Bots = [] } });
         var seller = world.AddPlayer();
         world = new TradingWorld(world.Capture() with
         {
             Players = [buyer with { Portfolio = buyer.Portfolio with { Cash = 3_460 } },
-                new(seller, new(0, [new("ration", 2)]), [])],
+                new(seller, new(0, [new("ration", 3)]), [])],
             Living = seed.Living with
             {
                 Bots = [],
                 Players = [.. seed.Living.Players, new(seller, new(
-                    [new(1_000, "ration", 2, 0, seller, null, "startup", [])], null, []))]
+                    [new(1_000, "ration", 3, 0, seller, null, "startup", [])], null, []))]
             }
         });
         Assert.Empty(world.GetLiving(seller).Houses);
         Assert.Equal("housing_disabled", Assert.Throws<TradingException>(() =>
             world.ActLiving(seller, "rent-house", null, "1", 1, 1)).Code);
         AdvanceTo(world, 7);
-        var cityBid = Assert.Single(world.Capture().Orders!).Order;
-        Assert.Equal((1, 3_410L), (cityBid.Quantity, cityBid.LimitPrice));
+        var cityBid = world.Capture().Orders!.Single(order => order.Order.Category == "ration").Order;
+        Assert.Equal((4_960, 3_410L), (cityBid.Quantity, cityBid.LimitPrice));
+        Assert.Equal(3_460, world.Capture().Players.Single(player => player.Id == buyer.Id).Portfolio.Cash);
         var order = world.PlaceOrder(seller, "ration", "sell", 2, 3_410);
-        Assert.Equal(1, order.Remaining);
-        Assert.Equal(3_360, world.Portfolio(seller).Cash);
+        Assert.Equal(0, order.Remaining);
+        Assert.Equal(6_770, world.Portfolio(seller).Cash);
         var saved = world.Capture();
-        Assert.Equal(1, saved.Living!.City!.RationsConsumed);
-        Assert.Equal(159, saved.Living.City.RationsNeeded);
+        Assert.Equal(2, saved.Living!.City!.RationsConsumed);
+        Assert.Equal(158, saved.Living.City.RationsNeeded);
         Assert.Empty(saved.Players.Single(player => player.Id == buyer.Id).Portfolio.Holdings);
+        Assert.Equal(0, saved.Players.Single(player => player.Id == buyer.Id).Portfolio.Cash);
         world = new TradingWorld(JsonSerializer.Deserialize<TradingSnapshot>(JsonSerializer.Serialize(saved))!);
+        Assert.Equal(0, world.PlaceOrder(seller, "ration", "sell", 1, 3_410).Remaining);
         AdvanceTo(world, 24);
-        Assert.Equal(new CityConsumptionSnapshot(160, 159, 160, 1, 0), world.Capture().Living!.City);
+        Assert.Equal(new CityConsumptionSnapshot(160, 157, 160, 3, 0), world.Capture().Living!.City);
         AdvanceTo(world, 25);
-        Assert.Equal(new CityConsumptionSnapshot(160, 160, 160, 1, 0), world.Capture().Living!.City);
-        AdvanceTo(world, 101);
-        Assert.Equal(new CityConsumptionSnapshot(160, 160, 160, 1, 0), world.Capture().Living!.City);
-        Assert.Empty(world.Capture().Orders!);
+        Assert.Equal(new CityConsumptionSnapshot(160, 160, 160, 3, 0), world.Capture().Living!.City);
         Assert.Equal(0, world.Capture().Players.Single(player => player.Id == buyer.Id).Portfolio.Cash);
     }
 
     [Theory]
     [InlineData("ration", 1_600, 3_100, 3_410L, 3_200)]
-    [InlineData("ration", 3_200, 3_100, 3_178L, 1_600)]
-    [InlineData("ration", 4_000, 3_100, 3_119L, 800)]
+    [InlineData("ration", 2_400, 6_200, 6_355L, 2_400)]
+    [InlineData("ration", 3_200, 3_100, 3_100L, 1_600)]
+    [InlineData("ration", 4_000, 3_100, 2_945L, 800)]
+    [InlineData("ration", 4_640, 3_100, 2_821L, 160)]
     [InlineData("ration", 4_800, 3_100, null, 0)]
-    [InlineData("ration", 3_200, 4_000, null, 0)]
-    [InlineData("clothes", 768, 30_808, 31_578L, 384)]
-    public void CityBidUsesStockCoverageAndRespectsTheTradingBand(string item, int stock, long previousClose,
+    [InlineData("ration", 1_600, 6_200, 6_510L, 3_200)]
+    [InlineData("ration", 1_600, 9_300, 9_300L, 3_200)]
+    [InlineData("ration", 1_600, 10_000, 10_000L, 3_200)]
+    [InlineData("ration", 4_000, 2_015, 1_965L, 800)]
+    [InlineData("ration", 4_000, 930, 930L, 800)]
+    [InlineData("ration", 4_000, 900, 900L, 800)]
+    [InlineData("ration", 1_600, 900, 990L, 3_200)]
+    [InlineData("ration", 4_000, 9_300, 8_835L, 800)]
+    [InlineData("clothes", 768, 30_808, 30_808L, 384)]
+    public void CityBidDampensPriceMovesAwayFromValueBasedOnStock(string item, int stock, long previousClose,
         long? expectedPrice, int expectedQuantity)
     {
         var seed = TradingWorld.CreateCityWorld().Capture();
@@ -178,7 +209,11 @@ public sealed class LivingEconomyTests
         var world = new TradingWorld(seed with
         {
             Hour = 7,
-            Players = [buyer with { Portfolio = buyer.Portfolio with { Cash = 0 } }],
+            Players = [buyer with { Portfolio = buyer.Portfolio with { Holdings = [new("ration", 4_800)] } }],
+            Living = seed.Living! with
+            {
+                Players = [new(buyer.Id, new([new(1_000, "ration", 4_800, 0, null, null, "startup", [])], null, []))]
+            },
             Markets = seed.Markets.Select(market => market.Category == "ration"
                 ? market with { PreviousClose = 3_300, DayPreviousClose = 3_300 } : market).ToArray()
         });
@@ -186,8 +221,8 @@ public sealed class LivingEconomyTests
         var order = world.PlaceOrder(customer, "ration", "buy", 100, 3_400);
         AdvanceTo(world, 9);
         var bots = world.Capture().Living!.Bots;
-        Assert.Equal(50, bots.Count(bot => bot.BotQuoteStreaks!.Contains(new("ration", 2))));
-        Assert.Equal(50, bots.Count(bot => bot.BotQuoteStreaks!.All(streak => streak.Item != "ration")));
+        Assert.Equal(80, bots.Count(bot => bot.BotQuoteStreaks!.Contains(new("ration", 2))));
+        Assert.Equal(80, bots.Count(bot => bot.BotQuoteStreaks!.All(streak => streak.Item != "ration")));
         world.CancelOrder(customer, order.Id);
         world.AdvanceHour();
         Assert.All(world.Capture().Living!.Bots, bot =>
@@ -197,8 +232,8 @@ public sealed class LivingEconomyTests
         world = new TradingWorld(world.Capture());
         AdvanceTo(world, 14);
         bots = world.Capture().Living!.Bots;
-        Assert.Equal(50, bots.Count(bot => bot.BotQuoteStreaks!.Contains(new("ration", 2))));
-        Assert.Equal(50, bots.Count(bot => bot.BotQuoteStreaks!.Contains(new("ration", 4))));
+        Assert.Equal(80, bots.Count(bot => bot.BotQuoteStreaks!.Contains(new("ration", 2))));
+        Assert.Equal(80, bots.Count(bot => bot.BotQuoteStreaks!.Contains(new("ration", 4))));
     }
 
     [Fact]

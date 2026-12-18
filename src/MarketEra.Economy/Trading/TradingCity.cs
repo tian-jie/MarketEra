@@ -7,19 +7,15 @@ public sealed partial class TradingWorld
     private const int CityPopulation = 160;
     private const int CityReserveDays = 30;
     private const int CityEmergencyDays = 10;
-    private const int CityBudgetHours = 30 * 24;
+    private const int CityNeutralDays = (CityEmergencyDays + CityReserveDays) / 2;
     private CityConsumptionSnapshot? _city;
+
+    private static bool IsCityBuyer(Account account) => account.PlayerId == CityBuyerId;
 
     public static TradingWorld CreateCityWorld()
     {
         var world = new TradingWorld(LivingRules.Default, cityLaunch: true);
-        var budget = CityNeeds.Sum(need =>
-        {
-            var price = world._livingItems[need.Item].InitialPrice;
-            var cycles = (CityBudgetHours + need.Interval - 1) / need.Interval;
-            return checked((price + (long)Commission(price)) * CityPopulation * cycles);
-        });
-        var buyer = new Account(budget) { PlayerId = CityBuyerId };
+        var buyer = new Account(0) { PlayerId = CityBuyerId };
         world.InitializeLiving(buyer);
         world._players.Add(CityBuyerId, buyer);
         world._city = new(CityPopulation, 0, 0, 0, 0);
@@ -52,7 +48,7 @@ public sealed partial class TradingWorld
             if (order is not null && order.LimitPrice == price && order.Remaining <= needed) continue;
             if (order is not null) Cancel(order);
             if (price is not { } limit) continue;
-            var quantity = (int)Math.Min(needed, buyer.AvailableCash / limit);
+            var quantity = (int)Math.Min(needed, long.MaxValue / limit);
             while (quantity > 0 && Rejection(buyer, market, true, quantity, limit) is not null) quantity--;
             if (quantity > 0) Submit(buyer, market, true, quantity, limit);
         }
@@ -61,18 +57,22 @@ public sealed partial class TradingWorld
     private long? CityBidPrice(Market market, decimal stockDays)
     {
         if (stockDays >= CityReserveDays) return null;
-        if (stockDays <= CityEmergencyDays) return market.UpperLimit;
 
+        var close = market.PreviousClose;
         var value = _livingItems[market.Category].InitialPrice;
-        var pressure = (CityReserveDays - stockDays) / (CityReserveDays - CityEmergencyDays);
-        var price = value + Math.Max(0, market.UpperLimit - value) * pressure * pressure;
-        var limit = (long)decimal.Min(market.UpperLimit, decimal.Round(price, 0, MidpointRounding.AwayFromZero));
-        return limit >= market.LowerLimit ? limit : null;
+        var ratio = (decimal)close / value;
+        var pressure = decimal.Clamp((CityNeutralDays - stockDays) / (CityReserveDays - CityNeutralDays), -1m, 1m);
+        var resistance = pressure >= 0
+            ? decimal.Clamp((ratio - 1m) / (3m - 1m), 0m, 1m)
+            : decimal.Clamp((1m - ratio) / (1m - 0.3m), 0m, 1m);
+        var distance = pressure >= 0 ? market.UpperLimit - close : close - market.LowerLimit;
+        var bid = close + distance * pressure * (1m - resistance);
+        return (long)decimal.Round(bid, 0, MidpointRounding.AwayFromZero);
     }
 
     private void ConsumeCityPurchase(Account buyer, string item, int quantity)
     {
-        if (_city is null || buyer.PlayerId != CityBuyerId) return;
+        if (_city is null || !IsCityBuyer(buyer)) return;
         SatisfyCityDemand(buyer, item, quantity);
     }
 
