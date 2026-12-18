@@ -1,0 +1,33 @@
+{
+  "skills": {
+    "tdesign-composition": {
+      "commit": "8dd5a9c9115c40d4294884127de44c2872592c95",
+      "computedHash": "d19bca4126402fbcb56a8155fc2535647ed40e66fb48a8a38bae2f534da8ef17",
+      "skillPath": "skills/tdesign-composition/SKILL.md",
+      "source": "liweijie0812/tdesign-skills",
+      "sourceType": "github"
+    },
+    "tdesign-design-spec": {
+      "commit": "8dd5a9c9115c40d4294884127de44c2872592c95",
+      "computedHash": "81c7eebec7b52789156ad888182cdb6bce2dbcd93507833eef91dbf9e3662ef9",
+      "skillPath": "skills/tdesign-design-spec/SKILL.md",
+      "source": "liweijie0812/tdesign-skills",
+      "sourceType": "github"
+    },
+    "tdesign-mobile-vue": {
+      "commit": "8dd5a9c9115c40d4294884127de44c2872592c95",
+      "computedHash": "a02e29516f5525159c3bac1871b843f1168d6e9c789a97377d5acc25cc190b87",
+      "skillPath": "skills/tdesign-mobile-vue/SKILL.md",
+      "source": "liweijie0812/tdesign-skills",
+      "sourceType": "github"
+    },
+    "tdesign-vue-next": {
+      "commit": "8dd5a9c9115c40d4294884127de44c2872592c95",
+      "computedHash": "4aa9fda15b50e5718dba2f601694ec784045cfeaee13d333ee641edc6ddeafa3",
+      "skillPath": "skills/tdesign-vue-next/SKILL.md",
+      "source": "liweijie0812/tdesign-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
