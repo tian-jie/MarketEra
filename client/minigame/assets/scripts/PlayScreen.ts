@@ -2,11 +2,11 @@ import { _decorator, Button, Canvas, Color, Component, EditBox, Graphics, Label,
 import { createApi, resolveApiBaseUrl, type Category, type LivingAction, type MarketChart, type PortfolioTrade, type Quote, type Side, type Order, type TradePage } from "./api.ts";
 import { MarketScreen } from "./market-screen.ts";
 import { createMarketStream } from "./market-stream.ts";
-import { dailyCards, housingCards, livingLayout, livingName, pricedLivingAction, sizedWorkAction, usedAssetCards, workButtonLabel, workCards } from "./living.ts";
+import { housingCards, livingLayout, livingName, pricedLivingAction, sizedWorkAction, usedAssetCards, workButtonLabel, workCards } from "./living.ts";
 import { GameNavigation, dailyCandleChange, dailyCandleSelection, dailyChart, depthRows, errorMessage, estimateHolding, formatAverageCost, formatGameHour, formatHourOfDay, formatMoney, formatSignedMoney, formatSignedPercent, formatTurnoverScale, intradayChart, marketCategories, orderStatusName, percentScale, phaseName, quoteFor, sideName, turnoverLabels, type ChartTab } from "./view.ts";
 
 const { ccclass, property } = _decorator;
-const livingTabs = ["采集", "制造", "生活", "二手", "住房"] as const;
+const livingTabs = ["采集", "制造", "二手", "住房"] as const;
 type LivingTab = typeof livingTabs[number];
 const W = 390;
 const H = 780;
@@ -338,7 +338,7 @@ export class PlayScreen extends Component {
     const reviewLabel = this.label(this.root, "", 24, 656, 167, 48, 13, ink);
     reviewLabel.enableWrapText = true;
     const confirm = this.button("确认", 198, 658, 82, 44, () => {
-      if (!review || !ready() || !reviewAvailable()) return;
+      if (!review || !ready()) return;
       const { action } = review;
       review = undefined;
       void this.screen.performLiving(action);
@@ -359,13 +359,13 @@ export class PlayScreen extends Component {
     let buttons: { button: Button; unavailable: boolean }[] = [];
     let workingLabels: Label[] = [];
     const cardsFor = () => !this.screen.living ? [] : tab === "住房" ? housingCards(this.screen.living)
-      : tab === "二手" ? usedAssetCards(this.screen.living) : tab === "生活" ? dailyCards(this.screen.living)
+      : tab === "二手" ? usedAssetCards(this.screen.living)
         : workCards(this.screen.living, tab === "采集");
     let cards = cardsFor();
-    const reviewAvailable = () => review?.action.action !== "use-luxury" || cards.some(({ buttons }) =>
-      buttons?.some(({ action, unavailable }) => action.action === "use-luxury" && action.item === review?.action.item && !unavailable));
     return () => {
       const { living, livingLoading, livingBusy, livingError, livingActionError, livingActionDone } = this.screen;
+      for (const { tab: entry, button } of tabs)
+        if (entry === "住房") button.node.active = living?.housingAvailable === true;
       status.color = feedback || livingActionError || livingError ? warning : muted;
       status.string = livingBusy ? "正在提交，请勿重复操作…" : feedback || (livingError ? errorMessage(livingError)
         : livingActionError ? errorMessage(livingActionError) : livingLoading ? "正在更新经营数据…"
@@ -449,10 +449,9 @@ export class PlayScreen extends Component {
       }
       if (living) for (const label of workingLabels) label.string = workButtonLabel(living, Date.now());
       for (const { button, unavailable } of buttons) button.interactable = ready() && !unavailable;
-      const available = reviewAvailable();
-      reviewLabel.string = available ? review?.description ?? "" : "当前无法使用，请核对加成和库存。";
+      reviewLabel.string = review?.description ?? "";
       confirm.button.node.active = cancel.button.node.active = !!review;
-      confirm.button.interactable = ready() && available;
+      confirm.button.interactable = ready();
     };
   }
 
@@ -708,7 +707,8 @@ export class PlayScreen extends Component {
     this.label(this.root, this.signedIn ? "滑动查看更多" : "上下滑动 · 点商品查看详情。", 24, H - 52, this.signedIn ? 114 : 342, 23, 14, muted);
     if (this.signedIn) {
       this.button("二手市场", 144, H - 59, 106, 36, () => this.openLiving("二手"));
-      this.button("住房市场", 258, H - 59, 108, 36, () => this.openLiving("住房"));
+      if (this.screen.living?.housingAvailable)
+        this.button("住房市场", 258, H - 59, 108, 36, () => this.openLiving("住房"));
     }
     return () => {
       const { market, orderBusy } = this.screen;
@@ -844,8 +844,8 @@ export class PlayScreen extends Component {
       status.string = orderError ? errorMessage(orderError) : orderBusy ? "正在提交，请勿重复操作。" : lastOrder
         ? `提交结果：#${lastOrder.id} · ${orderStatusName[lastOrder.status]} · 剩余 ${lastOrder.remaining} / ${lastOrder.quantity} 件`
         : pendingOrder ? `确认${sideName[pendingOrder.side]}${this.itemName(pendingOrder.category)} ${pendingOrder.quantity} 件，限价 ${formatMoney(pendingOrder.limitPrice)} 金币 / 件。`
-        : portfolioCategory && available === null ? errorMessage("portfolio_unavailable")
-        : portfolioCategory && available === 0 ? errorMessage("insufficient_inventory")
+        : portfolioCategory === null ? errorMessage("portfolio_unavailable")
+        : portfolioCategory === 0 ? errorMessage("insufficient_inventory")
         : market?.phase === "closed" ? "休市委托将排队进入下一次集合竞价。"
         : market?.phase === "auction" ? "集合竞价期间可挂单，竞价结束后撮合。"
         : "请输入限价与数量；没有买价或卖价也可以挂单。";

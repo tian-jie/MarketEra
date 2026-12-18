@@ -2,20 +2,22 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useRoute } from 'vue-router'
-import { gameTime, tick, world } from '@/store/world'
+import { authenticate, clock, closeMarketStream, marketPhase, refreshAccount, refreshMarket, restoreSession, signOut, world } from '@/store/world'
 
 const route = useRoute()
-const clockText = ref('')
+const username = ref('')
+const password = ref('')
+const registering = ref(false)
 const theme = ref<'warm' | 'tech'>(
   localStorage.getItem('marketera-webui-theme') === 'tech' ? 'tech' : 'warm',
 )
 
 const navItems = [
-  { name: 'home', icon: '⌂', label: '世界首页', short: '首页' },
-  { name: 'production', icon: '⚒', label: '生产经营', short: '经营' },
-  { name: 'market', icon: '↗', label: '交易市场', short: '市场' },
-  { name: 'life', icon: '♡', label: '我的生活', short: '生活' },
-  { name: 'assets', icon: '▦', label: '资产与仓库', short: '资产' },
+  { name: 'home', label: '世界首页' },
+  { name: 'production', label: '生产经营' },
+  { name: 'market', label: '交易市场' },
+  { name: 'life', label: '我的生活' },
+  { name: 'assets', label: '资产与仓库' },
 ]
 
 /** 底部导航按 user-rq 界面需求 7：首页、经营、市场、生活；「生活」进入经营页的生活页签。 */
@@ -28,16 +30,21 @@ const mobileNavItems = [
 
 function isMobileActive(item: (typeof mobileNavItems)[number]): boolean {
   if (item.to.name === 'production') {
-    return route.name === 'production' && (route.query.mode ?? '') === (item.to.query?.mode ?? '')
+    return route.name === 'production' && (route.query.mode === 'life') === (item.to.query?.mode === 'life')
   }
-  return route.name === item.to.name
+  return (route.meta.section ?? route.name) === item.to.name
 }
 
 const pageTitle = computed(() => String(route.meta.title ?? '世界首页'))
-const jobCount = computed(() => world.jobs.length)
+const jobCount = computed(() => world.living ? Number(Boolean(world.living.job)) + world.living.workQueue.length : 0)
+
+async function submitAccount(): Promise<void> {
+  const success = await authenticate({ username: username.value.trim(), password: password.value }, registering.value)
+  if (success) password.value = ''
+}
 
 function applyTheme(): void {
-  document.documentElement.classList.toggle('theme-tech', theme.value === 'tech')
+  document.documentElement.setAttribute('theme-mode', theme.value === 'tech' ? 'dark' : 'light')
   localStorage.setItem('marketera-webui-theme', theme.value)
 }
 
@@ -52,18 +59,25 @@ function notify(message: string): void {
 }
 
 let timer: number | undefined
+let poller: number | undefined
 
 onMounted(() => {
   applyTheme()
   const run = () => {
-    clockText.value = gameTime().text
-    tick()
+    void refreshMarket()
+    void refreshAccount()
   }
+  void restoreSession()
   run()
-  timer = window.setInterval(run, 1000)
+  timer = window.setInterval(() => { world.now = Date.now() }, 1000)
+  poller = window.setInterval(run, 5000)
 })
 
-onBeforeUnmount(() => window.clearInterval(timer))
+onBeforeUnmount(() => {
+  window.clearInterval(timer)
+  window.clearInterval(poller)
+  closeMarketStream()
+})
 </script>
 
 <template>
@@ -73,57 +87,66 @@ onBeforeUnmount(() => window.clearInterval(timer))
         <span class="brand-mark">M</span>
         <span><strong>MarketEra</strong><small>LIVE YOUR ERA</small></span>
       </RouterLink>
-      <div class="world-clock">
-        <span class="pulse-dot"></span>
-        <span>{{ clockText }}</span>
-      </div>
+      <div class="world-clock">{{ clock }}</div>
       <nav class="side-nav" aria-label="主导航">
         <RouterLink
           v-for="item in navItems"
           :key="item.name"
           class="nav-item"
-          :class="{ active: route.name === item.name }"
+          :class="{ active: (route.meta.section ?? route.name) === item.name }"
+          :aria-current="(route.meta.section ?? route.name) === item.name ? (route.name === item.name ? 'page' : 'location') : undefined"
           :to="{ name: item.name }"
         >
-          <span class="nav-icon">{{ item.icon }}</span>
           <span>{{ item.label }}</span>
-          <span v-if="item.name === 'production' && jobCount" class="nav-count">{{ jobCount }}</span>
+          <t-tag v-if="item.name === 'production' && jobCount" theme="primary" variant="light" size="small">{{ jobCount }}</t-tag>
         </RouterLink>
       </nav>
-      <div class="sidebar-bottom">
-        <div class="side-tip">
-          <span class="tip-spark">✦</span>
-          <div><b>今日灵感</b><p>慢慢经营，也是一种生活。</p></div>
-        </div>
-        <div class="profile-mini">
-          <div class="avatar">A</div>
-          <div class="profile-copy"><b>冒险者 A</b><small>Lv. 08 · 自由经营者</small></div>
-          <button class="icon-button" title="个人设置" @click="notify('个人设置原型暂未开放')">···</button>
-        </div>
-      </div>
     </aside>
 
-    <main class="main-area">
+    <div class="main-area">
       <header class="topbar">
-        <div class="mobile-brand"><span class="brand-mark">M</span><strong>MarketEra</strong></div>
-        <div class="breadcrumb"><span>我的世界</span><i>/</i><b>{{ pageTitle }}</b></div>
+        <RouterLink class="mobile-brand" to="/"><span class="brand-mark">M</span><strong>MarketEra</strong></RouterLink>
+        <t-breadcrumb class="breadcrumb">
+          <t-breadcrumb-item>我的世界</t-breadcrumb-item>
+          <t-breadcrumb-item>{{ pageTitle }}</t-breadcrumb-item>
+        </t-breadcrumb>
         <div class="top-actions">
-          <div class="market-status"><span class="status-dot"></span> 市场休市 <small>06:00 开市</small></div>
-          <button class="top-icon" title="主题" @click="toggleTheme">◑</button>
-          <button class="top-icon" title="通知" @click="notify('暂时没有新通知')">♧<i></i></button>
-          <button class="top-icon" title="帮助" @click="notify('帮助中心原型暂未开放')">?</button>
+          <t-tag variant="light">{{ marketPhase }}</t-tag>
+          <t-button title="主题" variant="text" :aria-pressed="theme === 'tech'" @click="toggleTheme">主题</t-button>
+          <t-button variant="text" @click="notify('暂时没有新通知')">通知</t-button>
+          <t-button variant="text" @click="notify('帮助中心原型暂未开放')">帮助</t-button>
         </div>
       </header>
 
-      <RouterView />
-    </main>
+      <section class="account-bar" aria-label="游戏账号">
+        <t-alert v-if="world.marketError" theme="error" :message="`行情更新失败：${world.marketError}`" role="alert" />
+        <t-alert v-if="world.accountError" theme="error" :message="`${world.username ? '账号数据更新失败：' : ''}${world.accountError}`" role="alert" />
+        <p v-if="world.restoring" role="status">正在恢复登录…</p>
+        <div v-else-if="world.username" class="account-controls">
+          <span>已登录：{{ world.username }}</span>
+          <t-button variant="outline" :disabled="world.busy" @click="signOut">退出登录</t-button>
+        </div>
+        <form v-else class="account-controls" @submit.prevent="submitAccount">
+          <input v-model="username" class="field-input" aria-label="用户名" placeholder="用户名" autocomplete="username" required>
+          <input v-model="password" class="field-input" aria-label="密码" placeholder="密码" type="password"
+            :autocomplete="registering ? 'new-password' : 'current-password'" required>
+          <t-button theme="primary" type="submit" :disabled="world.busy">{{ registering ? '注册并登录' : '登录' }}</t-button>
+          <t-button variant="text" :disabled="world.busy" @click="registering = !registering">
+            {{ registering ? '已有账号' : '创建账号' }}
+          </t-button>
+        </form>
+      </section>
+
+      <main class="page-content"><RouterView /></main>
+    </div>
 
     <nav class="mobile-nav" aria-label="移动端导航">
-      <RouterLink v-for="item in mobileNavItems" :key="item.short" :to="item.to" custom v-slot="{ navigate }">
-        <button :class="{ active: isMobileActive(item) }" @click="navigate">
-          <span>{{ item.icon }}</span>
+      <RouterLink v-for="item in mobileNavItems" :key="item.short" :to="item.to" custom v-slot="{ href, navigate }">
+        <a :href="href" :class="{ active: isMobileActive(item) }"
+          :aria-current="isMobileActive(item) ? (route.name === item.to.name ? 'page' : 'location') : undefined" @click="navigate">
+          <span aria-hidden="true">{{ item.icon }}</span>
           <small>{{ item.short }}</small>
-        </button>
+        </a>
       </RouterLink>
     </nav>
   </div>

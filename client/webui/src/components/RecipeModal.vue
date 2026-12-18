@@ -1,22 +1,22 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
-import type { RecipeItem } from '@/types'
-import { MAX_BATCHES, MAX_QUEUE_SLOTS } from '@/data/seed'
-import { canAfford, inventoryCount, money, startProduction, world } from '@/store/world'
+import { batchLimit, itemEmoji, money, performWork, world, type RecipeItem } from '@/store/world'
+import { parseQuantity } from '../../../minigame/assets/scripts/view'
 
 const props = defineProps<{ item: RecipeItem | null; open: boolean }>()
 const emit = defineEmits<{
   (e: 'update:open', value: boolean): void
-  (e: 'started', name: string, batches: number): void
 }>()
 
-const batchCount = ref(1)
+const batchInput = ref('1')
+const submitError = ref('')
 
 watch(
-  () => props.item,
+  [() => props.open, () => props.item?.id],
   () => {
-    batchCount.value = 1
+    batchInput.value = '1'
+    submitError.value = ''
   },
 )
 
@@ -25,40 +25,30 @@ const visible = computed({
   set: (value: boolean) => emit('update:open', value),
 })
 
-const totalCost = computed(() => (props.item?.cost ?? 0) * batchCount.value)
-const affordable = computed(() => (props.item ? canAfford(props.item, batchCount.value) : false))
-const queueFull = computed(() => world.jobs.length >= MAX_QUEUE_SLOTS)
-const startDisabled = computed(() => !props.item || !affordable.value || queueFull.value)
-const startLabel = computed(() => {
-  if (queueFull.value) return '生产队列已满'
-  return affordable.value ? '加入生产队列' : '材料或金币不足'
-})
+const batchCount = computed(() => parseQuantity(batchInput.value))
+const batchInvalid = computed(() => batchCount.value === undefined || batchCount.value > batchLimit.value)
+const totalCost = computed(() => batchInvalid.value ? null : (props.item?.cost ?? 0) * (batchCount.value ?? 0))
+const startDisabled = computed(() => !world.username || world.busy || !props.item || batchInvalid.value)
 
 function changeBatch(delta: number): void {
-  batchCount.value = Math.min(MAX_BATCHES, Math.max(1, batchCount.value + delta))
+  batchInput.value = String(Math.max(1, Math.min(batchLimit.value, (batchCount.value ?? 1) + delta)))
 }
 
 function ingredientNote(ing: RecipeItem['ingredients'][number]): string {
-  return `${ing.emoji} ${ing.name} ${ing.qty}${ing.wear ? ' 耐久' : ''}`
+  return `${itemEmoji(ing.key)} ${ing.name} ${ing.qty}${ing.wear ? ' 耐久' : ''}`
 }
 
-function confirmStart(): void {
-  if (!props.item) return
-  const result = startProduction(props.item, batchCount.value)
-  if (!result.ok) {
-    const messages: Record<string, string> = {
-      queue_full: '生产队列已满，请先等待任务完成',
-      unaffordable: '材料或金币不足，无法启动生产',
-      demo_only: '该生活配方为交互示意，暂不扣除库存',
-      bad_batches: '批数无效',
-      unknown_recipe: '未知配方',
-    }
-    MessagePlugin.warning(messages[result.reason] ?? '无法开始生产')
+async function confirmStart(): Promise<void> {
+  const item = props.item
+  const quantity = batchCount.value
+  if (!item || quantity === undefined || startDisabled.value) return
+  submitError.value = ''
+  if (!await performWork({ action: item.category === 'raw' ? 'produce' : 'craft', item: item.id, quantity })) {
+    submitError.value = world.accountError
     return
   }
-  emit('started', props.item.name, batchCount.value)
   emit('update:open', false)
-  MessagePlugin.success(`${props.item.name} × ${batchCount.value} 批已加入生产队列`)
+  MessagePlugin.success(`${item.name} × ${quantity} 批已加入生产队列`)
 }
 </script>
 
@@ -76,9 +66,7 @@ function confirmStart(): void {
       <div v-if="item" class="modal-top">
         <div class="modal-emoji">{{ item.emoji }}</div>
         <div>
-          <div class="eyebrow">RECIPE DETAILS</div>
           <h2>{{ item.name }}</h2>
-          <p>{{ item.description }}</p>
         </div>
       </div>
     </template>
@@ -86,7 +74,7 @@ function confirmStart(): void {
     <div v-if="item" class="recipe-modal">
       <div class="modal-section">
         <div class="modal-section-title">
-          生产配方 <span>每批产出 <b>{{ item.output }} {{ item.outputUnit }}</b></span>
+          生产配方 <span>每批产出 <b>{{ item.output }} 件</b></span>
         </div>
         <div class="ingredient-list">
           <span v-if="!item.ingredients.length" class="ingredient-token">🌱 自然资源产出</span>
@@ -99,23 +87,28 @@ function confirmStart(): void {
       <div class="modal-meta-grid">
         <div><small>生产耗时</small><b>{{ item.duration }} 游戏小时</b></div>
         <div><small>金币成本</small><b>{{ money(item.cost) }} G</b></div>
-        <div><small>预计产出</small><b>{{ item.output }} {{ item.outputUnit }}</b></div>
+        <div><small>预计产出</small><b>{{ item.output }} 件</b></div>
       </div>
 
       <div class="batch-row">
-        <div><b>生产批数</b><small>可根据材料库存调整（1–{{ MAX_BATCHES }}）</small></div>
+        <div><b>生产批数</b><small>当前最多可追加 {{ batchLimit }} 批</small></div>
         <div class="stepper">
-          <button type="button" aria-label="减少批数" @click="changeBatch(-1)">−</button>
-          <strong>{{ batchCount }}</strong>
-          <button type="button" aria-label="增加批数" @click="changeBatch(1)">＋</button>
+          <t-button variant="outline" aria-label="减少 10 批" @click="changeBatch(-10)">−10</t-button>
+          <t-button variant="outline" aria-label="减少批数" @click="changeBatch(-1)">−</t-button>
+          <input v-model="batchInput" class="field-input" inputmode="numeric" aria-label="生产批数" :aria-invalid="batchInvalid">
+          <t-button variant="outline" aria-label="增加批数" @click="changeBatch(1)">＋</t-button>
+          <t-button variant="outline" aria-label="增加 10 批" @click="changeBatch(10)">＋10</t-button>
         </div>
       </div>
 
-      <div class="modal-total"><span>本次总成本</span><strong>{{ money(totalCost) }} G</strong></div>
-      <button class="button button-primary modal-start" :disabled="startDisabled" @click="confirmStart">
-        {{ startLabel }} <span>→</span>
-      </button>
-      <div class="modal-disclaimer">原型演示：每游戏小时按 1 分钟换算，完成后自动入库。</div>
+      <t-alert v-if="batchInvalid" theme="error" role="alert"
+        :message="batchLimit ? `请输入 1 至 ${batchLimit} 的整数批数。` : '队列已满，请等待或取消排队任务。'" />
+      <div class="modal-total"><span>预计总金币成本</span><strong>{{ totalCost === null ? '—' : `${money(totalCost)} G` }}</strong></div>
+      <t-alert v-if="submitError" theme="error" role="alert" :message="submitError" />
+      <t-button class="modal-start" theme="primary" block :loading="world.busy" :disabled="startDisabled" @click="confirmStart">
+        加入生产队列
+      </t-button>
+      <div class="modal-disclaimer">按批开工扣除材料和金币，成品由服务端入库。</div>
     </div>
   </t-dialog>
 </template>

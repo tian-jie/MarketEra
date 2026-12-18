@@ -7,7 +7,7 @@ public sealed partial class TradingWorld
     private (string Code, string Message)? Rejection(Account account, Market market, bool buy, int quantity, long price)
     {
         var category = market.Category;
-        if (_livingRules is not null && _livingItems[category].Kind == LivingItemKind.Housing)
+        if (_livingItems[category].Kind == LivingItemKind.Housing)
             return ("housing_instance_required", "Housing is traded by individual property listing.");
         var held = account.Holdings.GetValueOrDefault(category).Quantity;
         if (buy)
@@ -81,15 +81,12 @@ public sealed partial class TradingWorld
     {
         var quantity = Math.Min(bid.Remaining, ask.Remaining);
         var total = checked(price * quantity);
-        LivingBatchInput[]? origins = null;
-        if (_livingRules is not null)
-        {
-            var batches = TakeBatches(ask.Owner, ask.Market.Category, quantity);
-            foreach (var batch in batches) AddBatch(bid.Owner, batch);
-            origins = BatchInputs(batches);
-        }
+        var batches = TakeBatches(ask.Owner, ask.Market.Category, quantity);
+        foreach (var batch in batches) AddBatch(bid.Owner, batch);
+        var origins = BatchInputs(batches);
         ApplyFill(bid, quantity, price, total, origins);
         ApplyFill(ask, quantity, price, total, origins);
+        ConsumeCityPurchase(bid.Owner, bid.Market.Category, quantity);
         bid.Market.Print(Hour, price, total, kind);
     }
 

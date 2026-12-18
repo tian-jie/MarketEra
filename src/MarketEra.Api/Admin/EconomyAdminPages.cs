@@ -38,9 +38,8 @@ internal static class EconomyAdminPages
         </div>
         """, invalid ? 401 : 200);
 
-    internal static IResult Dashboard(AntiforgeryTokenSet tokens, LivingRules? rules, string table, bool saved = false, int status = 200)
+    internal static IResult Dashboard(AntiforgeryTokenSet tokens, LivingRules rules, string table, bool saved = false, int status = 200)
     {
-        if (rules is null) return AdminPage(tokens, "<div class=\"card\"><p>Living economy is disabled.</p></div>", status);
         var section = EconomyAdminTables.Sections.Single(s => s.Id == table);
         var model = EconomyAdminTables.Describe(table, rules);
         var rows = model.Rows.ToArray();
@@ -57,7 +56,7 @@ internal static class EconomyAdminPages
               </div>
             """;
         return AdminPage(tokens, $"""
-            {Navigation(table)}
+            {Navigation(table, rules)}
             {(saved ? "<p class=\"notice\" role=\"status\">记录已保存并生效。</p>" : "")}
             <section class="card">
               <div class="section-top"><h2>{Encode(section.Title)} <span class="count badge">{rows.Length} 条记录</span></h2>{add}</div>
@@ -107,7 +106,7 @@ internal static class EconomyAdminPages
         var product = rules.Catalog.Single(item => item.Id == parent);
         var ingredient = rules.Catalog.Single(item => item.Id == key);
         return AdminPage(tokens, $"""
-            {Navigation("inputs")}
+            {Navigation("inputs", rules)}
             <section class="card">
               <h2>确认删除耗材</h2>
               <p>从 {Encode(product.Name)}（{Encode(parent)}）的配方中删除 {Encode(ingredient.Name)}（{Encode(key)}）？</p>
@@ -139,7 +138,7 @@ internal static class EconomyAdminPages
             </fieldset>
             """ : "";
         return AdminPage(tokens, $"""
-            {Navigation(table)}
+            {Navigation(table, rules)}
             <section class="card">
               <h2>{Encode(title)}</h2><p class="hint">{Encode(adding && table == "housing" ? "启用时建立默认住房商品及配方，可在商品目录和生产配方中编辑。" : section.Description)}</p>
               {Message(error)}
@@ -170,8 +169,9 @@ internal static class EconomyAdminPages
         return $"<label>{Encode(field.Label)}{content}</label>";
     }
 
-    private static string Navigation(string table) => "<nav aria-label=\"配置分类\"><ul class=\"tabs\">" +
-        string.Concat(EconomyAdminTables.Sections.Select(s => $"<li><a href=\"{Encode(Url(s.Id))}\"{(s.Id == table ? " aria-current=\"page\"" : "")}>{Encode(s.Title)}</a></li>")) + "</ul></nav>";
+    private static string Navigation(string table, LivingRules rules) => "<nav aria-label=\"配置分类\"><ul class=\"tabs\">" +
+        string.Concat(EconomyAdminTables.Sections.Where(s => s.Id != "housing" || rules.Housing is not null)
+            .Select(s => $"<li><a href=\"{Encode(Url(s.Id))}\"{(s.Id == table ? " aria-current=\"page\"" : "")}>{Encode(s.Title)}</a></li>")) + "</ul></nav>";
 
     private static IResult AdminPage(AntiforgeryTokenSet tokens, string body, int status) => Page("经济配置管理", body, status, $"""
         <form method="post" action="/admin/logout">{Token(tokens)}<button type="submit">退出登录</button></form>

@@ -11,7 +11,7 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
     private readonly PasswordHasher<string> _passwords = new();
     private readonly Dictionary<string, TradingAccount> _accounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (TradingAccount Account, DateTimeOffset Expires)> _sessions = new(StringComparer.Ordinal);
-    private TradingWorld _world = new();
+    private TradingWorld _world = TradingWorld.CreateCityWorld();
     private TradingSave? _saved;
     private long _marketRevision;
 
@@ -20,30 +20,24 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
         var saved = await persistence.LoadAsync();
         if (saved is not null)
         {
-            if (configuration.GetValue<bool>("Living:Enabled") && saved.World.Living is null)
-                throw new InvalidOperationException("This store contains a legacy world. Run the explicit living-world reset before enabling the new economy.");
             Restore(saved);
             _saved = saved;
-            if (_world.BotPopulation != saved.World.Bots.Length)
-                await SaveAsync();
         }
         else
         {
-            _world = InitialWorld.CreateWorld(configuration);
             await SaveAsync();
         }
     }
 
-    public Task<LivingRules?> GetLivingRulesAsync() => Read(() => _world.LivingRules);
+    public Task<LivingRules> GetLivingRulesAsync() => Read(() => _world.LivingRules);
 
     public Task<LivingRules> UpdateLivingRulesAsync(LivingRules rules) => UpdateLivingRulesAsync(_ => rules);
 
     internal Task<LivingRules> UpdateLivingRulesAsync(Func<LivingRules, LivingRules> update) => Locked(async () =>
     {
-        var current = _world.LivingRules ?? throw Error("living_disabled");
-        _world.UpdateLivingRules(update(current));
+        _world.UpdateLivingRules(update(_world.LivingRules));
         await SaveAndPublishAsync();
-        return _world.LivingRules!;
+        return _world.LivingRules;
     });
 
     public Task<LivingView> GetLivingAsync(string token) => Read(() => AddWorkTiming(_world.GetLiving(Resolve(token).PlayerId)));
@@ -166,7 +160,7 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
 
     private void Restore(TradingSave saved)
     {
-        _world = new TradingWorld(saved.World, replenishBots: true);
+        _world = new TradingWorld(saved.World);
         _accounts.Clear();
         foreach (var account in saved.Accounts)
             _accounts.Add(account.Username, account);

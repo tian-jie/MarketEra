@@ -6,43 +6,69 @@ public sealed record LivingItem(string Id, string Name, LivingItemKind Kind, lon
     int DurabilityHours = 0, int Tier = 0);
 public sealed record LivingIngredient(string Item, int Quantity);
 public sealed record LivingRecipe(string Item, int Quantity, int Hours, long Fee, LivingIngredient[] Inputs,
-    string? Tool = null, int MinimumSkill = 0, string? SkillItem = null);
+    string? Tool = null, int? ToolHours = null);
 
 // Money is in fen; durations are game hours.
-public sealed record LivingRules(LivingItem[] Catalog, LivingRecipe[] Recipes, long MealBudget = 1_200,
-    int StatusPromotionDays = 3, int StatusGraceDays = 3, HousingConfig? Housing = null, int MealEveryHours = 24)
+public sealed record LivingRules(LivingItem[] Catalog, LivingRecipe[] Recipes, HousingConfig? Housing = null)
 {
     public const int DefaultLuxuryDurabilityHours = 3_250 * 24;
 
     public static LivingRules Default => new(
-        [new("grain", "粮食", LivingItemKind.Raw, 100), new("wood", "木料", LivingItemKind.Raw, 200),
-         new("cloth", "布匹", LivingItemKind.Raw, 500), new("iron", "铁料", LivingItemKind.Raw, 1_000),
-         new("ration", "基础口粮", LivingItemKind.Food, 800, Tier: 1),
-         new("fine-ration", "高级口粮", LivingItemKind.Food, 9_500, Tier: 2),
-         new("farm-tool", "农具", LivingItemKind.Tool, 2_500, 100),
-         new("clothes", "普通衣服", LivingItemKind.Clothing, 2_200, 100, 1),
-         new("fine-clothes", "华丽衣服", LivingItemKind.Clothing, 13_600, 100, 2),
-         new("jewelry", "首饰", LivingItemKind.Luxury, 8_000, DefaultLuxuryDurabilityHours),
-         new("decoration", "装饰品", LivingItemKind.Luxury, 6_000, DefaultLuxuryDurabilityHours),
-         new("fine-furnishing", "精致家具", LivingItemKind.Luxury, 10_000, DefaultLuxuryDurabilityHours)],
-        [new("grain", 8, 1, 0, []), new("wood", 6, 1, 0, []), new("cloth", 4, 1, 0, []),
-         new("iron", 3, 1, 0, []), new("ration", 1, 1, 500, [new("grain", 2)], "farm-tool"),
-         new("fine-ration", 1, 2, 5_000, [new("ration", 5)], MinimumSkill: 1, SkillItem: "ration"),
-         new("farm-tool", 1, 2, 1_000, [new("iron", 1), new("wood", 1)]),
-         new("clothes", 1, 1, 1_000, [new("cloth", 2)]),
-         new("fine-clothes", 1, 2, 10_000, [new("cloth", 5), new("iron", 1)], MinimumSkill: 1, SkillItem: "clothes"),
-         new("jewelry", 1, 3, 4_000, [new("iron", 3), new("cloth", 1)], MinimumSkill: 1, SkillItem: "farm-tool"),
-         new("decoration", 1, 2, 3_000, [new("wood", 3), new("cloth", 3)], MinimumSkill: 1, SkillItem: "clothes"),
-         new("fine-furnishing", 1, 4, 5_000, [new("wood", 8), new("iron", 2), new("cloth", 2)], MinimumSkill: 1, SkillItem: "farm-tool")]);
+        [new("grain", "粮食", LivingItemKind.Raw, 100), new("wood", "木料", LivingItemKind.Raw, 125),
+         new("cloth", "布匹", LivingItemKind.Raw, 125), new("iron", "铁料", LivingItemKind.Raw, 250),
+         new("ration", "基础口粮", LivingItemKind.Food, 3_100, Tier: 1),
+         new("fine-ration", "高级口粮", LivingItemKind.Food, 33_050, Tier: 2),
+         new("farm-tool", "农具", LivingItemKind.Tool, 5_400, 100),
+         new("work-tool", "工具", LivingItemKind.Tool, 5_400, 100),
+         new("clothes", "普通衣服", LivingItemKind.Clothing, 30_808, 100, 1),
+         new("fine-clothes", "华丽衣服", LivingItemKind.Clothing, 116_116, 100, 2),
+         new("jewelry", "首饰", LivingItemKind.Luxury, 148_100, DefaultLuxuryDurabilityHours),
+         new("decoration", "装饰品", LivingItemKind.Luxury, 174_516, DefaultLuxuryDurabilityHours),
+         new("fine-furnishing", "精致家具", LivingItemKind.Luxury, 401_048, DefaultLuxuryDurabilityHours)],
+        [new("grain", 5, 1, 0, []), new("wood", 4, 1, 0, []), new("cloth", 4, 1, 0, []),
+         new("iron", 2, 1, 0, []), new("ration", 1, 2, 500, [new("grain", 12)], "farm-tool", ToolHours: 2),
+         new("fine-ration", 1, 6, 5_000, [new("ration", 6)], "farm-tool", ToolHours: 6),
+         new("farm-tool", 1, 4, 1_000, [new("iron", 4), new("wood", 8)]),
+         new("work-tool", 1, 4, 1_000, [new("wood", 6), new("iron", 5)]),
+         new("clothes", 1, 12, 10_000, [new("cloth", 36), new("iron", 10), new("ration", 2)], "work-tool", ToolHours: 2),
+         new("fine-clothes", 1, 24, 50_000, [new("wood", 10), new("cloth", 70), new("iron", 30), new("ration", 4)], "work-tool", ToolHours: 4),
+         new("jewelry", 1, 24, 50_000, [new("wood", 30), new("cloth", 10), new("iron", 30), new("ration", 4)], "work-tool", ToolHours: 4),
+         new("decoration", 1, 24, 70_000, [new("wood", 30), new("cloth", 30), new("iron", 40), new("ration", 4)], "work-tool", ToolHours: 4),
+         new("fine-furnishing", 1, 72, 100_000, [new("wood", 120), new("cloth", 100), new("iron", 50), new("ration", 12)], "work-tool", ToolHours: 12)]);
+
+    public static LivingRules DefaultWithHousing
+    {
+        get
+        {
+            var rules = Default;
+            var plain = new LivingItem("house-plain", "普通木屋", LivingItemKind.Housing, 5_428_480, 3_650 * 24, 1);
+            var luxury = new LivingItem("house-luxury", "豪华大房子", LivingItemKind.Housing, 16_285_440, 7_300 * 24, 2);
+            var plainRecipe = new LivingRecipe(plain.Id, 1, 720, 1_000_000,
+                [new("wood", 1_200), new("cloth", 800), new("iron", 800), new("ration", 120)], "work-tool", ToolHours: 120);
+            var luxuryRecipe = new LivingRecipe(luxury.Id, 1, 2_160, 3_000_000,
+                [new("wood", 3_600), new("cloth", 2_400), new("iron", 2_400), new("ration", 360)], "work-tool", ToolHours: 360);
+            return rules with
+            {
+                Catalog = [.. rules.Catalog, plain, luxury],
+                Recipes = [.. rules.Recipes, plainRecipe, luxuryRecipe],
+                Housing = new(Plan(plain, plainRecipe), Plan(luxury, luxuryRecipe)),
+            };
+        }
+    }
+
+    private static HousingPlan Plan(LivingItem item, LivingRecipe recipe)
+    {
+        var design = HousingRules.ProductRecipe(item, recipe);
+        return new(new(design.Materials, design.ConstructionDays, design.DesignLifetimeDays), item.InitialPrice);
+    }
 
     public void Validate() => Validate(allowLegacyBatchOutput: false);
 
     internal void Validate(bool allowLegacyBatchOutput)
     {
         static void Invalid(string message) => throw new TradingException("invalid_living_rules", message);
-        if (Catalog is null || Recipes is null || MealBudget < 0 || StatusPromotionDays <= 0 || StatusGraceDays <= 0)
-            Invalid("Catalog, recipes and valid living parameters are required.");
-        if (MealEveryHours is < 1 or > 168) Invalid("Meal interval must be between 1 and 168 game hours.");
+        if (Catalog is null || Recipes is null)
+            Invalid("Catalog and recipes are required.");
         if (Housing is { } housing)
         {
             try { _ = new HousingRules(housing, _ => false); }
@@ -67,8 +93,9 @@ public sealed record LivingRules(LivingItem[] Catalog, LivingRecipe[] Recipes, l
                 Invalid("Housing products require enabled housing.");
         }
         var defaults = Default;
-        // New default luxuries must not invalidate catalogs already published by an older world.
-        var originalItems = defaults.Catalog.Where(item => item.Kind != LivingItemKind.Luxury).ToArray();
+        // New default products must not invalidate catalogs already published by an older world.
+        var originalItems = defaults.Catalog.Where(item => item.Kind != LivingItemKind.Luxury &&
+            (item.Id != "work-tool" || items.ContainsKey(item.Id))).ToArray();
         foreach (var required in originalItems)
             if (!items.TryGetValue(required.Id, out var item) || item.Kind != required.Kind || item.Tier != required.Tier)
                 Invalid($"The required item '{required.Id}' must keep its kind and tier.");
@@ -78,24 +105,25 @@ public sealed record LivingRules(LivingItem[] Catalog, LivingRecipe[] Recipes, l
         {
             if (recipe is null || recipe.Item is null || !items.TryGetValue(recipe.Item, out var item) ||
                 !outputs.Add(recipe.Item) || recipe.Quantity <= 0 || recipe.Hours <= 0 || recipe.Fee < 0 ||
-                recipe.MinimumSkill < 0 || recipe.Inputs is null)
+                recipe.Inputs is null)
                 throw new TradingException("invalid_living_rules", "Invalid or duplicate recipe.");
             if (recipe.Quantity > 100 && !allowLegacyBatchOutput)
                 Invalid("A batch may produce at most 100 items.");
             if (item.Kind == LivingItemKind.Raw &&
-                (recipe.Fee != 0 || recipe.MinimumSkill != 0 || recipe.Inputs.Length != 0 || recipe.Tool is not null || recipe.SkillItem is not null))
-                Invalid("Raw production cannot have fees, inputs, skill requirements or tools.");
-            if (item.Kind == LivingItemKind.Luxury && (recipe.MinimumSkill == 0 || recipe.Inputs.Length == 0))
-                Invalid("A luxury recipe must require a learned skill and materials.");
+                (recipe.Fee != 0 || recipe.Inputs.Length != 0 || recipe.Tool is not null || recipe.ToolHours is not null))
+                Invalid("Raw production cannot have fees, inputs or tools.");
+            if (item.Kind == LivingItemKind.Luxury && recipe.Inputs.Length == 0)
+                Invalid("A luxury recipe must require materials.");
             if (item.Kind == LivingItemKind.Housing && Housing is null)
                 Invalid("Housing requires enabled housing.");
             if (item.Kind == LivingItemKind.Housing && recipe.Quantity != 1)
                 Invalid("A housing batch must produce exactly one house.");
-            if (recipe.SkillItem is { } skill && (recipe.MinimumSkill == 0 || !items.ContainsKey(skill) || skill == recipe.Item))
-                Invalid("Choose a distinct, known skill predecessor and a positive minimum skill level.");
+            if (recipe.ToolHours is <= 0 || (recipe.ToolHours is not null && recipe.Tool is null))
+                Invalid("Explicit tool wear requires a tool and positive durability hours.");
             if (recipe.Tool is { } tool && (!items.TryGetValue(tool, out var toolItem) ||
-                toolItem.Kind != LivingItemKind.Tool || toolItem.DurabilityHours < recipe.Hours || tool == recipe.Item))
-                Invalid("The required tool must be different from the output and last for the job duration.");
+                toolItem.Kind != LivingItemKind.Tool || tool == recipe.Item ||
+                (recipe.ToolHours is null && toolItem.DurabilityHours < recipe.Hours)))
+                Invalid("Choose a tool distinct from the output; a single-tool recipe needs one tool that lasts the job duration.");
             var inputs = new HashSet<string>(StringComparer.Ordinal);
             foreach (var input in recipe.Inputs)
                 if (input is null || input.Item is null || (input.Item == recipe.Item || input.Item == recipe.Tool) ||
@@ -107,20 +135,13 @@ public sealed record LivingRules(LivingItem[] Catalog, LivingRecipe[] Recipes, l
                      originalItems.Any(original => original.Id == item.Id)))
             if (!outputs.Contains(item.Id)) Invalid($"Missing required recipe '{item.Id}'.");
 
-        // Every recipe needs a path from ungated production, including a path to gain each skill.
         var reachable = new HashSet<string>(StringComparer.Ordinal);
         var pending = Recipes!.ToList();
         while (pending.RemoveAll(recipe =>
-            (recipe.MinimumSkill == 0 || reachable.Contains(SkillFor(recipe))) &&
             (recipe.Tool is null || reachable.Contains(recipe.Tool)) &&
             recipe.Inputs.All(input => reachable.Contains(input.Item)) && reachable.Add(recipe.Item)) > 0) { }
-        if (pending.Count != 0) Invalid("Every recipe must have an ungated path to its ingredients, tools and skills.");
+        if (pending.Count != 0) Invalid("Every recipe must have a production path to its ingredients and tools.");
     }
-
-    internal static string SkillFor(LivingRecipe recipe) => recipe.SkillItem ?? (recipe.Item switch
-    {
-        "fine-ration" => "ration", "fine-clothes" => "clothes", _ => recipe.Item
-    });
 
     internal LivingRules Copy() => this with
     {

@@ -43,7 +43,7 @@ if (resetWorld)
     await LivingWorldReset.RunAsync(app.Services, app.Configuration);
     return;
 }
-await WorldDatabase.InitializeAsync(app.Services, app.Configuration);
+await WorldDatabase.InitializeAsync(app.Services);
 await app.Services.GetRequiredService<TradingHost>().InitializeAsync();
 
 if (app.Configuration["Admin:TrustedProxy"] is { Length: > 0 } proxyAddress)
@@ -141,7 +141,7 @@ static async Task<IResult> Run(Func<Task<IResult>> operation)
         return Results.Json(new { error = error.Code }, statusCode: error.Code switch
         {
             "unauthorized" or "invalid_credentials" => 401,
-            "order_not_found" or "housing_not_found" or "living_disabled" => 404,
+            "order_not_found" or "housing_not_found" => 404,
             "username_taken" or "stale_request" => 409,
             _ => 400,
         });

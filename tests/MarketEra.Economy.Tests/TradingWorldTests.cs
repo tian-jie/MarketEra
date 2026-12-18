@@ -282,7 +282,7 @@ public class TradingWorldTests
         AssertCode("insufficient_inventory", () => world.PlaceOrder(buyer.Id, "grain", "sell", 1, 10_000));
         AssertCode("invalid_input", () => world.PlaceOrder(buyer.Id, "grain", "buy", 0, 10_000));
         AssertCode("invalid_input", () => world.PlaceOrder(buyer.Id, "grain", "hold", 1, 10_000));
-        AssertCode("invalid_input", () => world.PlaceOrder(buyer.Id, "wood", "buy", 1, 10_000));
+        AssertCode("invalid_input", () => world.PlaceOrder(buyer.Id, "unknown", "buy", 1, 10_000));
         AssertCode("player_not_found", () => world.Portfolio(Guid.Empty));
         Assert.Equal(before, JsonSerializer.Serialize(world.Capture()));
     }
@@ -304,7 +304,12 @@ public class TradingWorldTests
               "Bots": [{"Cash":100000,"Holdings":[{"Category":"cloth","Quantity":3}]}]
             }
             """)!;
-        var world = new TradingWorld(snapshot, replenishBots: true);
+        var world = new TradingWorld(snapshot with
+        {
+            Living = new(LivingRules.Default,
+                [new(player, new([new(1, "grain", 2, 0, player, null, "startup", [])], null, []))],
+                [new([new(2, "cloth", 3, 0, null, 0, "startup", [])], null, [])], 2, 0)
+        });
         Assert.Equal("continuous", world.Phase);
         Assert.Equal(10_001, Quote(world).PreviousClose);
         Assert.Equal(10_001, Quote(world).Price);
@@ -315,11 +320,9 @@ public class TradingWorldTests
         Assert.Null(position.TotalCost);
         Assert.Null(Assert.Single(world.TradeHistory(player, 0, 10).Trades).Fee);
         Assert.Equal(10_001, Assert.Single(world.History("grain")).Price);
-        var bots = world.Capture().Bots;
-        Assert.Equal(10_000, bots.Length);
-        Assert.Equal(snapshot.Bots[0].Cash, bots[0].Cash);
-        Assert.Equal(snapshot.Bots[0].Holdings, bots[0].Holdings);
-        Assert.All(bots.Skip(1), bot => Assert.Equal(StartingBotHoldings, bot.Holdings));
+        var bot = Assert.Single(world.Capture().Bots);
+        Assert.Equal(snapshot.Bots[0].Cash, bot.Cash);
+        Assert.Equal(snapshot.Bots[0].Holdings, bot.Holdings);
     }
 
 
@@ -364,43 +367,27 @@ public class TradingWorldTests
     }
 
     [Fact]
-    public void FreshBotsTradeThroughOpeningBookAndContinueDeterministicallyFromSnapshot()
+    public void CityAndProductionBotsContinueDeterministicallyFromSnapshot()
     {
-        var world = new TradingWorld();
-        var player = world.AddPlayer();
-        var initial = world.Capture();
-        Assert.Equal(1_000_000, world.Portfolio(player).Cash);
-        Assert.Equal(10_000, world.BotPopulation);
-        Assert.All(initial.Bots, bot => Assert.Equal(999_999_900L, bot.Cash));
-        Assert.Empty(world.Portfolio(player).Holdings);
-        Assert.All(initial.Bots, bot => Assert.Equal(StartingBotHoldings, bot.Holdings));
-        AdvanceTo(world, 6);
-        var waiting = world.Capture();
-        Assert.NotEmpty(waiting.Orders!);
-        Assert.All(waiting.Orders!, order => Assert.Equal(0, order.FilledNotional));
-        Assert.All(waiting.Bots, bot => Assert.Equal(999_999_900L, bot.Cash));
+        var world = TradingWorld.CreateCityWorld();
+        AdvanceTo(world, 24);
         var restored = RoundTrip(world);
-        AdvanceTo(world, 8);
-        AdvanceTo(restored, 8);
+        AdvanceTo(world, 7 * 24);
+        AdvanceTo(restored, 7 * 24);
         var after = world.Capture();
-        Assert.All(world.Quotes(), quote => Assert.NotNull(quote.Open));
-        Assert.Contains(after.Bots, bot => bot.Cash != 999_999_900L);
-        Assert.All(after.Bots, bot => Assert.True(bot.Cash >= 0));
-        foreach (var quote in world.Quotes())
+        Assert.True(after.Living!.City!.RationsConsumed > 0);
+        Assert.Equal(ComparableSnapshot(after), ComparableSnapshot(restored.Capture()));
+
+        static string ComparableSnapshot(TradingSnapshot snapshot)
         {
-            Assert.Equal(Stock(initial, quote.Category), Stock(after, quote.Category));
-            var chart = world.Chart(quote.Category);
-            var turnover = Assert.IsType<TradingTurnover>(chart.Turnover);
-            Assert.Equal(new[] { 6, 7, 8 }, chart.Intraday.Select(point => point.Hour));
-            Assert.Equal(default(TradingTurnover), chart.Intraday[0].Turnover);
-            var opening = Assert.IsType<TradingTurnover>(chart.Intraday[1].Turnover);
-            var next = Assert.IsType<TradingTurnover>(chart.Intraday[2].Turnover);
-            Assert.True(opening.Auction > 0);
-            Assert.Equal(0, next.Auction);
-            Assert.True(next.Buy + next.Sell > 0);
-            Assert.Equal(new TradingTurnover(opening.Buy + next.Buy, opening.Sell + next.Sell, opening.Auction), turnover);
+            var living = snapshot.Living!;
+            return JsonSerializer.Serialize(snapshot with { Living = living with { Bots = living.Bots.Select(bot => bot with
+            {
+                Batches = bot.Batches.OrderBy(batch => batch.Item, StringComparer.Ordinal).ToArray(),
+                Assets = bot.Assets.OrderBy(asset => asset.Id).ToArray(),
+                BotQuoteStreaks = bot.BotQuoteStreaks?.OrderBy(streak => streak.Item, StringComparer.Ordinal).ToArray(),
+            }).ToArray() } });
         }
-        Assert.Equal(JsonSerializer.Serialize(after), JsonSerializer.Serialize(restored.Capture()));
     }
 
     [Fact]
@@ -705,9 +692,15 @@ public class TradingWorldTests
     private static TradingPlayerSnapshot Player(int stock = 0, long cash = 1_000_000, decimal? cost = null) =>
         new(Guid.NewGuid(), new(cash, stock == 0 ? [] : [new("grain", stock, cost)]));
 
-    private static TradingWorld World(params TradingPlayerSnapshot[] players) => new(new TradingSnapshot(0,
-        [new("grain", 10_000, 0, 0, 0, [new(0, 10_000)]), new("cloth", 15_000, 0, 0, 0, [new(0, 15_000)]),
-         new("iron", 20_000, 0, 0, 0, [new(0, 20_000)])], players, []));
+    private static TradingWorld World(params TradingPlayerSnapshot[] players)
+    {
+        long lastBatchId = 0;
+        var livingPlayers = players.Select(player => new LivingPlayerSnapshot(player.Id, new(
+            player.Portfolio.Holdings.Select(holding => new LivingBatch(++lastBatchId, holding.Category,
+                holding.Quantity, 0, player.Id, null, "startup", [])).ToArray(), null, []))).ToArray();
+        return new(new TradingSnapshot(0, [new("grain", 10_000, 0, 0, 0, [new(0, 10_000)])], players, [],
+            Living: new(LivingRules.Default, livingPlayers, [], lastBatchId, 0)));
+    }
 
     private static TradingFill[] Trades(TradingWorld world, TradingPlayerSnapshot player) =>
         world.TradeHistory(player.Id, 0, int.MaxValue).Trades;
@@ -716,11 +709,6 @@ public class TradingWorldTests
 
     private static TradingWorld RoundTrip(TradingWorld world) =>
         new(JsonSerializer.Deserialize<TradingSnapshot>(JsonSerializer.Serialize(world.Capture()))!);
-
-    private static readonly TradingHolding[] StartingBotHoldings = [new("grain", 1_000), new("cloth", 1_000), new("iron", 1_000)];
-
-    private static int Stock(TradingSnapshot snapshot, string category) => snapshot.Bots
-        .Sum(bot => bot.Holdings.FirstOrDefault(holding => holding.Category == category)?.Quantity ?? 0);
 
     private static void AdvanceTo(TradingWorld world, long hour)
     {

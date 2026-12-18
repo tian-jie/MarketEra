@@ -28,22 +28,24 @@ internal sealed class TradingApiTestEnvironment : IAsyncDisposable
     public static async Task<TradingApiTestEnvironment> CreateAsync() => new(
         await PostgresSchema.CreateAsync(), Directory.CreateTempSubdirectory("marketera-api-tests-").FullName);
 
-    public Factory CreateFactory(bool useApplicationDefaults = false) => new(_postgres.ConnectionString, useApplicationDefaults);
+    public Factory CreateFactory(string? retiredLivingSetting = null) => new(_postgres.ConnectionString, retiredLivingSetting);
 
     public Task SeedOpeningMarketAsync(string seller, string password)
     {
-        var snapshot = new TradingWorld().Capture();
+        var snapshot = TradingWorld.CreateCityWorld().Capture();
         var id = Guid.NewGuid();
         var account = new TradingAccount(id, seller, new PasswordHasher<string>().HashPassword(seller, password));
         var sellerPortfolio = new TradingPortfolio(1_000_000, [new TradingHolding("grain", 3, 27_000)]);
-        // Keep the full bot population so startup does not add funded bots to the fixture.
-        var inactiveBot = new TradingPortfolio(0, []);
+        var living = snapshot.Living!;
+        var batch = new LivingBatch(living.LastBatchId + 1, "grain", 3, 0, id, null, "startup", []);
         var seed = snapshot with
         {
             Hour = 5,
-            Players = [new TradingPlayerSnapshot(id, sellerPortfolio)],
-            Bots = Enumerable.Repeat(inactiveBot, snapshot.Bots.Length).ToArray(),
+            Players = [.. snapshot.Players, new TradingPlayerSnapshot(id, sellerPortfolio)],
+            Bots = [],
+            Living = living with { Players = [.. living.Players, new(id, new([batch], null, []))], Bots = [], LastBatchId = batch.Id },
         };
+        seed.Markets[0] = seed.Markets[0] with { MidFen = 10_000, PreviousClose = 10_000, DayPreviousClose = 10_000 };
         return SaveWorldAsync(new TradingSave(seed, [account]));
     }
 
@@ -75,7 +77,7 @@ internal sealed class TradingApiTestEnvironment : IAsyncDisposable
         Directory.Delete(Root, recursive: true);
     }
 
-    internal sealed class Factory(string connectionString, bool useApplicationDefaults) : WebApplicationFactory<Program>
+    internal sealed class Factory(string connectionString, string? retiredLivingSetting) : WebApplicationFactory<Program>
     {
         public TradingTestTimeProvider Time { get; } = new();
 
@@ -89,7 +91,7 @@ internal sealed class TradingApiTestEnvironment : IAsyncDisposable
                 ["Logging:LogLevel:Default"] = "Warning",
             };
 
-            if (!useApplicationDefaults) settings["Living:Enabled"] = "false";
+            if (retiredLivingSetting is not null) settings["Living:Enabled"] = retiredLivingSetting;
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings));
             return base.CreateHost(builder);
         }

@@ -103,6 +103,15 @@ public sealed class HousingRules
         return Add(new(checked(_lastId + 1), kind, HousingOwner.System, recipe, remaining, askingPriceFen));
     }
 
+    internal HousingUnit AddSystemHouse(LivingItem item, LivingRecipe recipe, long? askingPriceFen)
+    {
+        EnsureNotSettling();
+        var design = ProductRecipe(item, recipe);
+        return Add(new(checked(_lastId + 1), item.Tier == 2 ? HousingKind.Luxury : HousingKind.Plain,
+            HousingOwner.System, design, design.DesignLifetimeDays, askingPriceFen,
+            RemainingDurabilityHours: item.DurabilityHours, Item: item.Id));
+    }
+
     public HousingUnit Construct(Guid ownerId, HousingKind kind)
     {
         EnsureNotSettling();

@@ -1,8 +1,11 @@
 import { categories, depthLevelCount, type Category, type DailyCandle, type DailyTurnover, type Holding, type Market, type OrderStatus, type Phase, type IntradayPoint, type Quote, type Side } from "./api.ts";
 
+export const maxWaitingBatches = 1_000;
+
 const categoryNames = new Map<string, string>([
   ["grain", "粮食"], ["cloth", "布匹"], ["iron", "铁料"], ["wood", "木料"],
-  ["ration", "基础口粮"], ["fine-ration", "高级口粮"], ["farm-tool", "农具"], ["clothes", "普通衣服"], ["fine-clothes", "华丽衣服"],
+  ["ration", "基础口粮"], ["fine-ration", "高级口粮"], ["farm-tool", "农具"], ["work-tool", "工具"],
+  ["clothes", "普通衣服"], ["fine-clothes", "华丽衣服"],
 ]);
 export const categoryName = (category: Category) => categoryNames.get(category) ?? category;
 export function marketCategories(market: Market | null): Category[] {
@@ -323,14 +326,11 @@ const errors: Record<string, string> = {
   living_disabled: "此交易世界未开启经营功能。",
   living_action_unknown: "无法确认操作结果。请先核对最新任务、库存或房源，勿重复提交。",
   job_in_progress: "已有生产任务进行中，请等待完成。",
-  work_queue_full: "等待中的工作最多 100 批，请等待或取消排队任务。",
+  work_queue_full: `等待中的工作最多 ${maxWaitingBatches} 批，请等待或取消排队任务。`,
   work_not_queued: "任务已开始或不在队列中，请刷新后核对。",
   limit_exceeded: "超出支持的数量或容量限制。",
   tool_required: "缺少配方所需工具，或工具剩余耐久不足。",
-  insufficient_skill: "技能等级尚未达到配方要求。",
   asset_unavailable: "该资产当前不可用，请刷新后核对。",
-  luxury_active: "已有尊重加成，请先停止使用或等待到期。",
-  luxury_inactive: "没有可停止使用的奢侈品。",
   batch_output_limit: "该配方每批产量超过 100 件，请联系管理员调整。",
   used_price_changed: "挂牌价超过了已确认的上限，请刷新后重新核对。",
   housing_disabled: "此交易世界尚未开放住房。",

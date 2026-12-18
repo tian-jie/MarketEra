@@ -1,23 +1,12 @@
-<script setup lang="ts">
-import { MessagePlugin } from 'tdesign-vue-next'
-</script>
-
 <template>
-  <section class="page placeholder-page">
-    <div class="placeholder-card">
-      <div class="placeholder-illustration">♡</div>
-      <div class="eyebrow">LIFE QUALITY</div>
-      <h1>我的生活</h1>
-      <p>生活水平不只由财富决定，也来自舒适、关系、成长与创造。</p>
-      <div class="life-placeholder-grid">
-        <span>⌂<b>居住</b><small>温馨小屋</small></span>
-        <span>♨<b>饮食</b><small>基础保障</small></span>
-        <span>✧<b>成长</b><small>专业制造</small></span>
-        <span>♡<b>关系</b><small>自由探索</small></span>
-      </div>
-      <button class="button button-primary" @click="MessagePlugin.info('生活成长系统将在后续原型中补充')">
-        查看生活档案
-      </button>
-    </div>
+  <section class="page">
+    <header class="page-title-row">
+      <h1>城市生活</h1>
+    </header>
+    <section class="panel" aria-labelledby="city-life">
+      <h2 id="city-life">城市居民与市场</h2>
+      <p>城市居民在市场采购口粮和衣服。玩家不需要定时进食或换衣。</p>
+      <t-alert theme="info" message="本期不开放住房。" />
+    </section>
   </section>
 </template>

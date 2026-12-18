@@ -7,9 +7,8 @@ internal static class EconomyAdminTables
 {
     internal static readonly (string Id, string Title, string Description)[] Sections =
     [
-        ("settings", "生活参数", "管理用餐预算、频率及身份状态周期。"),
         ("catalog", "商品目录", "新增商品或修改名称、初始参考价和耐久。参考价不改变已有行情。"),
-        ("recipes", "生产配方", "管理产出数量、工时、费用，以及工具与技能要求。"),
+        ("recipes", "生产配方", "管理产出数量、工时、费用，以及工具要求。"),
         ("inputs", "配方耗材", "按产出商品查看并管理配方中的耗材及用量。"),
         ("housing", "住房", "管理每月游戏天数；住房商品、配方、耐久和造价在商品目录与生产配方中配置。"),
     ];
@@ -21,12 +20,10 @@ internal static class EconomyAdminTables
 
     internal static Table Describe(string table, LivingRules rules) => table switch
     {
-        "settings" => new(["用餐预算（分）", "用餐间隔（小时）", "晋升周期（天）", "宽限期（天）"],
-            [new("settings", Cells(rules.MealBudget, rules.MealEveryHours, rules.StatusPromotionDays, rules.StatusGraceDays))]),
         "catalog" => new(["商品 ID", "名称", "类别", "初始参考价（分）", "耐久（小时）", "等级"],
             rules.Catalog.Select(x => new Row(x.Id, Cells(x.Id, x.Name, KindLabel(x.Kind), x.InitialPrice, x.DurabilityHours, x.Tier))), "新增商品"),
-        "recipes" => new(["产出商品", "产量", "工时", "费用（分）", "工具", "最低技能", "技能来源"],
-            rules.Recipes.Select(x => new Row(x.Item, Cells(x.Item, x.Quantity, x.Hours, x.Fee, x.Tool, x.MinimumSkill, x.SkillItem))),
+        "recipes" => new(["产出商品", "产量", "工时", "费用（分）", "工具", "工具耐久消耗（小时）"],
+            rules.Recipes.Select(x => new Row(x.Item, Cells(x.Item, x.Quantity, x.Hours, x.Fee, x.Tool, x.ToolHours))),
             rules.Catalog.Any(x => rules.Recipes.All(r => r.Item != x.Id)) ? "新增配方" : null),
         "inputs" => new(["配方", "耗材", "用量"], rules.Recipes.SelectMany(x => x.Inputs.Select(i =>
             new Row(i.Item, Cells(x.Item, i.Item, i.Quantity), x.Item))), "新增耗材"),
@@ -50,17 +47,18 @@ internal static class EconomyAdminTables
         [
             Number("output", "产出数量", r?.Quantity ?? 1), Number("hours", "工时（游戏小时）", r?.Hours ?? 1),
             Number("fee", "生产费用（分）", r?.Fee ?? 0), Choice("tool", "所需工具", r?.Tool, tools, optional: true),
-            Number("minimumSkill", "最低技能", r?.MinimumSkill ?? 0), Choice("skillItem", "技能来源", r?.SkillItem, catalog, optional: true),
+            new("toolHours", "每批工具耐久小时（留空则需要单件工具承担全部工时）",
+                r?.ToolHours?.ToString(CultureInfo.InvariantCulture) ?? "", Numeric: true, Optional: true),
         ];
         switch (table)
         {
-            case "settings": return [Number("mealBudget", "用餐预算（分）", rules.MealBudget), Number("mealEveryHours", "用餐间隔（游戏小时）", rules.MealEveryHours),
-                Number("promotion", "晋升周期（游戏天）", rules.StatusPromotionDays), Number("grace", "宽限期（游戏天）", rules.StatusGraceDays)];
             case "catalog":
                 var item = rules.Catalog.FirstOrDefault(i => i.Id == key);
                 return [new("item", "商品 ID（小写字母开头，可包含数字和连字符）", key ?? "", Locked: !adding), new("name", "商品名称", item?.Name ?? ""),
                     Choice("kind", "类别", item?.Kind.ToString() ?? nameof(LivingItemKind.Commodity),
-                        Enum.GetValues<LivingItemKind>().Select(k => (k.ToString(), KindLabel(k))).ToArray(), locked: !adding),
+                        Enum.GetValues<LivingItemKind>()
+                            .Where(k => !adding || rules.Housing is not null || k is not (LivingItemKind.Housing or LivingItemKind.Tool))
+                            .Select(k => (k.ToString(), KindLabel(k))).ToArray(), locked: !adding),
                     Number("price", "初始参考价（分）", item?.InitialPrice ?? 100), Number("durability", "耐久（游戏小时；奢侈品填 0 使用默认值）", item?.DurabilityHours ?? 0),
                     Number("tier", "等级（食物、衣服和住房填 1 或 2；其余填 0）", item?.Tier ?? 0, locked: !adding),
                     .. (adding ? (Field[])[.. RecipeFields(null), Choice("ingredient", "首项耗材（其他耗材在配方耗材表添加）", null, catalog, optional: true),
@@ -100,6 +98,7 @@ internal static class EconomyAdminTables
             var values = form[field];
             // Older edit forms submitted only the quantity because the ingredient was locked.
             if (table == "inputs" && !adding && field == "item" && values.Count == 0) return spec.Value;
+            if (field == "toolHours" && values.Count == 0) return spec.Value.Length == 0 ? null : spec.Value;
             if (values.Count != 1) throw Invalid($"请填写：{spec.Label}。");
             var value = values[0]?.Trim() ?? "";
             if (value.Length == 0 && spec.Optional) return null;
@@ -112,12 +111,10 @@ internal static class EconomyAdminTables
         long Long(string field) => long.TryParse(Get(field), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
             ? value : throw Invalid($"{fields[field].Label}必须是有效整数。");
         LivingRecipe Recipe(string output, LivingIngredient[] inputs) => new(output, Int("output"), Int("hours"), Long("fee"), inputs,
-            Get("tool"), Int("minimumSkill"), Get("skillItem"));
+            Get("tool"), ToolHours: Get("toolHours") is null ? null : Int("toolHours"));
         LivingIngredient[] FirstInput() => Get("ingredient") is { } item ? [new(item, Int("inputQuantity"))] : [];
         switch (table)
         {
-            case "settings": return rules with { MealBudget = Long("mealBudget"), MealEveryHours = Int("mealEveryHours"),
-                StatusPromotionDays = Int("promotion"), StatusGraceDays = Int("grace") };
             case "catalog":
                 var kind = Enum.Parse<LivingItemKind>(Get("kind")!);
                 var durability = Int("durability");
