@@ -11,7 +11,7 @@ public sealed record TradingChart(string Category, long Day, long PreviousClose,
     TradingIntradayPoint[] Intraday, TradingCandle[] Candles, TradingTurnover? Turnover = null);
 public sealed record TradingIntradayPoint(int Hour, long Price, TradingTurnover? Turnover = null);
 public sealed record TradingCandle(long Day, long Open, long High, long Low, long Close,
-    TradingTurnover? Turnover = null, long? PreviousClose = null);
+    TradingTurnover? Turnover = null, long? PreviousClose = null, long? Volume = null);
 public readonly record struct TradingTurnover(Int128 Buy, Int128 Sell, Int128 Auction);
 public sealed record TradingHolding(string Category, int Quantity, decimal? CostBasis = null);
 public sealed record TradingPortfolio(long Cash, TradingHolding[] Holdings);

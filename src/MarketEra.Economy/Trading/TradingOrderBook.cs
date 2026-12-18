@@ -13,7 +13,10 @@ public sealed partial class TradingWorld
         if (buy)
         {
             var notional = (Int128)price * quantity;
-            if (notional + Commission(notional) > account.AvailableCash)
+            var cost = notional + Commission(notional);
+            if (IsCityBuyer(account) && cost > long.MaxValue)
+                return ("limit_exceeded", "The order exceeds the settlement amount limit.");
+            if (!IsCityBuyer(account) && cost > account.AvailableCash)
                 return ("insufficient_cash", "Not enough available cash for the order and commission.");
             if ((long)held + account.ReservedBuys.GetValueOrDefault(category) + PendingOutput(account, category) + quantity > int.MaxValue)
                 return ("limit_exceeded", "The order exceeds the holding limit.");
@@ -87,7 +90,7 @@ public sealed partial class TradingWorld
         ApplyFill(bid, quantity, price, total, origins);
         ApplyFill(ask, quantity, price, total, origins);
         ConsumeCityPurchase(bid.Owner, bid.Market.Category, quantity);
-        bid.Market.Print(Hour, price, total, kind);
+        bid.Market.Print(Hour, price, total, kind, quantity);
     }
 
     private void ApplyFill(BookOrder order, int quantity, long price, long total, LivingBatchInput[]? origins)
@@ -105,7 +108,8 @@ public sealed partial class TradingWorld
         if (order.Buy)
         {
             var debit = checked(total + fee);
-            account.Cash -= debit;
+            // The city uses any legacy cash first; the system funds only the shortfall on an actual fill.
+            account.Cash -= IsCityBuyer(account) ? Math.Min(account.Cash, debit) : debit;
             if (account.Trades is not null) remainingCost = held == 0 ? debit : basis + debit;
         }
         else
@@ -139,9 +143,12 @@ public sealed partial class TradingWorld
         var sign = release ? -1 : 1;
         if (order.Buy)
         {
-            var maximum = (Int128)order.LimitPrice * order.Remaining;
-            var cash = maximum + Commission(order.FilledNotional + maximum) - ChargedCommission(order.FilledNotional);
-            account.ReservedCash += sign * (long)cash;
+            if (!IsCityBuyer(account))
+            {
+                var maximum = (Int128)order.LimitPrice * order.Remaining;
+                var cash = maximum + Commission(order.FilledNotional + maximum) - ChargedCommission(order.FilledNotional);
+                account.ReservedCash += sign * (long)cash;
+            }
             account.ReservedBuys[category] = account.ReservedBuys.GetValueOrDefault(category) + sign * order.Remaining;
         }
         else
@@ -325,7 +332,7 @@ public sealed partial class TradingWorld
             UpdateBand();
         }
 
-        public void Print(long hour, long price, long total, FillKind kind)
+        public void Print(long hour, long price, long total, FillKind kind, int quantity)
         {
             if (_turnover is { } turnover)
                 _turnover = AddTurnover(turnover, total, kind);
@@ -336,13 +343,14 @@ public sealed partial class TradingWorld
                 var candle = _candles[^1];
                 _candles[^1] = candle with
                 {
-                    High = Math.Max(candle.High, price), Low = Math.Min(candle.Low, price), Close = price, Turnover = _turnover
+                    High = Math.Max(candle.High, price), Low = Math.Min(candle.Low, price), Close = price,
+                    Turnover = _turnover, Volume = candle.Volume + quantity
                 };
             }
             else if (Open is null)
             {
                 // A legacy day with fills already recorded in the quote cannot yield a complete candle.
-                _candles.Add(new(day, price, price, price, price, _turnover, _dayPreviousClose));
+                _candles.Add(new(day, price, price, price, price, _turnover, _dayPreviousClose, quantity));
             }
 
             Open ??= price;

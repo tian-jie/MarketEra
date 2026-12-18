@@ -185,6 +185,10 @@ a:focus-visible, .field-input:focus-visible { outline: 2px solid var(--td-brand-
 .trade-form, .trade-form label, .trade-review { display: grid; gap: var(--td-comp-margin-m); }
 .trade-form label { gap: var(--td-comp-margin-xs); }
 .trade-plot { display: grid; grid-template-columns: minmax(46px, 15%) minmax(0, 1fr) minmax(46px, 15%); gap: var(--td-comp-margin-xs); align-items: stretch; }
+.candle-price-plot { position: relative; }
+.candle-hover-tooltip { position: absolute; z-index: 2; inset-inline-end: 0; bottom: 100%; display: grid; gap: 2px; max-width: 100%; padding: var(--td-comp-paddingTB-s) var(--td-comp-paddingLR-s); border: 1px solid var(--td-border-level-1-color); border-radius: var(--td-radius-default); background: var(--td-bg-color-container); box-shadow: var(--td-shadow-2); font-size: var(--app-caption); pointer-events: none; }
+.candle-hover-tooltip b { font-size: var(--app-control); }
+.candle-hit-area { fill: transparent; stroke: none; }
 .trade-plot svg { width: 100%; height: auto; display: block; }
 .trade-axis { display: flex; flex-direction: column; justify-content: space-between; font-size: var(--app-caption); color: var(--td-text-color-secondary); }
 .trade-axis:has(> :only-child) { justify-content: center; }

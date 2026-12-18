@@ -47,7 +47,7 @@ export function installApi() {
         category: path.endsWith('grain') ? 'grain' : 'ration', day: 2, previousClose: 200,
         candles: [
           { day: 0, open: 210, high: 220, low: 190, close: 200, previousClose: null },
-          { day: 2, open: 200, high: 260, low: 200, close: 246, turnover },
+          { day: 2, open: 200, high: 260, low: 200, close: 246, turnover, volume: 12 },
         ],
         intraday: [{ hour: 0, price: 200, turnover }, { hour: 1, price: 246 }],
         turnover,

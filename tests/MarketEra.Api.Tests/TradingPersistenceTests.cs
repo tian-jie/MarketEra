@@ -76,7 +76,7 @@ public sealed class TradingPersistenceTests
 
         var expected = LivingRules.Default;
         Assert.Equal(1L, await postgres.CountAsync("trading_worlds"));
-        Assert.Equal(100L, await postgres.CountAsync("trading_bots"));
+        Assert.Equal(160L, await postgres.CountAsync("trading_bots"));
         Assert.Equal(1L, await postgres.CountAsync("living_settings"));
         Assert.Equal((long)expected.Catalog.Length, await postgres.CountAsync("living_catalog"));
         Assert.Equal((long)expected.Recipes.Length, await postgres.CountAsync("living_recipes"));
@@ -100,11 +100,11 @@ public sealed class TradingPersistenceTests
              loaded.World.Living.Rules.Catalog.Single(item => item.Id == "iron").InitialPrice,
              loaded.World.Living.Rules.Catalog.Single(item => item.Id == "ration").InitialPrice,
              loaded.World.Living.Rules.Catalog.Single(item => item.Id == "farm-tool").InitialPrice));
-        Assert.Equal(100, loaded.World.Bots.Length);
+        Assert.Equal(160, loaded.World.Bots.Length);
         Assert.Equal(new CityConsumptionSnapshot(160, 0, 0, 0, 0), loaded.World.Living.City);
         var buyer = Assert.Single(loaded.World.Players);
         Assert.Empty(loaded.Accounts);
-        Assert.Equal(54_618_240, buyer.Portfolio.Cash);
+        Assert.Equal(0, buyer.Portfolio.Cash);
         var restored = new TradingWorld(loaded.World);
         for (var hour = 0; hour < 7; hour++) restored.AdvanceHour();
         await postgres.CreatePersistence().SaveAsync(loaded with { World = restored.Capture() }, loaded);
@@ -115,6 +115,46 @@ public sealed class TradingPersistenceTests
         // Re-running the initializer keeps the committed world instead of reseeding it.
         await WorldDatabase.InitializeAsync(postgres.Services);
         Assert.Equal(1L, await postgres.CountAsync("trading_worlds"));
+    }
+
+    [PostgresFact]
+    public async Task StartupPersistsMissingCityBotsWithoutReseedingExistingState()
+    {
+        await using var postgres = await PostgresSchema.CreateAsync();
+        await WorldDatabase.InitializeAsync(postgres.Services);
+        var persistence = postgres.CreatePersistence();
+        var seeded = Assert.IsType<TradingSave>(await persistence.LoadAsync());
+        var shortened = seeded.World with
+        {
+            Bots = seeded.World.Bots[..100],
+            Living = seeded.World.Living! with { Bots = seeded.World.Living!.Bots[..100] },
+        };
+        var world = new TradingWorld(shortened);
+        world.AdvanceHour();
+        var original = seeded with { World = world.Capture() };
+        await persistence.SaveAsync(original, seeded);
+
+        var settings = new ConfigurationBuilder().Build();
+        await new TradingHost(persistence, TimeProvider.System, settings).InitializeAsync();
+        var upgraded = Assert.IsType<TradingSave>(await persistence.LoadAsync());
+        Assert.Equal(160L, await postgres.CountAsync("trading_bots"));
+        Assert.Equal(160, upgraded.World.Living!.Bots.Length);
+        Assert.All(upgraded.World.Bots[100..], bot => Assert.Equal(300_000, bot.Cash));
+        AssertSave(original, upgraded with
+        {
+            World = upgraded.World with
+            {
+                Bots = upgraded.World.Bots[..100],
+                Living = upgraded.World.Living with
+                {
+                    Bots = upgraded.World.Living.Bots[..100],
+                    LastBatchId = original.World.Living!.LastBatchId,
+                },
+            },
+        });
+
+        await new TradingHost(persistence, TimeProvider.System, settings).InitializeAsync();
+        AssertSave(upgraded, await persistence.LoadAsync());
     }
 
     [PostgresFact]
@@ -143,6 +183,26 @@ public sealed class TradingPersistenceTests
     }
 
     [PostgresFact]
+    public async Task ExistingRelationalWorldKeepsDailyCandlesWithUnknownVolume()
+    {
+        await using var postgres = await PostgresSchema.CreateAsync();
+        await WorldDatabase.InitializeAsync(postgres.Services);
+        var persistence = postgres.CreatePersistence();
+        var saved = (await persistence.LoadAsync())!;
+        var index = Array.FindIndex(saved.World.Markets, market => market.Category == "grain");
+        var candle = new TradingCandle(0, 100, 110, 100, 110, Volume: 2);
+        var markets = saved.World.Markets.ToArray();
+        markets[index] = markets[index] with { Candles = [candle] };
+        await persistence.SaveAsync(saved with { World = saved.World with { Markets = markets } }, saved);
+        await postgres.ExecuteAsync("""ALTER TABLE trading_daily_candles DROP COLUMN "Volume";""");
+
+        await WorldDatabase.InitializeAsync(postgres.Services);
+
+        var restored = (await persistence.LoadAsync())!;
+        Assert.Equal(candle with { Volume = null }, Assert.Single(restored.World.Markets[index].Candles!));
+    }
+
+    [PostgresFact]
     public async Task WorldSnapshotsAreNeverRead()
     {
         await using var postgres = await PostgresSchema.CreateAsync();
@@ -155,7 +215,7 @@ public sealed class TradingPersistenceTests
 
         var save = Assert.IsType<TradingSave>(await postgres.CreatePersistence().LoadAsync());
         Assert.Equal(0L, save.World.Hour);
-        Assert.Equal(100L, await postgres.CountAsync("trading_bots"));
+        Assert.Equal(160L, await postgres.CountAsync("trading_bots"));
         Assert.Equal(1L, await postgres.CountAsync("world_snapshots",
             "WHERE \"Id\" = 2 AND \"PayloadJson\" = '{\"Hour\":42}'"));
     }
@@ -183,7 +243,7 @@ public sealed class TradingPersistenceTests
         await using var postgres = await PostgresSchema.CreateAsync();
         var first = new TradingHost(postgres.CreatePersistence(), TimeProvider.System, new ConfigurationBuilder().Build());
         await first.InitializeAsync();
-        Assert.Equal(100L, await postgres.CountAsync("trading_bots"));
+        Assert.Equal(160L, await postgres.CountAsync("trading_bots"));
         Assert.True(await postgres.CountAsync("trading_bot_holdings") > 0);
 
         await postgres.ExecuteAsync("""
@@ -269,7 +329,7 @@ public sealed class TradingPersistenceTests
         await host.UpdateLivingRulesAsync(withoutInputs with { Recipes = withoutInputs.Recipes.Select(recipe => recipe.Item == "clothes"
             ? recipe with { Inputs = [] } : recipe).ToArray() });
         var first = Assert.IsType<TradingSave>(await persistence.LoadAsync());
-        Assert.Equal(100, first.World.Bots.Length);
+        Assert.Equal(160, first.World.Bots.Length);
         Assert.DoesNotContain(first.World.Living!.Rules.Catalog, item => item.Kind == LivingItemKind.Housing);
         var livingPlayer = first.World.Living.Players.Single(entry => entry.PlayerId == Assert.Single(first.Accounts).PlayerId).State;
         Assert.Equal("grain", livingPlayer.Job!.Item);
@@ -329,7 +389,7 @@ public sealed class TradingPersistenceTests
             [new(29, 9_800), new(30, 9_900), new(30, 9_950), new(31, 10_000)],
             PreviousClose: 9_800, Open: 9_900, DayPreviousClose: 9_800,
             Intraday: [new(6, 9_900, turnover), new(7, 10_000)],
-            Candles: [new(0, 9_700, 9_950, 9_600, 9_800, turnover, 9_650)], Turnover: turnover);
+            Candles: [new(0, 9_700, 9_950, 9_600, 9_800, turnover, 9_650, 5)], Turnover: turnover);
         var cloth = new TradingMarketSnapshot("cloth", 15_000, 0, 0, 0, [], Close: 15_000, Intraday: [], Candles: []);
         var iron = new TradingMarketSnapshot("iron", 20_000, 0, 0, 0, []);
         var player = new TradingPlayerSnapshot(playerId,

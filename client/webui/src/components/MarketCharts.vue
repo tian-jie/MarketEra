@@ -12,6 +12,7 @@ const chart = ref<MarketChart | null>(null)
 const chartError = ref('')
 const tab = ref<ChartTab>('daily')
 const selectedDay = ref<number>()
+const hoveredDay = ref<number>()
 const day = computed(() => Math.floor((world.market?.hour ?? 0) / 24))
 
 watch(() => world.market, async (_, __, onCleanup) => {
@@ -43,6 +44,13 @@ const reference = computed(() => tab.value === 'daily' ? change.value?.previousC
 const percentTicks = computed(() => plot.value && reference.value && reference.value > 0
   ? percentScale(plot.value.min, plot.value.max, reference.value) : [])
 const labels = computed(() => turnoverLabels(tab.value === 'daily' ? selected.value?.candle.turnover : chart.value?.turnover))
+const hoveredCandle = computed(() => chart.value?.candles.find((candle) => candle.day === hoveredDay.value))
+const hoveredChangePercent = computed(() => chart.value && hoveredCandle.value
+  ? dailyCandleChange(hoveredCandle.value, chart.value.day, chart.value.previousClose).percent : null)
+const hoveredTurnoverLabels = computed(() => turnoverLabels(hoveredCandle.value?.turnover))
+const hoverCandle = (index: number) => { hoveredDay.value = chart.value?.candles[index]?.day }
+const clearHover = () => { hoveredDay.value = undefined }
+watch(tab, clearHover)
 const x = (fraction: number) => 400 * fraction
 const priceY = (fraction: number) => 114 - 108 * fraction
 const turnoverY = (fraction: number) => 60 - 56 * fraction
@@ -73,7 +81,7 @@ const turnoverY = (fraction: number) => 60 - 56 * fraction
       <p v-else-if="intraday" class="muted">
         {{ formatHourOfDay(intraday.latest.hour) }} · {{ money(intraday.latest.price) }} G · {{ formatSignedPercent(intraday.latestChangePercent) }}
       </p>
-      <div class="trade-plot">
+      <div class="trade-plot candle-price-plot">
         <div class="trade-axis">
           <span>{{ money(plot.max) }} G</span>
           <span v-if="plot.min !== plot.max">{{ money(plot.min) }} G</span>
@@ -81,7 +89,9 @@ const turnoverY = (fraction: number) => 60 - 56 * fraction
         <svg viewBox="0 0 400 120" preserveAspectRatio="none" role="img" :aria-label="daily ? '日 K 价格图' : '当日分时价格图'">
           <g v-if="daily">
             <g v-for="(bar, index) in daily.bars" :key="index" :class="`candle-${bar.direction}`"
-              :opacity="index === selected?.index ? 1 : 0.65">
+              :opacity="(hoveredCandle ? chart?.candles[index]?.day === hoveredDay : index === selected?.index) ? 1 : 0.65"
+              @mouseenter="hoverCandle(index)" @mouseleave="clearHover">
+              <rect class="candle-hit-area" :x="x(bar.x - 0.5 / daily.slots)" :width="x(1 / daily.slots)" height="120" />
               <line :x1="x(bar.x)" :x2="x(bar.x)" :y1="priceY(bar.high)" :y2="priceY(bar.low)" />
               <rect :x="x(bar.x) - Math.min(7, 100 / daily.slots)" :width="Math.min(14, 200 / daily.slots)"
                 :y="priceY(Math.max(bar.open, bar.close))" :height="Math.max(1.5, Math.abs(priceY(bar.open) - priceY(bar.close)))" />
@@ -97,6 +107,17 @@ const turnoverY = (fraction: number) => 60 - 56 * fraction
             </g>
           </g>
         </svg>
+        <div v-if="daily && hoveredCandle" class="candle-hover-tooltip" role="tooltip">
+          <b>第 {{ hoveredCandle.day + 1 }} 天成交明细</b>
+          <span>开 {{ money(hoveredCandle.open) }} G · 高 {{ money(hoveredCandle.high) }} G</span>
+          <span>低 {{ money(hoveredCandle.low) }} G · 收 {{ money(hoveredCandle.close) }} G</span>
+          <span>涨跌幅 {{ formatSignedPercent(hoveredChangePercent) }}</span>
+          <span>成交量 {{ hoveredCandle.volume == null || !Number.isSafeInteger(hoveredCandle.volume) ? '—' : `${hoveredCandle.volume} 件` }}</span>
+          <span>成交额（G）</span>
+          <span class="legend-buy">{{ hoveredTurnoverLabels.buy }}</span>
+          <span class="legend-sell">{{ hoveredTurnoverLabels.sell }}</span>
+          <span class="legend-auction">{{ hoveredTurnoverLabels.auction }}</span>
+        </div>
         <div class="trade-axis">
           <span v-for="tick in [...percentTicks].reverse()" :key="tick.y">{{ tick.label }}</span>
         </div>
@@ -107,7 +128,10 @@ const turnoverY = (fraction: number) => 60 - 56 * fraction
           <span v-if="plot.turnover.max">0</span>
         </div>
         <svg v-if="plot.turnover.hasKnown" viewBox="0 0 400 64" preserveAspectRatio="none" role="img" aria-label="分项成交额柱图">
-          <g v-for="(bar, index) in plot.turnover.bars" :key="index">
+          <g v-for="(bar, index) in plot.turnover.bars" :key="index"
+            @mouseenter="daily && hoverCandle(index)" @mouseleave="clearHover">
+            <rect v-if="daily" class="candle-hit-area" :x="x(bar.x - 0.5 / daily.slots)"
+              :width="x(1 / daily.slots)" height="64" />
             <rect v-for="segment in bar.segments ?? []" :key="segment.kind" :class="`turnover-${segment.kind}`"
               :x="x(bar.x - plot.turnover.width / 2)" :width="x(plot.turnover.width)"
               :y="turnoverY(segment.end)" :height="turnoverY(segment.start) - turnoverY(segment.end)" />

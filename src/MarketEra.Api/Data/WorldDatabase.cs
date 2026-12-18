@@ -26,6 +26,8 @@ internal static class WorldDatabase
         {
             if (!await ColumnExistsAsync(db, "living_recipes", "ToolHours"))
                 await db.Database.ExecuteSqlRawAsync("""ALTER TABLE living_recipes ADD COLUMN IF NOT EXISTS "ToolHours" integer""");
+            if (!await ColumnExistsAsync(db, "trading_daily_candles", "Volume"))
+                await db.Database.ExecuteSqlRawAsync("""ALTER TABLE trading_daily_candles ADD COLUMN IF NOT EXISTS "Volume" bigint""");
             return;
         }
         if (!await db.Database.CanConnectAsync())

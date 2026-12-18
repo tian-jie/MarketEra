@@ -38,7 +38,7 @@ export type Quote = {
 export type Market = { hour: number; quotes: Quote[]; serverTime: number; phase: Phase; revision?: number };
 export type DailyTurnover = { buy: number; sell: number; auction: number };
 export type IntradayPoint = { hour: number; price: number; turnover?: DailyTurnover | null };
-export type DailyCandle = { day: number; open: number; high: number; low: number; close: number; turnover?: DailyTurnover | null; previousClose?: number | null };
+export type DailyCandle = { day: number; open: number; high: number; low: number; close: number; turnover?: DailyTurnover | null; previousClose?: number | null; volume?: number | null };
 export type MarketChart = { category: Category; day: number; previousClose: number; intraday: IntradayPoint[]; candles: DailyCandle[]; turnover?: DailyTurnover | null };
 export type OrderTerms = { category: Category; side: Side; quantity: number; limitPrice: number };
 export type RequestTime = { sentAt: number; gameDay: number };
@@ -99,6 +99,7 @@ export function isMarketChart(value: unknown): value is MarketChart {
       && nonnegativeInt(candle.open) && nonnegativeInt(candle.high) && nonnegativeInt(candle.low) && nonnegativeInt(candle.close)
       && candle.low <= Math.min(candle.open, candle.close) && candle.high >= Math.max(candle.open, candle.close)
       && (candle.previousClose == null || nonnegativeInt(candle.previousClose))
+      && (candle.volume == null || (Number.isInteger(candle.volume) && candle.volume >= 0))
       && isOptionalTurnover(candle.turnover) && (i === 0 || candles[i - 1].day < candle.day));
 }
 
