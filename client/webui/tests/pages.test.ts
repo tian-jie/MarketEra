@@ -287,6 +287,25 @@ describe('market, life and assets pages', () => {
     expect(wrapper.text()).toContain('暂无活动订单')
   })
 
+  it('submits the filled quantity directly at the upper or lower limit', async () => {
+    await login()
+    await router.push('/market/item/grain')
+    const wrapper = mount(RouterView, { global: globalOptions })
+    await wrapper.findAll('input')[1].setValue('3')
+    await wrapper.findAll('button').find((button) => button.text() === '以涨停价买入')!.trigger('click')
+    await flushPromises()
+    const buyCall = api.fetch.mock.calls.find(([path, options]) =>
+      path === '/api/market/orders' && options?.method === 'POST')
+    expect(JSON.parse(String(buyCall?.[1]?.body))).toMatchObject({ side: 'buy', quantity: 3, limitPrice: 300 })
+    await wrapper.get('select').setValue('sell')
+    await wrapper.findAll('input')[1].setValue('2')
+    await wrapper.findAll('button').find((button) => button.text() === '以跌停价卖出')!.trigger('click')
+    await flushPromises()
+    const sellCalls = api.fetch.mock.calls.filter(([path, options]) =>
+      path === '/api/market/orders' && options?.method === 'POST')
+    expect(JSON.parse(String(sellCalls.at(-1)?.[1]?.body))).toMatchObject({ side: 'sell', quantity: 2, limitPrice: 100 })
+  })
+
   it('opens a fixed holding sell ticket, rechecks available stock at confirmation and paginates fills', async () => {
     await login()
     await router.push('/assets')
