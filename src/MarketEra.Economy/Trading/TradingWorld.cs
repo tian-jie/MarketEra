@@ -10,7 +10,7 @@ public sealed partial class TradingWorld
 
     private Market[] _markets;
     private readonly Dictionary<Guid, Account> _players = new();
-    private readonly Account[] _bots;
+    private Account[] _bots;
     private long _lastOrderId;
 
     public TradingWorld(TradingSnapshot snapshot)

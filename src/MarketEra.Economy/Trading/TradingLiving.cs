@@ -2,7 +2,8 @@ namespace MarketEra.Economy.Trading;
 
 public sealed partial class TradingWorld
 {
-    private const int LivingBotCount = 100;
+    private const int CityBotCount = 160;
+    private const int StandaloneBotCount = 100;
     private LivingRules _livingRules = null!;
     private long _lastBatchId;
     private long _lastAssetId;
@@ -15,16 +16,28 @@ public sealed partial class TradingWorld
     {
         SetLivingRules(rules);
         _markets = _livingRules.Catalog.Select(NewLivingMarket).ToArray();
-        _bots = Enumerable.Range(0, LivingBotCount).Select(index =>
-        {
-            var bot = new Account(cityLaunch ? 300_000 : 10_000 + index % 10 * 2_000) { BotIndex = index };
-            InitializeLiving(bot);
-            foreach (var raw in _livingRules.Catalog.Where(item => item.Kind == LivingItemKind.Raw))
-                if ((index + raw.Id.Length) % 3 == 0) CreditBatch(bot, raw.Id, 2, "startup", [], 0);
-            if (index % 5 == 0)
-                CreditBatch(bot, "farm-tool", 1, "startup", [], _livingItems["farm-tool"].DurabilityHours);
-            return bot;
-        }).ToArray();
+        _bots = Enumerable.Range(0, cityLaunch ? CityBotCount : StandaloneBotCount)
+            .Select(index => CreateLivingBot(index, cityLaunch)).ToArray();
+    }
+
+    public bool ExpandCityBots()
+    {
+        if (_city is null || _bots.Length >= CityBotCount) return false;
+        var recruits = Enumerable.Range(_bots.Length, CityBotCount - _bots.Length)
+            .Select(index => CreateLivingBot(index, cityLaunch: true));
+        _bots = [.. _bots, .. recruits];
+        return true;
+    }
+
+    private Account CreateLivingBot(int index, bool cityLaunch)
+    {
+        var bot = new Account(cityLaunch ? 300_000 : 10_000 + index % 10 * 2_000) { BotIndex = index };
+        InitializeLiving(bot);
+        foreach (var raw in _livingRules.Catalog.Where(item => item.Kind == LivingItemKind.Raw))
+            if ((index + raw.Id.Length) % 3 == 0) CreditBatch(bot, raw.Id, 2, "startup", [], 0);
+        if (index % 5 == 0)
+            CreditBatch(bot, "farm-tool", 1, "startup", [], _livingItems["farm-tool"].DurabilityHours);
+        return bot;
     }
 
     public LivingRules LivingRules => _livingRules.Copy();

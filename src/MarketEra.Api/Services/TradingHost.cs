@@ -22,6 +22,7 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
         {
             Restore(saved);
             _saved = saved;
+            if (_world.ExpandCityBots()) await SaveAsync();
         }
         else
         {
