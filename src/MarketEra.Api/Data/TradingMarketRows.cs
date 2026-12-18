@@ -59,7 +59,7 @@ internal static class TradingMarketRows
         var candles = (await db.Set<DailyCandleRow>().AsNoTracking().OrderBy(row => row.Position)
             .ThenBy(row => row.Day).ThenBy(row => row.Occurrence).ToArrayAsync())
             .ToLookup(row => row.Category, row => new TradingCandle(row.Day, row.Open, row.High, row.Low, row.Close,
-                ReadTurnover(row.TurnoverBuy, row.TurnoverSell, row.TurnoverAuction), row.PreviousClose));
+                ReadTurnover(row.TurnoverBuy, row.TurnoverSell, row.TurnoverAuction), row.PreviousClose, row.Volume));
 
         return markets.Select(row => new TradingMarketSnapshot(row.Category, row.MidFen, row.MidFractionNanofen,
             row.Bought, row.Sold, history[row.Category].ToArray(), row.PreviousClose, row.Open, row.Close,
@@ -86,7 +86,8 @@ internal static class TradingMarketRows
         WithOrder(market.Candles ?? [], candle => candle.Day).Select(item =>
             new DailyCandleRow(market.Category, item.Value.Day, item.Occurrence, item.Position, item.Value.Open,
                 item.Value.High, item.Value.Low, item.Value.Close, item.Value.PreviousClose,
-                item.Value.Turnover?.Buy, item.Value.Turnover?.Sell, item.Value.Turnover?.Auction));
+                item.Value.Turnover?.Buy, item.Value.Turnover?.Sell, item.Value.Turnover?.Auction,
+                item.Value.Volume));
 
     private static IEnumerable<(T Value, int Occurrence, int? Position)> WithOrder<T>(T[] values, Func<T, long> time)
     {
@@ -125,7 +126,7 @@ internal static class TradingMarketRows
 
     private sealed record DailyCandleRow(string Category, long Day, int Occurrence, int? Position, long Open,
         long High, long Low, long Close, long? PreviousClose, Int128? TurnoverBuy, Int128? TurnoverSell,
-        Int128? TurnoverAuction);
+        Int128? TurnoverAuction, long? Volume);
 }
 
 internal sealed record MarketRow(string Category, int Position, long MidFen, int MidFractionNanofen, long Bought,

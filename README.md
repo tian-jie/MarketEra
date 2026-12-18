@@ -10,7 +10,7 @@ MarketEra is a commodity trading game with a server-run market and a portrait Co
 - Create an account or sign in with a username and password to trade and view your cash and holdings. New player accounts start with `1000000` fen.
 - Place limit orders on the central order book, cancel unfilled quantities, and view available cash, available holdings, and fills. Orders match by price then time, with commissions charged on fills. There are no direct NPC trades.
 - The server advances game time automatically. Each game day has an opening auction at 07:00, continuous trading until 22:00, and overnight order entry for the next session. Prices and balances use integer fen in the API.
-- The living world is the only supported game mode. A fresh world has 100 production bots (50 aggressive and 50 conservative) and 160 city residents. The city buys rations and clothing with a one-time fund, bidding higher below 30 days of stock and at the daily upper limit at 10 days or less. Unmet demand does not carry over. Housing is deferred, and only farm tools and work tools use unique instances. The protected `/admin` dashboard edits catalog items, recipes, and ingredients. See [operating the living world](docs/living.md).
+- The living world is the only supported game mode. A fresh world has 160 production bots (80 aggressive and 80 conservative) and 160 city residents. On startup, existing city worlds with fewer bots are topped up to 160 without resetting the save. The city buys only basic rations and ordinary clothing without a budget cap; the system covers any payment shortfall on fills. It stops restocking at 30 days of stock. Below that, it adjusts its bid from the previous close based on stock, damping further price cuts toward 30% of reference value and further increases toward 300%. Unmet demand does not carry over. Housing is deferred, and only farm tools and work tools use unique instances. The protected `/admin` dashboard edits catalog items, recipes, and ingredients. See [operating the living world](docs/living.md).
 - Players and bots have no personal consumption, attribute progression or skill requirements. Goods remain tradable and can be used as recipe inputs.
 - In **经营**, append gathering or manufacturing tasks to a FIFO queue of up to 1,000 waiting batches per account, excluding the batch in progress. Type the batch count or adjust it by 1 or 10 with the recipe dialog buttons. The active button shows the estimated real-time countdown for all remaining batches in the current task, but not later queued tasks. Each batch completes separately on the server; unavailable tasks are skipped with a reason. Batch output (at most 100 items) and hours are configurable. Luxuries age from production. See the [Vue client guide](client/webui/README.md).
 - [The updated catalog and recipes](docs/user-rq.md#新世界默认商品与配方) apply only to new worlds. A batch can use durability from multiple tools if all required hours are available at startup. Basic ration starts at 31 G.
@@ -120,7 +120,7 @@ curl http://127.0.0.1:5000/market
 curl 'http://127.0.0.1:5000/market/chart?category=grain'
 ```
 
-The chart response keeps today's fixed `previousClose` at the top level and adds `previousClose` to each daily candle for that candle's game day. Both are in fen. A candle's reference is `null` when an older snapshot lacks it and the saved 06:00 price cannot recover it. See the [trading reference](docs/trading.md#http-接口).
+The chart response keeps today's fixed `previousClose` at the top level and adds `previousClose` to each daily candle for that candle's game day. Both are in fen. A candle's reference is `null` when an older snapshot lacks it and the saved 06:00 price cannot recover it. In the Vue UI, hover a daily candle or its turnover bar to see OHLC, percentage change from that day's previous close, traded units, and turnover by trade type. Unknown change or volume is shown as `—`. See the [trading reference](docs/trading.md#http-接口).
 
 ### Create an account and trade
 
@@ -352,6 +352,15 @@ See the [backend architecture](docs/architecture/trading-backend.md) for the rel
 - A successful build is not a production-readiness check. Before exposing the API, review authentication, rate limiting, CORS, and storage access and backups. Do not expose the legacy development routes.
 
 ## Simulations and tests
+
+To run the current city economy for 140 game days with no player actions, API, or database:
+
+```sh
+dotnet build src/MarketEra.Sim
+dotnet run --no-build --project src/MarketEra.Sim -- --city-rations > city-rations-140-days.csv
+```
+
+The CSV has one row per completed day with basic ration prices, market volume, and city inventory and demand. See the [report column definitions](docs/trading.md#140-天自主运行报告).
 
 To run a legacy shop-economy scenario without starting the API:
 

@@ -567,7 +567,7 @@ public class TradingApiTests
         var turnover = new Turnover(0, 0, 3 * (Int128)price);
         Assert.Equal(new IntradayPoint[] { new(6, price, new(0, 0, 0)), new(7, price, turnover) }, chart.Intraday);
         Assert.Equal(turnover, chart.Turnover);
-        Assert.Equal(new Candle(0, price, price, price, price, turnover, price), Assert.Single(chart.Candles));
+        Assert.Equal(new Candle(0, price, price, price, price, turnover, price, 3), Assert.Single(chart.Candles));
     }
 
     private static Task<Market> GetMarketAsync(HttpClient client) => GetAsync<Market>(client, "/market");
@@ -650,7 +650,7 @@ public class TradingApiTests
     private sealed record History(string Category, Point[] Points);
     private sealed record Chart(string Category, long Day, long PreviousClose, IntradayPoint[] Intraday, Candle[] Candles, Turnover? Turnover);
     private sealed record IntradayPoint(int Hour, long Price, Turnover? Turnover);
-    private sealed record Candle(long Day, long Open, long High, long Low, long Close, Turnover? Turnover, long? PreviousClose);
+    private sealed record Candle(long Day, long Open, long High, long Low, long Close, Turnover? Turnover, long? PreviousClose, long? Volume);
     private sealed record Turnover(Int128 Buy, Int128 Sell, Int128 Auction);
     private sealed record Point(long Hour, long Price);
     private sealed record Portfolio(long Cash, Holding[] Holdings, long AvailableCash);

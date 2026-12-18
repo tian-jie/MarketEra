@@ -428,7 +428,7 @@ public class TradingWorldTests
         var opening = new TradingTurnover(0, 0, 20_200);
         Assert.Equal(opening, uncrossed.Turnover);
         Assert.Equal(new TradingIntradayPoint(7, 10_100, opening), uncrossed.Intraday[^1]);
-        Assert.Equal(new TradingCandle(0, 10_100, 10_100, 10_100, 10_100, opening, 10_000), Assert.Single(uncrossed.Candles));
+        Assert.Equal(new TradingCandle(0, 10_100, 10_100, 10_100, 10_100, opening, 10_000, 2), Assert.Single(uncrossed.Candles));
         world.PlaceOrder(seller.Id, "grain", "sell", 1, 9_800);
         world.PlaceOrder(seller.Id, "grain", "sell", 1, 10_600);
         Assert.Equal(opening, world.Chart("grain").Turnover);
@@ -440,7 +440,7 @@ public class TradingWorldTests
         var turnover = new TradingTurnover(20_400, 10_700, 20_200);
         Assert.Equal(turnover, chart.Turnover);
         Assert.Equal(new TradingIntradayPoint[] { new(6, 10_000, zero), new(7, 10_700, turnover) }, chart.Intraday);
-        Assert.Equal(new TradingCandle(0, 10_100, 10_700, 9_800, 10_700, turnover, 10_000), Assert.Single(chart.Candles));
+        Assert.Equal(new TradingCandle(0, 10_100, 10_700, 9_800, 10_700, turnover, 10_000, 5), Assert.Single(chart.Candles));
         Assert.Equal(new TradingHistoryPoint(7, 10_100), world.History("grain")[^1]);
         var cloth = world.Chart("cloth");
         Assert.Empty(cloth.Candles);
@@ -465,7 +465,7 @@ public class TradingWorldTests
             new(6, 10_000, zero), new(7, 10_700, hourSeven), new(8, 10_300, new(10_300, 0, 0)), new(9, 10_300, zero)
         }, chart.Intraday);
         Assert.Equal(new TradingTurnover(41_400, 10_700, 20_200), chart.Turnover);
-        Assert.Equal(new TradingCandle(0, 10_100, 10_700, 9_800, 10_300, chart.Turnover, 10_000), Assert.Single(chart.Candles));
+        Assert.Equal(new TradingCandle(0, 10_100, 10_700, 9_800, 10_300, chart.Turnover, 10_000, 7), Assert.Single(chart.Candles));
     }
 
     [Fact]
@@ -649,6 +649,7 @@ public class TradingWorldTests
         Assert.Equal(new TradingTurnover(10_200, 0, 0), complete.Turnover);
         Assert.Equal(incomplete.Candles, complete.Candles[..2]);
         Assert.Equal(complete.Turnover, complete.Candles[^1].Turnover);
+        Assert.Equal(1L, complete.Candles[^1].Volume);
     }
 
     [Theory]
