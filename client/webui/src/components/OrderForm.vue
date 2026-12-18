@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { OrderTerms, Side } from '../../../minigame/assets/scripts/api'
-import { errorMessage, orderStatusName, parseLimitPrice, parseQuantity, sideName } from '../../../minigame/assets/scripts/view'
+import { errorMessage, orderStatusName, parseLimitPrice, parseQuantity, quoteFor, sideName } from '../../../minigame/assets/scripts/view'
 import { itemName, money, orderValidation, placeOrder, sellAvailable, world } from '@/store/world'
 
 const props = defineProps<{ category: string; sale: boolean }>()
@@ -45,6 +45,34 @@ async function confirm() {
     quantity.value = ''
   }
 }
+
+async function submitAtLimit(targetSide: Side) {
+  edit()
+  const count = parseQuantity(quantity.value)
+  if (count === undefined) {
+    inputError.value = errorMessage('invalid_input')
+    return
+  }
+  const quote = quoteFor(world.market, props.category)
+  if (!quote || world.marketError) {
+    inputError.value = errorMessage('market_unavailable')
+    return
+  }
+  const limitPrice = targetSide === 'buy' ? quote.upperLimit : quote.lowerLimit
+  price.value = (limitPrice / 100).toFixed(2)
+  const terms = { category: props.category, side: targetSide, limitPrice, quantity: count }
+  const error = orderValidation(terms)
+  if (error) {
+    inputError.value = errorMessage(error)
+    return
+  }
+  submitted.value = true
+  await placeOrder(terms)
+  if (world.lastOrder) {
+    price.value = ''
+    quantity.value = ''
+  }
+}
 </script>
 
 <template>
@@ -69,7 +97,11 @@ async function confirm() {
         <label>数量（件）
           <input v-model="quantity" class="field-input" inputmode="numeric" :disabled="world.busy" required @input="edit">
         </label>
-        <t-button type="submit" theme="primary" :variant="review ? 'outline' : 'base'" :disabled="blocked || !!review">核对订单</t-button>
+        <div class="trade-actions">
+          <t-button v-if="side === 'buy'" type="button" variant="outline" :disabled="blocked || !!review" @click="submitAtLimit('buy')">以涨停价买入</t-button>
+          <t-button v-else type="button" variant="outline" :disabled="blocked || !!review" @click="submitAtLimit('sell')">以跌停价卖出</t-button>
+          <t-button type="submit" theme="primary" :variant="review ? 'outline' : 'base'" :disabled="blocked || !!review">核对订单</t-button>
+        </div>
       </form>
       <section v-if="review" class="trade-review" aria-label="待确认订单">
         <h3>请核对委托</h3>
