@@ -1,5 +1,9 @@
 # MarketEra Agent 协作规则
 
+## TDesign 项目技能
+
+四个 TDesign 技能随仓库提交在 [`.agents/skills/`](.agents/skills/)，来源和版本由 [`skills-lock.json`](skills-lock.json) 锁定。更新技能时一并提交对应的锁文件，保留[上游 MIT 许可证](docs/client/tdesign-skills-LICENSE)。
+
 ## 聊天结论必须入库
 
 所有与项目有关、已确认的聊天结论都必须同步到仓库文档和对应的自动化测试；不能只留在聊天中，也不能只改代码。范围包括新增、修改或取消的需求，业务规则和边界，界面导航，接口、配置、数据兼容性，以及已确认的缺陷原因与修复行为。不论结论来自提问、讨论还是实现后的确认，都适用。
