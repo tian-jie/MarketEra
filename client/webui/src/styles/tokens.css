@@ -1,0 +1,42 @@
+:root,
+:root[theme-mode='light'] {
+  --td-brand-color-1: #fdf0eb;
+  --td-brand-color-2: #f9e0d6;
+  --td-brand-color-3: #f3c0ae;
+  --td-brand-color-4: #e99c81;
+  --td-brand-color-5: #dc7957;
+  --td-brand-color-6: #bf502d;
+  --td-brand-color-7: #ae4020;
+  --td-brand-color-8: #8d331a;
+  --td-brand-color-9: #702914;
+  --td-brand-color-10: #55200f;
+  --td-brand-color-disabled: #d7a396;
+}
+
+:root {
+  --app-caption: 0.75rem;
+  --app-control: 0.875rem;
+  --app-body: 1rem;
+  --app-section-title: 1.25rem;
+  --app-page-title: 2rem;
+  --app-control-height: 2.5rem;
+  --app-gutter: var(--td-comp-margin-xxxl);
+  --app-gap: var(--td-comp-margin-xl);
+  --app-rise: var(--td-error-color);
+  --app-fall: var(--td-success-color);
+}
+
+:root[theme-mode='dark'] {
+  color-scheme: dark;
+  --td-bg-color-page: #101725;
+  --td-bg-color-container: #182232;
+  --td-bg-color-secondarycontainer: #202c3e;
+}
+
+@media (max-width: 680px) {
+  :root {
+    --app-page-title: 1.5rem;
+    --app-gutter: var(--td-comp-margin-xl);
+    --app-gap: var(--td-comp-margin-l);
+  }
+}

@@ -91,7 +91,7 @@ public sealed class AdminApiTests
     {
         await using var environment = await TradingApiTestEnvironment.CreateAsync();
         var missingWebRoot = Path.Combine(environment.Root, "missing-web");
-        await using var baseFactory = environment.CreateFactory(useApplicationDefaults: true);
+        await using var baseFactory = environment.CreateFactory();
         await using var adminFactory = Configure(baseFactory);
         await using var factory = adminFactory.WithWebHostBuilder(builder => builder.UseWebRoot(missingWebRoot));
         using var client = CreateClient(factory);
@@ -188,25 +188,10 @@ public sealed class AdminApiTests
     }
 
     [PostgresFact]
-    public async Task DisabledLivingEconomyHasNoEditorAndRejectsSaves()
-    {
-        await using var environment = await TradingApiTestEnvironment.CreateAsync();
-        await using var baseFactory = environment.CreateFactory();
-        await using var factory = Configure(baseFactory);
-        using var client = CreateClient(factory);
-        await SignInAsync(client);
-        var page = await OpenEditorAsync(client);
-        Assert.Contains("Living economy is disabled.", page);
-        Assert.DoesNotContain("<textarea", page);
-        using var save = await PostAsync(client, "/admin/economy?table=settings&key=settings", ExtractToken(page));
-        Assert.Equal(HttpStatusCode.Conflict, save.StatusCode);
-    }
-
-    [PostgresFact]
     public async Task RecipeInputsAreGroupedByProductAndCanBeAddedEditedAndDeletedSafely()
     {
         await using var environment = await TradingApiTestEnvironment.CreateAsync();
-        await using (var baseFactory = environment.CreateFactory(useApplicationDefaults: true))
+        await using (var baseFactory = environment.CreateFactory())
         await using (var factory = Configure(baseFactory))
         {
             using var client = CreateClient(factory);
@@ -217,7 +202,13 @@ public sealed class AdminApiTests
             {
                 Catalog = [.. initial.Catalog, new("no-recipe", "<未配置>", LivingItemKind.Commodity, 100),
                     new("no-input", "无耗材商品", LivingItemKind.Commodity, 100)],
-                Recipes = [.. initial.Recipes, new("no-input", 1, 1, 0, [])],
+                Recipes = [.. initial.Recipes.Select(recipe => recipe.Item switch
+                {
+                    "clothes" => recipe with { Inputs = [new("cloth", 2)] },
+                    "fine-clothes" => recipe with { Inputs = [new("cloth", 5), new("iron", 1)] },
+                    "jewelry" => recipe with { Inputs = [new("iron", 3), new("cloth", 1)] },
+                    _ => recipe,
+                }), new("no-input", 1, 1, 0, [])],
             });
             var page = await client.GetStringAsync("/admin?table=inputs");
             Assert.Contains("&lt;", page);
@@ -282,7 +273,7 @@ public sealed class AdminApiTests
             Assert.Contains("role=\"alert\"", await lastLuxury.Content.ReadAsStringAsync());
             Assert.Equal(new LivingIngredient("cloth", 1), Assert.Single((await host.GetLivingRulesAsync())!.Recipes.Single(r => r.Item == "jewelry").Inputs));
         }
-        await using var restartedBase = environment.CreateFactory(useApplicationDefaults: true);
+        await using var restartedBase = environment.CreateFactory();
         await using var restarted = Configure(restartedBase);
         var restored = (await restarted.Services.GetRequiredService<TradingHost>().GetLivingRulesAsync())!;
         Assert.Equal(new LivingIngredient("cloth", 2), Assert.Single(restored.Recipes.Single(r => r.Item == "clothes").Inputs));
@@ -293,11 +284,14 @@ public sealed class AdminApiTests
     public async Task RemovingAnIngredientDoesNotChangeAnAlreadyStartedJob()
     {
         await using var environment = await TradingApiTestEnvironment.CreateAsync();
-        await using var baseFactory = environment.CreateFactory(useApplicationDefaults: true);
+        await using var baseFactory = environment.CreateFactory();
         await using var factory = Configure(baseFactory);
         using var client = CreateClient(factory);
         await SignInAsync(client);
         var host = factory.Services.GetRequiredService<TradingHost>();
+        var rules = (await host.GetLivingRulesAsync())!;
+        await host.UpdateLivingRulesAsync(rules with { Recipes = rules.Recipes.Select(recipe => recipe.Item == "clothes"
+            ? new LivingRecipe("clothes", 1, 1, 1_000, [new("cloth", 2)]) : recipe).ToArray() });
         var player = await host.RegisterAsync("RecipeWorker", PlayerPassword);
         await host.ActLivingAsync(player.Token, "produce", "cloth", null, 1, null);
         await host.AdvanceHourAsync();
@@ -317,7 +311,7 @@ public sealed class AdminApiTests
     public async Task ProductLinksAllowEditingRawAndManufacturingBatchTimesAndAmounts()
     {
         await using var environment = await TradingApiTestEnvironment.CreateAsync();
-        await using (var baseFactory = environment.CreateFactory(useApplicationDefaults: true))
+        await using (var baseFactory = environment.CreateFactory())
         await using (var factory = Configure(baseFactory))
         {
             using var client = CreateClient(factory);
@@ -327,13 +321,13 @@ public sealed class AdminApiTests
             Assert.Contains("/admin?table=recipes&key=clothes", catalog);
             var inputs = WebUtility.HtmlDecode(await client.GetStringAsync("/admin?table=inputs"));
             Assert.Contains("/admin?table=recipes&key=grain", inputs);
-            Assert.Contains("每批 8，耗时 1 游戏小时", inputs);
+            Assert.Contains("每批 5，耗时 1 游戏小时", inputs);
             var token = ExtractToken(await client.GetStringAsync("/admin?table=recipes&key=grain"));
             using var raw = await PostAsync(client, "/admin/economy?table=recipes&key=grain", token,
-                ("output", "8"), ("hours", "2"), ("fee", "0"), ("tool", ""), ("minimumSkill", "0"), ("skillItem", ""));
+                ("output", "8"), ("hours", "2"), ("fee", "0"), ("tool", ""));
             AssertRedirect(raw, "/admin?table=recipes&saved=1");
             using var manufactured = await PostAsync(client, "/admin/economy?table=recipes&key=clothes", token,
-                ("output", "2"), ("hours", "3"), ("fee", "1000"), ("tool", ""), ("minimumSkill", "0"), ("skillItem", ""));
+                ("output", "2"), ("hours", "3"), ("fee", "1000"), ("tool", "work-tool"), ("toolHours", "120"));
             AssertRedirect(manufactured, "/admin?table=recipes&saved=1");
             inputs = WebUtility.HtmlDecode(await client.GetStringAsync("/admin?table=inputs"));
             Assert.Contains("每批 8，耗时 2 游戏小时", inputs);
@@ -347,46 +341,49 @@ public sealed class AdminApiTests
             Assert.DoesNotContain((await host.GetLivingAsync(player.Token)).Batches, batch => batch.Item == "grain");
             await host.AdvanceHourAsync();
             Assert.Contains((await host.GetLivingAsync(player.Token)).Batches, batch => batch.Item == "grain" && batch.Quantity == 8);
-            await host.ActLivingAsync(player.Token, "produce", "cloth", null, 1, null);
-            await host.AdvanceHourAsync();
-            var craft = await host.ActLivingAsync(player.Token, "craft", "clothes", null, 1, null);
-            Assert.Equal(2, craft.Job!.Quantity);
-            Assert.Equal(craft.Hour + 3, craft.Job.CompletesHour);
         }
-        await using var restartedBase = environment.CreateFactory(useApplicationDefaults: true);
+        await using var restartedBase = environment.CreateFactory();
         await using var restarted = Configure(restartedBase);
         var rules = (await restarted.Services.GetRequiredService<TradingHost>().GetLivingRulesAsync())!;
         Assert.Equal((8, 2), (rules.Recipes.Single(r => r.Item == "grain").Quantity, rules.Recipes.Single(r => r.Item == "grain").Hours));
-        Assert.Equal((2, 3), (rules.Recipes.Single(r => r.Item == "clothes").Quantity, rules.Recipes.Single(r => r.Item == "clothes").Hours));
+        var clothes = rules.Recipes.Single(r => r.Item == "clothes");
+        Assert.Equal((2, 3, "work-tool", (int?)120), (clothes.Quantity, clothes.Hours, clothes.Tool, clothes.ToolHours));
     }
 
     [PostgresFact]
-    public async Task AdminCanAddHousingAsAProductWithAProductionRecipe()
+    public async Task FreshCityAdminCannotEnableHousingOrAddMoreUniqueToolKinds()
     {
         await using var environment = await TradingApiTestEnvironment.CreateAsync();
-        await using (var baseFactory = environment.CreateFactory(useApplicationDefaults: true))
+        await using (var baseFactory = environment.CreateFactory())
         await using (var factory = Configure(baseFactory))
         {
             using var client = CreateClient(factory);
             await SignInAsync(client);
-            var token = ExtractToken(await client.GetStringAsync("/admin?table=catalog&new=1"));
+            using var housingPage = await client.GetAsync("/admin?table=housing&new=1");
+            Assert.Equal(HttpStatusCode.NotFound, housingPage.StatusCode);
+            var form = await client.GetStringAsync("/admin?table=catalog&new=1");
+            Assert.DoesNotContain("value=\"Housing\"", form);
+            Assert.DoesNotContain("value=\"Tool\"", form);
+            var token = ExtractToken(form);
             using var create = await PostAsync(client, "/admin/economy?table=catalog&new=1", token,
                 ("item", "loft"), ("name", "阁楼"), ("kind", "Housing"), ("price", "1000"),
                 ("durability", "2400"), ("tier", "1"), ("withRecipe", "1"),
                 ("output", "1"), ("hours", "6"), ("fee", "0"), ("tool", ""),
-                ("minimumSkill", "0"), ("skillItem", ""), ("ingredient", "grain"), ("inputQuantity", "2"));
-            AssertRedirect(create, "/admin?table=catalog&saved=1");
-            var page = WebUtility.HtmlDecode(await client.GetStringAsync("/admin?table=inputs"));
-            Assert.Contains("阁楼 · loft", page);
-            Assert.Contains("/admin?table=recipes&key=loft", page);
-            Assert.Contains("粮食 · grain", page);
+                ("ingredient", "grain"), ("inputQuantity", "2"));
+            Assert.Equal(HttpStatusCode.BadRequest, create.StatusCode);
+            using var addTool = await PostAsync(client, "/admin/economy?table=catalog&new=1", token,
+                ("item", "test-tool"), ("name", "Test tool"), ("kind", "Tool"), ("price", "1000"),
+                ("durability", "100"), ("tier", "0"), ("withRecipe", "1"),
+                ("output", "1"), ("hours", "6"), ("fee", "0"), ("tool", ""),
+                ("ingredient", "grain"), ("inputQuantity", "2"));
+            Assert.Equal(HttpStatusCode.BadRequest, addTool.StatusCode);
         }
-        await using var restartedBase = environment.CreateFactory(useApplicationDefaults: true);
+        await using var restartedBase = environment.CreateFactory();
         await using var restarted = Configure(restartedBase);
         var rules = (await restarted.Services.GetRequiredService<TradingHost>().GetLivingRulesAsync())!;
-        Assert.Equal((LivingItemKind.Housing, 2400), (rules.Catalog.Single(item => item.Id == "loft").Kind,
-            rules.Catalog.Single(item => item.Id == "loft").DurabilityHours));
-        Assert.Equal(new LivingIngredient("grain", 2), Assert.Single(rules.Recipes.Single(recipe => recipe.Item == "loft").Inputs));
+        Assert.Null(rules.Housing);
+        Assert.Equal(new[] { "farm-tool", "work-tool" },
+            rules.Catalog.Where(item => item.Kind == LivingItemKind.Tool).Select(item => item.Id));
     }
 
     [PostgresFact]
@@ -395,7 +392,6 @@ public sealed class AdminApiTests
         await using var environment = await TradingApiTestEnvironment.CreateAsync();
         var world = new TradingWorld(LivingRules.Default with { Housing = HousingConfig.Defaults(100_000, 1_000_000) }).Capture();
         await environment.SaveWorldAsync(new TradingSave(world, []));
-        var changedBudget = LivingRules.Default.MealBudget + 123;
         await using (var baseFactory = environment.CreateFactory())
         await using (var factory = Configure(baseFactory))
         {
@@ -404,19 +400,9 @@ public sealed class AdminApiTests
             var page = await OpenEditorAsync(client);
             var token = ExtractToken(page);
             var host = factory.Services.GetRequiredService<TradingHost>();
-            Assert.Equal(LivingRules.Default.MealBudget, (await host.GetLivingRulesAsync())!.MealBudget);
-            Assert.Contains("name=\"mealBudget\"", await client.GetStringAsync("/admin?table=settings&key=settings"));
-
-            const string settings = "/admin/economy?table=settings&key=settings";
-            using var partial = await PostAsync(client, settings, token, ("mealBudget", "1"));
-            Assert.Equal(HttpStatusCode.BadRequest, partial.StatusCode);
-            using var invalid = await PostAsync(client, settings, token, ("mealBudget", "-1"), ("mealEveryHours", "24"), ("promotion", "3"), ("grace", "3"));
-            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
-            Assert.Contains("role=\"alert\"", await invalid.Content.ReadAsStringAsync());
-            Assert.Equal(LivingRules.Default.MealBudget, (await host.GetLivingRulesAsync())!.MealBudget);
-            using var save = await PostAsync(client, settings, token, ("mealBudget", changedBudget.ToString(CultureInfo.InvariantCulture)),
-                ("mealEveryHours", "24"), ("promotion", "3"), ("grace", "3"));
-            AssertRedirect(save, "/admin?table=settings&saved=1");
+            Assert.DoesNotContain("用餐预算", page);
+            var recipesPage = await client.GetStringAsync("/admin?table=recipes&key=ration");
+            Assert.DoesNotContain("name=\"minimumSkill\"", recipesPage);
 
             using var housing = await PostAsync(client, "/admin/economy?table=housing&key=housing", token, ("month", "31"));
             AssertRedirect(housing, "/admin?table=housing&saved=1");
@@ -431,7 +417,7 @@ public sealed class AdminApiTests
             Assert.DoesNotContain((await host.GetLivingRulesAsync())!.Catalog, i => i.Id == "display-case");
             using var addLuxury = await PostAsync(client, catalog, token, ("item", "display-case"), ("name", "Display case"),
                 ("kind", "Luxury"), ("price", "700"), ("durability", "0"), ("tier", "0"), ("output", "1"), ("hours", "2"), ("fee", "10"),
-                ("tool", ""), ("minimumSkill", "1"), ("skillItem", "grain"), ("ingredient", "wood"), ("inputQuantity", "2"));
+                ("tool", ""), ("ingredient", "wood"), ("inputQuantity", "2"));
             AssertRedirect(addLuxury, "/admin?table=catalog&saved=1");
             using var add = await PostAsync(client, catalog, token, ("item", "test-token"), ("name", "<script>Test</script>"),
                 ("kind", "Commodity"), ("price", "100"), ("durability", "0"), ("tier", "0"));
@@ -444,10 +430,10 @@ public sealed class AdminApiTests
             AssertRedirect(edit, "/admin?table=catalog&saved=1");
 
             using var recipe = await PostAsync(client, "/admin/economy?table=recipes&new=1", token, ("item", "test-token"),
-                ("output", "2"), ("hours", "1"), ("fee", "0"), ("tool", ""), ("minimumSkill", "0"), ("skillItem", ""), ("ingredient", ""));
+                ("output", "2"), ("hours", "1"), ("fee", "0"), ("tool", ""), ("ingredient", ""));
             AssertRedirect(recipe, "/admin?table=recipes&saved=1");
             using var recipeEdit = await PostAsync(client, "/admin/economy?table=recipes&key=test-token", token,
-                ("output", "4"), ("hours", "1"), ("fee", "0"), ("tool", ""), ("minimumSkill", "0"), ("skillItem", ""));
+                ("output", "4"), ("hours", "1"), ("fee", "0"), ("tool", ""));
             AssertRedirect(recipeEdit, "/admin?table=recipes&saved=1");
             const string inputs = "/admin/economy?table=inputs&new=1";
             using var unknownInput = await PostAsync(client, inputs, token, ("recipe", "test-token"), ("item", "missing"), ("quantity", "2"));
@@ -466,7 +452,6 @@ public sealed class AdminApiTests
         await SignInAsync(afterRestart);
         Assert.Contains("Test token", await afterRestart.GetStringAsync("/admin?table=catalog"));
         var restartedRules = (await restarted.Services.GetRequiredService<TradingHost>().GetLivingRulesAsync())!;
-        Assert.Equal(changedBudget, restartedRules.MealBudget);
         Assert.Equal(31, restartedRules.Housing!.DaysPerMonth);
         Assert.Equal(111, restartedRules.Recipes.Single(recipe => recipe.Item == "house-plain").Inputs.Single(input => input.Item == "wood").Quantity);
         Assert.Equal(LivingItemKind.Commodity, Assert.Single(restartedRules.Catalog, i => i.Id == "test-token").Kind);

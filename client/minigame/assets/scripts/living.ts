@@ -1,12 +1,10 @@
 import type { LivingAction } from "./api.ts";
-import { categoryName, errorMessage, formatGameHour, formatMoney, parseLimitPrice, parseQuantity } from "./view.ts";
+import { categoryName, errorMessage, formatGameHour, formatMoney, maxWaitingBatches, parseLimitPrice, parseQuantity } from "./view.ts";
 
 export type LivingRow = Record<string, unknown>;
 export type LivingView = {
   items: LivingRow[];
   recipes: LivingRow[];
-  status: LivingRow;
-  foodPolicy: LivingRow;
   jobs: LivingRow[];
   activeWork?: LivingRow;
   workQueue: LivingRow[];
@@ -14,18 +12,13 @@ export type LivingView = {
   omittedWorkFailures: number;
   assets: LivingRow[];
   listings: LivingRow[];
-  lastMealBatches: LivingRow[];
-  lastLuxuryUse?: LivingRow;
   houses: LivingRow[];
   houseRules: LivingRow[];
-  skills: LivingRow[];
   inventory: LivingRow[];
   hour?: number;
   workDeadline?: number;
-  equippedClothingId?: string;
   cash?: number;
   availableCash?: number;
-  mealBudget?: number;
   housingAvailable: boolean;
   playerId?: string;
 };
@@ -42,7 +35,7 @@ export function readLiving(value: unknown, localSampleTime?: number): LivingView
   const view = record(value);
   if (!view) return;
   const rules = record(view.rules);
-  if (!rules && !record(view.status) && !record(view.job)
+  if (!rules && !record(view.job)
     && ![view.catalog, view.items, view.recipes, view.jobs, view.assets, view.houses].some(Array.isArray)) return;
   const houses = rows(view.houses);
   const houseRules = rows(view.houseRules ?? rules?.houses);
@@ -54,8 +47,6 @@ export function readLiving(value: unknown, localSampleTime?: number): LivingView
   return {
     items: rows(view.catalog ?? rules?.items ?? rules?.catalog ?? view.items),
     recipes: rows(view.recipes ?? rules?.recipes),
-    status: record(view.status) ?? {},
-    foodPolicy: record(view.foodPolicy) ?? {},
     jobs: rows(view.jobs ?? [view.job]),
     activeWork: record(view.activeWork),
     workQueue: rows(view.workQueue),
@@ -63,20 +54,15 @@ export function readLiving(value: unknown, localSampleTime?: number): LivingView
     omittedWorkFailures: amount(view.omittedWorkFailures) ?? 0,
     assets: rows(view.assets),
     listings: rows(view.listings),
-    lastMealBatches: rows(view.lastMealBatches),
-    lastLuxuryUse: record(view.lastLuxuryUse),
     houses,
     houseRules,
     housingAvailable: houses.length > 0 || houseRules.length > 0,
     playerId: text(view.playerId),
-    skills: rows(view.skills),
     inventory: rows(view.inventory),
     hour: amount(view.hour),
     workDeadline,
-    equippedClothingId: reference(view.equippedClothingId),
     cash: amount(view.cash),
     availableCash: amount(view.availableCash),
-    mealBudget: amount(record(view.foodPolicy)?.mealBudget ?? rules?.mealBudget ?? view.mealBudget),
   };
 }
 
@@ -168,14 +154,13 @@ export function workCards(view: LivingView, raw: boolean, now = Date.now()): Liv
       return id ? [`${livingName(view, id)} ×${value(input.quantity)}`] : [];
     });
     const tool = text(recipe.tool);
-    const skill = amount(recipe.minimumSkill);
+    const toolHours = amount(recipe.toolHours) ?? amount(recipe.hours);
     return {
       title: livingName(view, item),
       lines: [
         `产出 ${value(recipe.quantity)} · ${value(recipe.hours)} 游戏小时 · 工费 ${gold(recipe.fee)}`,
         ...(inputs.length ? [`投料：${inputs.join("、")}`] : []),
-        ...(tool ? [`工具：${livingName(view, tool)}`] : []),
-        ...(skill ? [`最低技能：${skill}`] : []),
+        ...(tool ? [`工具：${livingName(view, tool)}${toolHours ? ` · ${toolHours} 小时耐久` : ""}`] : []),
         `当前可用库存：${value(stock(view, item))}`,
         ...(job ? ["当前工作可继续追加排队"] : []),
       ],
@@ -192,7 +177,7 @@ export function workCards(view: LivingView, raw: boolean, now = Date.now()): Liv
     if (total === undefined || count === undefined || !Number.isSafeInteger(total + count)) return undefined;
     return total + count;
   }, 0);
-  if (pending.length) active.lines.push(`等待中：${waiting ?? "—"} / 100 批`);
+  if (pending.length) active.lines.push(`等待中：${waiting ?? "—"} / ${maxWaitingBatches} 批`);
   const hours = pending.reduce<number | undefined>((total, work) => {
     const count = amount(work.remainingBatches);
     const duration = amount(view.recipes.find((recipe) => recipe.item === work.item)?.hours);
@@ -209,63 +194,6 @@ export function workCards(view: LivingView, raw: boolean, now = Date.now()): Liv
   return [active, ...(recipes.length ? recipes : [{ title: "当前没有可显示的配方", lines: [] }]), ...queue, ...failures];
 }
 
-export function dailyCards(view: LivingView): LivingCard[] {
-  const { status, foodPolicy, lastLuxuryUse } = view;
-  const esteem = amount(status.esteem);
-  const luxuryActive = (esteem ?? 0) > 0;
-  const lastLuxuryItem = text(record(lastLuxuryUse?.source)?.item);
-  const cards: LivingCard[] = [{ title: "人物状态", lines: [
-    `心情 ${value(status.mood)} · 需求层次 ${value(status.needLevel)} · 精神面貌 ${value(status.appearance)}`,
-    `社会地位 ${value(status.socialStatus)} · 晋升进度 ${value(status.promotionDays)} 天 · 宽限 ${value(status.graceDaysRemaining)} 天`,
-    `餐食等级 ${value(status.foodTier)} · 衣物等级 ${value(status.clothingTier)} · 住房等级 ${value(status.housingTier)}`,
-    ...(esteem !== undefined ? [`尊重加成 ${esteem}${luxuryActive ? " · 生效中" : ""}`] : []),
-    ...(lastLuxuryUse ? [`最近使用：${lastLuxuryItem ? livingName(view, lastLuxuryItem) : "—"} · ${luxuryActive ? "生效至" : "到期时间"} ${time(lastLuxuryUse.expiresHour)}`] : []),
-    `可用资金 ${gold(view.availableCash)} / 余额 ${gold(view.cash)}`,
-    `技能：${view.skills.map((skill) => `${livingName(view, text(skill.item) ?? "—")} ${value(skill.level)}`).join("、") || "—"}`,
-  ] }];
-  const staple = text(foodPolicy.staple) ?? "ration";
-  const mealSources = view.lastMealBatches.flatMap(({ item, batchId, quantity }) => {
-    const id = reference(batchId);
-    return id ? [`${livingName(view, text(item) ?? staple)} #${id} ×${value(quantity)}`] : [];
-  });
-  cards.push({ title: "餐食与自动补货", lines: [
-    `下次餐食：${time(status.nextMealHour)}`,
-    `上次餐食：${time(status.lastMealHour)} · ${status.lastMealSatisfied === true ? "已满足" : status.lastMealSatisfied === false ? "未满足" : "—"}`,
-    `${livingName(view, staple)}可用：${value(stock(view, staple))} · 优先消耗可用库存`,
-    `自动购买：${view.mealBudget === 0 ? "全服预算为零，不补货" : view.mealBudget !== undefined ? "缺货时按市场规则补货" : "由服务器管理"}`,
-    `每餐预算 ${gold(view.mealBudget)}（全服，含手续费）· 间隔 ${value(foodPolicy.mealEveryHours)} 游戏小时`,
-    ...(mealSources.length ? [`上次口粮批次：${mealSources.join("、")}`] : []),
-  ] });
-  for (const item of view.items) {
-    const id = text(item.id ?? item.item);
-    if (!id) continue;
-    if (itemKind(item, "food") && (amount(item.tier) ?? 0) >= 2) cards.push({ title: livingName(view, id),
-      lines: [`可用：${value(stock(view, id))} · 食用可提升心情和餐食等级`, "加餐不替代定时基础口粮"],
-      buttons: [{ label: "食用", action: { action: "eat", item: id }, unavailable: (amount(stock(view, id)) ?? 0) === 0 }] });
-    if (itemKind(item, "clothing") && (amount(stock(view, id)) ?? 0) > 0) cards.push({ title: livingName(view, id),
-      lines: [`新品可用：${value(stock(view, id))}`], buttons: [{ label: "装备", action: { action: "equip", item: id } }] });
-    if (itemKind(item, "luxury")) cards.push({ title: livingName(view, id),
-      lines: [`可用：${value(stock(view, id))} · ${luxuryActive ? "已有尊重加成" : "使用后获得尊重加成，耐久从生产完成时起计算"}`],
-      buttons: [{ label: "使用", action: { action: "use-luxury", item: id },
-        unavailable: luxuryActive || (amount(stock(view, id)) ?? 0) === 0 },
-      ...(luxuryActive && lastLuxuryItem === id && reference(lastLuxuryUse?.assetId)
-        ? [{ label: "停止使用", action: { action: "stop-luxury" } }] : [])] });
-  }
-  for (const asset of view.assets) {
-    const id = reference(asset.id);
-    const item = text(asset.item);
-    if (!item || id === undefined) continue;
-    if (id === reference(lastLuxuryUse?.assetId)) continue;
-    const equipped = view.equippedClothingId === id;
-    const clothing = itemKind(view.items.find((entry) => (entry.id ?? entry.item) === item), "clothing");
-    cards.push({ title: `${livingName(view, item)} #${id}${equipped ? " · 已装备" : ""}`,
-      lines: [`剩余耐久 ${value(asset.remainingHours)} / ${value(asset.designHours)} 游戏小时`],
-      buttons: equipped ? [{ label: "卸下", action: { action: "unequip" } }] : clothing && asset.askingPrice == null
-        ? [{ label: "装备", action: { action: "equip", item, reference: id } }] : [] });
-  }
-  return cards;
-}
-
 export function usedAssetCards(view: LivingView): LivingCard[] {
   const activeTools = new Set(view.jobs.map(({ toolId }) => reference(toolId)));
   const ownedIds = new Set(view.assets.map(({ id }) => reference(id)));
@@ -274,14 +202,12 @@ export function usedAssetCards(view: LivingView): LivingCard[] {
     const id = reference(asset.id);
     const item = text(asset.item);
     if (!id || !item) return [];
-    if (id === reference(view.lastLuxuryUse?.assetId)) return [];
-    const equipped = view.equippedClothingId === id;
     const inUse = activeTools.has(id);
     const listed = asset.askingPrice != null;
     return [{ title: `${livingName(view, item)} #${id}`,
-      lines: [durability(asset), equipped ? "已装备 · 卸下后可挂牌" : inUse ? "任务使用中 · 完成后可挂牌"
+      lines: [durability(asset), inUse ? "任务使用中 · 完成后可挂牌"
         : listed ? `已挂牌 · ${gold(asset.askingPrice)}` : "未挂牌"],
-      buttons: equipped || inUse ? [] : listed
+      buttons: inUse ? [] : listed
         ? [{ label: "撤下挂牌", action: { action: "unlist-used", reference: id } }]
         : [{ label: "挂牌出售", action: { action: "list-used", reference: id }, priceInput: true }],
     }];

@@ -3,19 +3,21 @@ namespace MarketEra.Economy.Trading;
 public sealed partial class TradingWorld
 {
     private const int LivingBotCount = 100;
-    private LivingRules? _livingRules;
+    private LivingRules _livingRules = null!;
     private long _lastBatchId;
     private long _lastAssetId;
     private Dictionary<string, LivingItem> _livingItems = new(StringComparer.Ordinal);
     private Dictionary<string, LivingRecipe> _livingRecipes = new(StringComparer.Ordinal);
 
-    public TradingWorld(LivingRules rules)
+    public TradingWorld(LivingRules rules) : this(rules, cityLaunch: false) { }
+
+    private TradingWorld(LivingRules rules, bool cityLaunch)
     {
         SetLivingRules(rules);
-        _markets = _livingRules!.Catalog.Select(NewLivingMarket).ToArray();
+        _markets = _livingRules.Catalog.Select(NewLivingMarket).ToArray();
         _bots = Enumerable.Range(0, LivingBotCount).Select(index =>
         {
-            var bot = new Account(10_000 + index % 10 * 2_000) { BotIndex = index };
+            var bot = new Account(cityLaunch ? 300_000 : 10_000 + index % 10 * 2_000) { BotIndex = index };
             InitializeLiving(bot);
             foreach (var raw in _livingRules.Catalog.Where(item => item.Kind == LivingItemKind.Raw))
                 if ((index + raw.Id.Length) % 3 == 0) CreditBatch(bot, raw.Id, 2, "startup", [], 0);
@@ -25,11 +27,10 @@ public sealed partial class TradingWorld
         }).ToArray();
     }
 
-    public LivingRules? LivingRules => _livingRules?.Copy();
+    public LivingRules LivingRules => _livingRules.Copy();
 
     public void UpdateLivingRules(LivingRules rules)
     {
-        RequireLiving();
         if (rules is null) throw LivingError("invalid_living_rules", "Living rules are required.");
         rules = UpgradeLegacyLuxuryDurability(rules);
         rules.Validate(allowLegacyBatchOutput: true);
@@ -38,6 +39,9 @@ public sealed partial class TradingWorld
                 throw LivingError("invalid_living_rules", "A batch may produce at most 100 items.");
         var catalog = rules.Catalog.ToDictionary(item => item.Id, StringComparer.Ordinal);
         var recipes = rules.Recipes.Select(recipe => recipe.Item).ToHashSet(StringComparer.Ordinal);
+        if (_city is not null && (rules.Housing is not null || rules.Catalog.Any(item =>
+                item.Kind == LivingItemKind.Housing || (item.Kind == LivingItemKind.Tool && item.Id is not ("farm-tool" or "work-tool")))))
+            throw LivingError("invalid_living_rules", "This release only supports farm tools and work tools as unique assets; housing is disabled.");
         if (_livingItems.Values.Any(item => !catalog.TryGetValue(item.Id, out var next) ||
                 next.Kind != item.Kind || next.Tier != item.Tier) || _livingRecipes.Keys.Any(item => !recipes.Contains(item)) ||
             (_housing is not null && rules.Housing is null))
@@ -49,26 +53,22 @@ public sealed partial class TradingWorld
 
     public LivingView GetLiving(Guid playerId)
     {
-        RequireLiving();
         var account = GetPlayer(playerId);
         var life = account.Living!;
-        var rules = _livingRules!.Copy();
-        var status = life.Status;
+        var rules = _livingRules.Copy();
         return new(Hour, account.Cash, account.AvailableCash, rules.Catalog, rules.Recipes,
             rules.Catalog.Select(item => new LivingInventory(item.Id,
                 account.Holdings.GetValueOrDefault(item.Id).Quantity, AvailableUnits(account, item.Id))).ToArray(),
             life.Batches.Values.SelectMany(batches => batches).Select(CopyBatch).OrderBy(batch => batch.Id).ToArray(),
-            CopyJob(life.Job), life.Assets.Values.OrderBy(asset => asset.Id).Select(CopyAsset).ToArray(), life.EquippedClothingId,
+            CopyJob(life.Job), life.Assets.Values.OrderBy(asset => asset.Id).ToArray(),
             LivingAccounts().SelectMany(owner => owner.Living!.Assets.Values.Where(asset => asset.AskingPrice is not null)
-                .Select(asset => new LivingListing(CopyAsset(asset), owner.PlayerId, owner.BotIndex))).OrderBy(listing => listing.Asset.Id).ToArray(),
-            Skills(life), status, (LivingBatchInput[])life.LastMealBatches.Clone(), new(rules.MealBudget, rules.MealEveryHours),
-            HousesFor(playerId), HousingPlans(rules), playerId, life.LastLuxuryUse,
+                .Select(asset => new LivingListing(asset, owner.PlayerId, owner.BotIndex))).OrderBy(listing => listing.Asset.Id).ToArray(),
+            HousesFor(playerId), HousingPlans(rules), playerId,
             life.ActiveWork, life.WorkQueue.ToArray(), life.WorkFailures.ToArray(), life.OmittedWorkFailures);
     }
 
     public LivingView ActLiving(Guid playerId, string action, string? item, string? reference, int quantity, long? limitPrice)
     {
-        RequireLiving();
         var account = GetPlayer(playerId);
         if (quantity <= 0) throw LivingError("invalid_input", "Quantity must be positive.");
         if (action is not ("produce" or "craft") && quantity != 1)
@@ -89,19 +89,6 @@ public sealed partial class TradingWorld
                 account.Living!.WorkFailures.Clear();
                 account.Living.OmittedWorkFailures = 0;
                 break;
-            case "equip": EquipClothing(account, item, reference); break;
-            case "unequip": SetClothing(account, null); break;
-            case "eat":
-                if (item is null || !_livingItems.TryGetValue(item, out var food) || food.Kind != LivingItemKind.Food || food.Tier < 2)
-                    throw LivingError("invalid_input", "Use a higher-tier food for a bonus meal; basic rations are eaten automatically.");
-                EatBonus(account, food);
-                break;
-            case "use-luxury":
-                if (item is null || !_livingItems.TryGetValue(item, out var luxury) || luxury.Kind != LivingItemKind.Luxury)
-                    throw LivingError("invalid_input", "Choose a luxury item to use.");
-                UseLuxury(account, luxury.Id);
-                break;
-            case "stop-luxury": StopLuxury(account); break;
             case "list-used":
             case "unlist-used":
             case "buy-used":
@@ -121,11 +108,6 @@ public sealed partial class TradingWorld
     }
 
     private static TradingException LivingError(string code, string message) => new(code, message);
-
-    private void RequireLiving()
-    {
-        if (_livingRules is null) throw LivingError("living_disabled", "This world does not have the living economy enabled.");
-    }
 
     private void SetLivingRules(LivingRules rules, bool allowLegacyBatchOutput = false)
     {
@@ -171,19 +153,18 @@ public sealed partial class TradingWorld
 
     private void InitializeLiving(Account account)
     {
-        // Align the first meal to a trading hour, then preserve the configured cadence.
-        var due = NextContinuousHour(checked(Hour + _livingRules!.MealEveryHours));
-        account.Living = new(new(55, 0, 0, 0, 1, 0, 0, 0, 0, due, null, null));
+        account.Living = new();
     }
 
-    private LivingSnapshot? CaptureLiving() => _livingRules is null ? null : new(_livingRules.Copy(),
+    private LivingSnapshot CaptureLiving() => new(_livingRules.Copy(),
         _players.Select(player => new LivingPlayerSnapshot(player.Key, CaptureLivingAccount(player.Value.Living!))).ToArray(),
-        _bots.Select(bot => CaptureLivingAccount(bot.Living!)).ToArray(), _lastBatchId, _lastAssetId, _housing?.Capture());
+        _bots.Select(bot => CaptureLivingAccount(bot.Living!)).ToArray(), _lastBatchId, _lastAssetId, _housing?.Capture(), _city);
 
     private void RestoreLiving(LivingSnapshot snapshot)
     {
         SetLivingRules(snapshot.Rules, allowLegacyBatchOutput: true);
-        _housing = CreateHousing(_livingRules!, snapshot.Housing);
+        _housing = CreateHousing(_livingRules, snapshot.Housing);
+        _city = snapshot.City;
         _lastBatchId = snapshot.LastBatchId;
         _lastAssetId = snapshot.LastAssetId;
         foreach (var player in snapshot.Players) RestoreLivingAccount(_players[player.PlayerId], player.State);
@@ -192,38 +173,34 @@ public sealed partial class TradingWorld
 
     private static LivingAccountSnapshot CaptureLivingAccount(LivingAccount life) => new(
         life.Batches.Values.SelectMany(batches => batches).Select(CopyBatch).ToArray(), CopyJob(life.Job),
-        life.Assets.Values.Select(CopyAsset).ToArray(), life.EquippedClothingId, Skills(life), life.Status, life.BonusFoodTier,
-        (LivingBatchInput[])life.LastMealBatches.Clone(), life.LastLuxuryUse, life.ActiveWork,
-        life.WorkQueue.ToArray(), life.LastWorkId, life.WorkFailures.ToArray(), life.OmittedWorkFailures);
+        life.Assets.Values.ToArray(), life.LegacySkills?.ToArray(), life.ActiveWork,
+        life.WorkQueue.ToArray(), life.LastWorkId, life.WorkFailures.ToArray(), life.OmittedWorkFailures,
+        life.BotProductionTarget, life.BotFunding,
+        life.BotQuoteStreaks.Select(entry => new BotQuoteStreak(entry.Key, entry.Value)).ToArray());
 
     private static void RestoreLivingAccount(Account account, LivingAccountSnapshot snapshot)
     {
-        var life = new LivingAccount(snapshot.Status)
+        var life = new LivingAccount
         {
-            Job = CopyJob(snapshot.Job), EquippedClothingId = snapshot.EquippedClothingId,
-            BonusFoodTier = snapshot.BonusFoodTier, LastMealBatches = snapshot.LastMealBatches?.ToArray() ?? [],
-            LastLuxuryUse = snapshot.LastLuxuryUse, ActiveWork = snapshot.ActiveWork,
-            LastWorkId = snapshot.LastWorkId, OmittedWorkFailures = snapshot.OmittedWorkFailures
+            Job = CopyJob(snapshot.Job), LegacySkills = snapshot.Skills?.ToArray(), ActiveWork = snapshot.ActiveWork,
+            LastWorkId = snapshot.LastWorkId, OmittedWorkFailures = snapshot.OmittedWorkFailures,
+            BotProductionTarget = snapshot.BotProductionTarget, BotFunding = snapshot.BotFunding
         };
         account.Living = life;
         life.WorkQueue.AddRange(snapshot.WorkQueue ?? []);
         life.WorkFailures.AddRange(snapshot.WorkFailures ?? []);
+        foreach (var streak in snapshot.BotQuoteStreaks ?? []) life.BotQuoteStreaks.Add(streak.Item, streak.Hours);
         foreach (var batch in snapshot.Batches) AddBatch(account, CopyBatch(batch));
-        foreach (var asset in snapshot.Assets) life.Assets.Add(asset.Id, CopyAsset(asset));
-        foreach (var skill in snapshot.Skills) life.Skills.Add(skill.Item, skill.Level);
+        foreach (var asset in snapshot.Assets) life.Assets.Add(asset.Id, asset);
     }
 
     private static LivingBatch CopyBatch(LivingBatch batch) => batch with { Inputs = (LivingBatchInput[])batch.Inputs.Clone() };
-    private static LivingAsset CopyAsset(LivingAsset asset) => asset with
-        { OriginalBatch = asset.OriginalBatch is { } batch ? CopyBatch(batch) : null };
     private static LivingJob? CopyJob(LivingJob? job) => job is null ? null : job with
     {
         Inputs = (LivingBatchInput[])job.Inputs.Clone(),
         HousingRecipe = job.HousingRecipe is { } recipe ? recipe with { Inputs = (LivingIngredient[])recipe.Inputs.Clone() } : null,
     };
     private static TradingFill CopyFill(TradingFill fill) => fill.Batches is null ? fill : fill with { Batches = (LivingBatchInput[])fill.Batches.Clone() };
-    private static LivingSkill[] Skills(LivingAccount life) => life.Skills.OrderBy(entry => entry.Key, StringComparer.Ordinal)
-        .Select(entry => new LivingSkill(entry.Key, entry.Value)).ToArray();
 
     private static int AvailableUnits(Account account, string item) =>
         account.Holdings.GetValueOrDefault(item).Quantity - account.ReservedSells.GetValueOrDefault(item);
@@ -251,14 +228,14 @@ public sealed partial class TradingWorld
         else batches.AddLast(batch);
     }
 
-    private static LivingBatch[] TakeBatches(Account owner, string item, int quantity, bool latest = false)
+    private static LivingBatch[] TakeBatches(Account owner, string item, int quantity)
     {
         var inventory = owner.Living!.Batches;
         var batches = inventory[item];
         var taken = new List<LivingBatch>();
         while (quantity != 0)
         {
-            var node = (latest ? batches.Last : batches.First)!;
+            var node = batches.First!;
             var measured = Math.Min(quantity, node.Value.Quantity);
             taken.Add(node.Value with { Quantity = measured });
             if (measured == node.Value.Quantity) batches.Remove(node);
@@ -274,30 +251,28 @@ public sealed partial class TradingWorld
     private static LivingBatchInput BatchInput(LivingBatch batch) => new(batch.Id, batch.Item, batch.Quantity,
         batch.ProducerId, batch.ProducerBotIndex, batch.ProducedHour, batch.Origin);
 
-    private static LivingBatch[] UseUnits(Account account, string item, int quantity, bool latest = false)
+    private static LivingBatch[] UseUnits(Account account, string item, int quantity)
     {
         var (held, basis) = account.Holdings[item];
         var remaining = held - quantity;
         if (remaining == 0) account.Holdings.Remove(item);
         else account.Holdings[item] = (remaining, basis is { } cost ? ProportionalCost(cost, remaining, held) : null);
-        return TakeBatches(account, item, quantity, latest);
+        return TakeBatches(account, item, quantity);
     }
 
-    private sealed class LivingAccount(LivingStatus status)
+    private sealed class LivingAccount
     {
         public Dictionary<string, LinkedList<LivingBatch>> Batches { get; } = new(StringComparer.Ordinal);
         public Dictionary<long, LivingAsset> Assets { get; } = new();
-        public Dictionary<string, int> Skills { get; } = new(StringComparer.Ordinal);
+        public LivingSkill[]? LegacySkills { get; init; }
         public LivingJob? Job { get; set; }
+        public string? BotProductionTarget { get; set; }
+        public bool BotFunding { get; set; }
+        public Dictionary<string, int> BotQuoteStreaks { get; } = new(StringComparer.Ordinal);
         public LivingWork? ActiveWork { get; set; }
         public List<LivingWork> WorkQueue { get; } = [];
         public List<LivingWorkFailure> WorkFailures { get; } = [];
         public int LastWorkId { get; set; }
         public long OmittedWorkFailures { get; set; }
-        public long? EquippedClothingId { get; set; }
-        public int BonusFoodTier { get; set; }
-        public LivingBatchInput[] LastMealBatches { get; set; } = [];
-        public LivingLuxuryUse? LastLuxuryUse { get; set; }
-        public LivingStatus Status { get; set; } = status;
     }
 }

@@ -14,10 +14,13 @@ public sealed class LivingApiTests
     public async Task ManufacturingCanBeQueuedAndTheCurrentManufacturingJobCanBeAppended()
     {
         await using var environment = await TradingApiTestEnvironment.CreateAsync();
-        await using var factory = environment.CreateFactory(useApplicationDefaults: true);
+        await using var factory = environment.CreateFactory();
         using var client = factory.CreateClient();
         await SignIn(client, "/accounts");
         var host = factory.Services.GetRequiredService<TradingHost>();
+        var rules = (await host.GetLivingRulesAsync())!;
+        await host.UpdateLivingRulesAsync(rules with { Recipes = rules.Recipes.Select(recipe => recipe.Item == "clothes"
+            ? new LivingRecipe("clothes", 1, 1, 1_000, [new("cloth", 2)]) : recipe).ToArray() });
         await Act(client, new { action = "produce", item = "cloth" });
         var queued = await Act(client, new { action = "craft", item = "clothes", quantity = 1 });
         Assert.Equal("clothes", Assert.Single(queued.WorkQueue!).Item);
@@ -44,7 +47,7 @@ public sealed class LivingApiTests
     public async Task LivingTimingCountsDownTheEntireCurrentSubmittedTask()
     {
         await using var environment = await TradingApiTestEnvironment.CreateAsync();
-        await using var factory = environment.CreateFactory(useApplicationDefaults: true);
+        await using var factory = environment.CreateFactory();
         using var client = factory.CreateClient();
         await SignIn(client, "/accounts");
         var host = factory.Services.GetRequiredService<TradingHost>();
@@ -69,63 +72,61 @@ public sealed class LivingApiTests
     }
 
     [PostgresFact]
-    public async Task FreshWorldProductionAndHousingPersistThroughRestart()
+    public async Task FreshCityWorldProductionPersistsWithoutHousing()
     {
         await using var environment = await TradingApiTestEnvironment.CreateAsync();
-        await using (var factory = environment.CreateFactory(useApplicationDefaults: true))
+        await using (var factory = environment.CreateFactory(retiredLivingSetting: "false"))
         using (var client = factory.CreateClient())
         {
             Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/living")).StatusCode);
             var market = (await client.GetFromJsonAsync<TradingMarket>("/market"))!;
             Assert.Equal(100, market.Quotes.Single(item => item.Category == "grain").Price);
-            Assert.Equal(200, market.Quotes.Single(item => item.Category == "wood").Price);
-            Assert.Equal(500, market.Quotes.Single(item => item.Category == "cloth").Price);
-            Assert.Equal(1_000, market.Quotes.Single(item => item.Category == "iron").Price);
+            Assert.Equal(125, market.Quotes.Single(item => item.Category == "wood").Price);
+            Assert.Equal(125, market.Quotes.Single(item => item.Category == "cloth").Price);
+            Assert.Equal(250, market.Quotes.Single(item => item.Category == "iron").Price);
             await SignIn(client, "/accounts");
             var view = (await client.GetFromJsonAsync<LivingView>("/living"))!;
             Assert.NotEqual(Guid.Empty, view.PlayerId);
-            var forSale = view.Houses.First(house => house.Unit.Kind == HousingKind.Plain && house.Unit.AskingPriceFen is not null);
-            var owned = await Act(client, new { action = "buy-house", reference = forSale.Unit.Id.ToString(), limitPrice = forSale.Unit.AskingPriceFen });
-            Assert.Equal(view.PlayerId, owned.Houses.Single(house => house.Unit.Id == forSale.Unit.Id).Unit.Owner.PlayerId);
+            Assert.Empty(view.Houses);
+            Assert.DoesNotContain(view.Catalog, item => item.Kind == LivingItemKind.Housing);
             var working = await Act(client, new { action = "produce", item = "grain" });
             Assert.Equal("grain", working.Job!.Item);
             var queued = await Act(client, new { action = "produce", item = "wood", quantity = 2 });
             Assert.Equal(2, Assert.Single(queued.WorkQueue!).RemainingBatches);
         }
-        await using (var factory = environment.CreateFactory(useApplicationDefaults: true))
+        await using (var factory = environment.CreateFactory())
         using (var client = factory.CreateClient())
         {
             await SignIn(client, "/sessions");
             var restored = (await client.GetFromJsonAsync<LivingView>("/living"))!;
             Assert.Equal("grain", restored.Job!.Item);
             Assert.Equal(2, Assert.Single(restored.WorkQueue!).RemainingBatches);
-            Assert.Contains(restored.Houses, house => house.Unit.Owner.PlayerId == restored.PlayerId);
+            Assert.Empty(restored.Houses);
             var host = factory.Services.GetRequiredService<TradingHost>();
             await host.AdvanceHourAsync();
             var after = (await client.GetFromJsonAsync<LivingView>("/living"))!;
             Assert.Equal("wood", after.Job!.Item);
-            Assert.Equal(8, after.Inventory.Single(line => line.Item == "grain").AvailableQuantity);
+            Assert.Equal(5, after.Inventory.Single(line => line.Item == "grain").AvailableQuantity);
             Assert.Contains(after.Batches, batch => batch.ProducerId == after.PlayerId && batch.Item == "grain");
             await host.AdvanceHourAsync();
-            Assert.Equal(8, (await client.GetFromJsonAsync<LivingView>("/living"))!.Inventory.Single(line => line.Item == "grain").AvailableQuantity);
+            Assert.Equal(5, (await client.GetFromJsonAsync<LivingView>("/living"))!.Inventory.Single(line => line.Item == "grain").AvailableQuantity);
             await host.AdvanceHourAsync();
             var completed = (await client.GetFromJsonAsync<LivingView>("/living"))!;
             Assert.Null(completed.Job);
-            Assert.Equal(12, completed.Inventory.Single(line => line.Item == "wood").AvailableQuantity);
+            Assert.Equal(8, completed.Inventory.Single(line => line.Item == "wood").AvailableQuantity);
         }
     }
 
     [PostgresFact]
-    public async Task EnablingLivingDoesNotSilentlyReplaceAnExistingWorld()
+    public async Task StartupRejectsLegacyWorldWithoutReplacingIt()
     {
         await using var environment = await TradingApiTestEnvironment.CreateAsync();
-        await using (var legacy = environment.CreateFactory())
-        using (var client = legacy.CreateClient())
-            await SignIn(client, "/accounts");
+        var legacy = new TradingSnapshot(42, [new("grain", 10_000, 0, 0, 0, [])], [], []);
+        await environment.SaveWorldAsync(new(legacy, []));
         var oldSnapshot = await environment.DumpWorldAsync();
-        await using var living = environment.CreateFactory(useApplicationDefaults: true);
-        var error = Record.Exception(() => living.CreateClient());
-        Assert.Contains("explicit living-world reset", error?.ToString());
+        await using var factory = environment.CreateFactory(retiredLivingSetting: "false");
+        var error = Record.Exception(() => factory.CreateClient());
+        Assert.Contains("legacy world without a living economy", error?.ToString());
         Assert.Equal(oldSnapshot, await environment.DumpWorldAsync());
     }
 

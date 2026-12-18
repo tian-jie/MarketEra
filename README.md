@@ -10,8 +10,12 @@ MarketEra is a commodity trading game with a server-run market and a portrait Co
 - Create an account or sign in with a username and password to trade and view your cash and holdings. New player accounts start with `1000000` fen.
 - Place limit orders on the central order book, cancel unfilled quantities, and view available cash, available holdings, and fills. Orders match by price then time, with commissions charged on fills. There are no direct NPC trades.
 - The server advances game time automatically. Each game day has an opening auction at 07:00, continuous trading until 22:00, and overnight order entry for the next session. Prices and balances use integer fen in the API.
-- The living world is enabled by default and adds production, manufacturing, daily meals, housing, 100 economic bots, and a protected blue `/admin` dashboard for editing individual configuration records and adding catalog items and recipes. Recipe inputs are grouped by product and can be added, edited, or deleted with confirmation, subject to the existing game rules. PostgreSQL stores the settings in relational tables. It starts from an empty store; see [deployment and the one-time reset](docs/living.md). Set `Living__Enabled=false` only to keep the old three-commodity, 10,000-bot mode for compatibility.
-- In **经营**, set a batch count and append gathering or manufacturing tasks, including housing and the current work, to a FIFO queue of up to 100 waiting batches. The active button shows an estimated real-time countdown, updated each second, for all remaining batches in the current submitted task but not later queued tasks; completion is confirmed by the server. Each batch completes separately; unavailable tasks are skipped with a reason. Housing batches produce one house and other batches at most 100 items; output and hours are configurable. Houses below 50% durability can be repaired; luxuries age from production and can be stopped and sold. Restart the API and refresh the Creator preview after updating; see the [client guide](client/minigame/README.md#经营--production-and-living).
+- The living world is the only supported game mode. A fresh world has 100 production bots (50 aggressive and 50 conservative) and 160 city residents. The city buys rations and clothing with a one-time fund, bidding higher below 30 days of stock and at the daily upper limit at 10 days or less. Unmet demand does not carry over. Housing is deferred, and only farm tools and work tools use unique instances. The protected `/admin` dashboard edits catalog items, recipes, and ingredients. See [operating the living world](docs/living.md).
+- Players and bots have no personal consumption, attribute progression or skill requirements. Goods remain tradable and can be used as recipe inputs.
+- In **经营**, append gathering or manufacturing tasks to a FIFO queue of up to 1,000 waiting batches per account, excluding the batch in progress. Type the batch count or adjust it by 1 or 10 with the recipe dialog buttons. The active button shows the estimated real-time countdown for all remaining batches in the current task, but not later queued tasks. Each batch completes separately on the server; unavailable tasks are skipped with a reason. Batch output (at most 100 items) and hours are configurable. Luxuries age from production. See the [Vue client guide](client/webui/README.md).
+- [The updated catalog and recipes](docs/user-rq.md#新世界默认商品与配方) apply only to new worlds. A batch can use durability from multiple tools if all required hours are available at startup. Basic ration starts at 31 G.
+
+New worlds use the [default production recipes](docs/living.md#游戏与管理); updates to those defaults do not overwrite existing worlds.
 
 ## Repository layout
 
@@ -35,6 +39,18 @@ MarketEra.sln                .NET solution
 - For WeChat builds: WeChat Developer Tools, a Mini Game AppID, and an allowed HTTPS API domain.
 
 The API requires database credentials by default outside Docker. Local file mode and the default test run do not require database or WeChat credentials.
+
+## Quick start: Vue and .NET
+
+The Web UI uses TDesign across all screens, with desktop sidebar navigation, mobile bottom navigation, and a persistent light or dark theme choice.
+
+After installing dependencies with `npm --prefix client/webui install`, start the Vue development server and .NET API together from the repository root:
+
+```sh
+npm run dev:all
+```
+
+Open `http://127.0.0.1:5173` for the Vue UI and `http://127.0.0.1:5000` for the API. The API requires valid PostgreSQL credentials in the repository-root `.env`. Press `Ctrl+C` once to stop both processes. Override the listeners with `MARKETERA_API_URL` and `MARKETERA_WEB_URL`; use `node scripts/dev-all.mjs --dry-run` to inspect the resolved commands. Vite proxies requests to the .NET API. Guests can browse live quotes, charts and five-level order book depth. Sign in to place or cancel limit orders, sell from holdings and view fills, or to manage inventory and production. See the [Vue client guide](client/webui/README.md).
 
 ## Docker
 
@@ -316,15 +332,15 @@ Then start the API normally:
 dotnet run --project src/MarketEra.Api --no-launch-profile --urls http://127.0.0.1:5000
 ```
 
-Do not commit real credentials. Process environment variables override `.env` fields; a full `ConnectionStrings__Postgres` overrides both. Use a dedicated database and role with the DDL privileges required to create the schema and the data privileges to read and write the relational tables. Startup never imports snapshot data: a database created by the retired migration-based version is detected and rebuilt from scratch on first start, so back it up beforehand if it still holds data you need.
+Do not commit real credentials. Process environment variables override `.env` fields; a full `ConnectionStrings__Postgres` overrides both. Use a dedicated database and role with the DDL privileges required to create the schema and the data privileges to read and write the relational tables.
 
 ### PostgreSQL initialization and rollback
 
-At startup the API creates the whole schema in one shot from the EF Core model and keeps no migration history. When the database holds no trading world it writes the complete seed data: default markets, 10,000 bots with 1,000 units of each commodity, the default living configuration (catalog, recipes, housing plans), and the system houses. Nothing is read or written outside these relational tables; legacy `world_snapshots` rows and JSON snapshot files are ignored. Missing credentials or connection errors prevent startup.
+At startup the API creates the schema from the EF Core model and keeps no migration history. It seeds the living world in an empty schema or restores an existing living world. It does not import old snapshots or JSON files. A legacy trading world or migration-based schema prevents startup without being overwritten, as do missing credentials or connection errors.
 
 1. Use a dedicated database and role; the role needs DDL privileges to create the schema and data privileges to read and write the relational tables.
 2. Trading data is saved incrementally and atomically in relational tables. Passwords are stored only as hashes. Session tokens and market `revision` stay in process memory; sign in again after restart or token expiry.
-3. There is no upgrade path for databases created by the retired migration-based version; they are rebuilt from scratch on first start. To roll back, stop the instance and restore the backup before starting the old version.
+3. There is no in-place upgrade for the retired migration-based schema. Use a separate empty schema and leave the old data intact.
 
 See the [backend architecture](docs/architecture/trading-backend.md) for the relational tables and restore behavior.
 

@@ -77,9 +77,7 @@ internal static class LivingRuleRows
         return new(catalog.Select(x => new LivingItem(x.Item, x.Name, x.Kind, x.InitialPrice, x.DurabilityHours, x.Tier)).ToArray(),
             recipes.Select(x => new LivingRecipe(x.Item, x.Quantity, x.Hours, x.Fee,
                 byRecipe[x.Item].Select(input => new LivingIngredient(input.Item, input.Quantity)).ToArray(),
-                x.Tool, x.MinimumSkill, x.SkillItem)).ToArray(),
-            settings.MealBudget, settings.StatusPromotionDays, settings.StatusGraceDays,
-            await ReadHousingAsync(db, worldId), settings.MealEveryHours);
+                x.Tool, x.ToolHours)).ToArray(), await ReadHousingAsync(db, worldId));
     }
 
     private static async Task<HousingConfig?> ReadHousingAsync(WorldDbContext db, int worldId)
@@ -100,13 +98,13 @@ internal static class LivingRuleRows
     }
 
     private static LivingSettingsRow[] Settings(LivingRules? rules) => rules is null ? [] :
-        [new(WorldId, rules.MealBudget, rules.StatusPromotionDays, rules.StatusGraceDays, rules.MealEveryHours)];
+        [new(WorldId, 0, 0, 0, 0)];
 
     private static IEnumerable<LivingCatalogRow> Catalog(LivingRules? rules) => rules?.Catalog.Select((x, position) =>
         new LivingCatalogRow(WorldId, x.Id, position, x.Name, x.Kind, x.InitialPrice, x.DurabilityHours, x.Tier)) ?? [];
 
     private static IEnumerable<LivingRecipeRow> Recipes(LivingRules? rules) => rules?.Recipes.Select((x, position) =>
-        new LivingRecipeRow(WorldId, x.Item, position, x.Quantity, x.Hours, x.Fee, x.Tool, x.MinimumSkill, x.SkillItem)) ?? [];
+        new LivingRecipeRow(WorldId, x.Item, position, x.Quantity, x.Hours, x.Fee, x.Tool, 0, null, x.ToolHours)) ?? [];
 
     private static IEnumerable<LivingRecipeInputRow> Inputs(LivingRules? rules) => rules?.Recipes.SelectMany(recipe =>
         recipe.Inputs.Select((x, position) => new LivingRecipeInputRow(WorldId, recipe.Item, x.Item, position, x.Quantity))) ?? [];
@@ -124,7 +122,7 @@ internal sealed record LivingSettingsRow(int WorldId, long MealBudget, int Statu
 internal sealed record LivingCatalogRow(int WorldId, string Item, int Position, string Name, LivingItemKind Kind,
     long InitialPrice, int DurabilityHours, int Tier);
 internal sealed record LivingRecipeRow(int WorldId, string Item, int Position, int Quantity, int Hours, long Fee,
-    string? Tool, int MinimumSkill, string? SkillItem);
+    string? Tool, int MinimumSkill, string? SkillItem, int? ToolHours);
 internal sealed record LivingRecipeInputRow(int WorldId, string Recipe, string Item, int Position, int Quantity);
 internal sealed record LivingHousingSettingsRow(int WorldId, int DaysPerMonth, int ThresholdBps,
     int MaterialMultiplierBps, int UpperDurationMultiplierBps, int ZeroDurabilityDurationBps);

@@ -72,30 +72,74 @@ public sealed class TradingPersistenceTests
     public async Task InitializationSeedsDefaultCatalogRecipesAndWorldState()
     {
         await using var postgres = await PostgresSchema.CreateAsync();
-        var settings = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["Living:Enabled"] = "true",
-        }).Build();
+        await WorldDatabase.InitializeAsync(postgres.Services);
 
-        await WorldDatabase.InitializeAsync(postgres.Services, settings);
-
-        var expected = InitialWorld.Create(settings).World.Living!.Rules;
+        var expected = LivingRules.Default;
         Assert.Equal(1L, await postgres.CountAsync("trading_worlds"));
         Assert.Equal(100L, await postgres.CountAsync("trading_bots"));
         Assert.Equal(1L, await postgres.CountAsync("living_settings"));
         Assert.Equal((long)expected.Catalog.Length, await postgres.CountAsync("living_catalog"));
         Assert.Equal((long)expected.Recipes.Length, await postgres.CountAsync("living_recipes"));
-        Assert.Equal(2L, await postgres.CountAsync("living_housing_plans"));
+        Assert.Equal(0L, await postgres.CountAsync("living_housing_plans"));
 
         var loaded = Assert.IsType<TradingSave>(await postgres.CreatePersistence().LoadAsync());
-        Assert.Equal(expected.MealBudget, loaded.World.Living!.Rules.MealBudget);
         Assert.Equal(expected.Catalog.Select(item => item.Id),
-            loaded.World.Living.Rules.Catalog.Select(item => item.Id));
+            loaded.World.Living!.Rules.Catalog.Select(item => item.Id));
+        var recipes = loaded.World.Living.Rules.Recipes.ToDictionary(recipe => recipe.Item);
+        Assert.Equal((5, 1), (recipes["grain"].Quantity, recipes["grain"].Hours));
+        Assert.Equal((4, 1), (recipes["wood"].Quantity, recipes["wood"].Hours));
+        Assert.Equal((2, 1), (recipes["iron"].Quantity, recipes["iron"].Hours));
+        Assert.Equal((1, 2, "farm-tool", (int?)2), (recipes["ration"].Quantity, recipes["ration"].Hours, recipes["ration"].Tool, recipes["ration"].ToolHours));
+        Assert.Equal(new LivingIngredient("grain", 12), Assert.Single(recipes["ration"].Inputs));
+        Assert.Equal((1, 4), (recipes["farm-tool"].Quantity, recipes["farm-tool"].Hours));
+        Assert.Equal(new LivingIngredient[] { new("iron", 4), new("wood", 8) }, recipes["farm-tool"].Inputs);
+        Assert.Equal((100L, 125L, 125L, 250L, 3_100L, 5_400L),
+            (loaded.World.Living.Rules.Catalog.Single(item => item.Id == "grain").InitialPrice,
+             loaded.World.Living.Rules.Catalog.Single(item => item.Id == "wood").InitialPrice,
+             loaded.World.Living.Rules.Catalog.Single(item => item.Id == "cloth").InitialPrice,
+             loaded.World.Living.Rules.Catalog.Single(item => item.Id == "iron").InitialPrice,
+             loaded.World.Living.Rules.Catalog.Single(item => item.Id == "ration").InitialPrice,
+             loaded.World.Living.Rules.Catalog.Single(item => item.Id == "farm-tool").InitialPrice));
         Assert.Equal(100, loaded.World.Bots.Length);
+        Assert.Equal(new CityConsumptionSnapshot(160, 0, 0, 0, 0), loaded.World.Living.City);
+        var buyer = Assert.Single(loaded.World.Players);
+        Assert.Empty(loaded.Accounts);
+        Assert.Equal(54_618_240, buyer.Portfolio.Cash);
+        var restored = new TradingWorld(loaded.World);
+        for (var hour = 0; hour < 7; hour++) restored.AdvanceHour();
+        await postgres.CreatePersistence().SaveAsync(loaded with { World = restored.Capture() }, loaded);
+        var reopened = Assert.IsType<TradingSave>(await postgres.CreatePersistence().LoadAsync());
+        Assert.Contains(reopened.World.Orders!, order => order.PlayerId == buyer.Id && order.Order.Category == "ration");
+        Assert.Equal(restored.Capture().Living!.City, reopened.World.Living!.City);
 
         // Re-running the initializer keeps the committed world instead of reseeding it.
-        await WorldDatabase.InitializeAsync(postgres.Services, settings);
+        await WorldDatabase.InitializeAsync(postgres.Services);
         Assert.Equal(1L, await postgres.CountAsync("trading_worlds"));
+    }
+
+    [PostgresFact]
+    public async Task ExistingRelationalWorldGetsNullableToolHoursWithoutReseedingItsRules()
+    {
+        await using var postgres = await PostgresSchema.CreateAsync();
+        await WorldDatabase.InitializeAsync(postgres.Services);
+        await postgres.ExecuteAsync("""
+            UPDATE living_catalog SET "InitialPrice" = 3016 WHERE "Item" = 'ration';
+            UPDATE living_recipes SET "Hours" = 3 WHERE "Item" = 'ration';
+            UPDATE living_recipes SET "Tool" = NULL WHERE "Item" IN ('house-plain', 'house-luxury');
+            ALTER TABLE living_recipes DROP COLUMN "ToolHours";
+            """);
+
+        await WorldDatabase.InitializeAsync(postgres.Services);
+
+        var saved = (await postgres.CreatePersistence().LoadAsync())!.World;
+        var world = new TradingWorld(saved);
+        var rules = world.LivingRules!;
+        Assert.Equal(3_016, rules.Catalog.Single(item => item.Id == "ration").InitialPrice);
+        Assert.Equal(3_100, world.Quotes().Single(quote => quote.Category == "ration").Price);
+        var ration = rules.Recipes.Single(recipe => recipe.Item == "ration");
+        Assert.Equal(3, ration.Hours);
+        Assert.Equal("farm-tool", ration.Tool);
+        Assert.Null(ration.ToolHours);
     }
 
     [PostgresFact]
@@ -107,33 +151,30 @@ public sealed class TradingPersistenceTests
             INSERT INTO world_snapshots VALUES (2, @payload);
             """, new NpgsqlParameter("payload", "{\"Hour\":42}"));
 
-        await WorldDatabase.InitializeAsync(postgres.Services, new ConfigurationBuilder().Build());
+        await WorldDatabase.InitializeAsync(postgres.Services);
 
         var save = Assert.IsType<TradingSave>(await postgres.CreatePersistence().LoadAsync());
         Assert.Equal(0L, save.World.Hour);
-        Assert.Equal(10_000L, await postgres.CountAsync("trading_bots"));
+        Assert.Equal(100L, await postgres.CountAsync("trading_bots"));
         Assert.Equal(1L, await postgres.CountAsync("world_snapshots",
             "WHERE \"Id\" = 2 AND \"PayloadJson\" = '{\"Hour\":42}'"));
     }
 
     [PostgresFact]
-    public async Task LegacyMigrationHistoryTriggersRebuild()
+    public async Task LegacyMigrationHistoryBlocksStartupWithoutRebuildingTheDatabase()
     {
         await using var postgres = await PostgresSchema.CreateAsync();
-        // A database created by the retired migration-based version is rebuilt from scratch.
         await postgres.ExecuteAsync("""
             CREATE TABLE "__EFMigrationsHistory" ("MigrationId" text PRIMARY KEY, "ProductVersion" text);
             CREATE TABLE trading_worlds ("Id" int PRIMARY KEY, "Hour" bigint, "Leftover" text);
             INSERT INTO trading_worlds VALUES (1, 999, 'legacy');
             """);
 
-        await WorldDatabase.InitializeAsync(postgres.Services, new ConfigurationBuilder().Build());
-
-        Assert.False(await postgres.TableExistsAsync("\"__EFMigrationsHistory\""));
-        var save = Assert.IsType<TradingSave>(await postgres.CreatePersistence().LoadAsync());
-        Assert.Equal(0L, save.World.Hour);
-        Assert.Equal(1L, await postgres.CountAsync("trading_worlds"));
-        Assert.Equal(10_000L, await postgres.CountAsync("trading_bots"));
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => WorldDatabase.InitializeAsync(postgres.Services));
+        Assert.Contains("legacy migration-based schema", failure.Message);
+        Assert.True(await postgres.TableExistsAsync("\"__EFMigrationsHistory\""));
+        Assert.Equal(1L, await postgres.CountAsync("trading_worlds", "WHERE \"Hour\" = 999 AND \"Leftover\" = 'legacy'"));
+        Assert.False(await postgres.TableExistsAsync("trading_bots"));
     }
 
     [PostgresFact]
@@ -142,8 +183,8 @@ public sealed class TradingPersistenceTests
         await using var postgres = await PostgresSchema.CreateAsync();
         var first = new TradingHost(postgres.CreatePersistence(), TimeProvider.System, new ConfigurationBuilder().Build());
         await first.InitializeAsync();
-        Assert.Equal(10_000L, await postgres.CountAsync("trading_bots"));
-        Assert.Equal(30_000L, await postgres.CountAsync("trading_bot_holdings"));
+        Assert.Equal(100L, await postgres.CountAsync("trading_bots"));
+        Assert.True(await postgres.CountAsync("trading_bot_holdings") > 0);
 
         await postgres.ExecuteAsync("""
             CREATE FUNCTION reject_bot_rewrite() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -204,7 +245,6 @@ public sealed class TradingPersistenceTests
         await using var postgres = await PostgresSchema.CreateAsync();
         var settings = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Living:Enabled"] = "true",
             ["Living:ResetConfirmation"] = "DELETE-MARKETERA-DATA",
         }).Build();
         var persistence = postgres.CreatePersistence();
@@ -216,7 +256,6 @@ public sealed class TradingPersistenceTests
         var rules = (await host.GetLivingRulesAsync())!;
         await host.UpdateLivingRulesAsync(rules with
         {
-            MealBudget = 777,
             Catalog = [.. rules.Catalog, new("test-item", "Test item", LivingItemKind.Commodity, 120)],
             Recipes = [.. rules.Recipes, new("test-item", 2, 1, 0, [new("wood", 1), new("grain", 2)])],
         });
@@ -231,18 +270,17 @@ public sealed class TradingPersistenceTests
             ? recipe with { Inputs = [] } : recipe).ToArray() });
         var first = Assert.IsType<TradingSave>(await persistence.LoadAsync());
         Assert.Equal(100, first.World.Bots.Length);
-        Assert.Equal(777, first.World.Living!.Rules.MealBudget);
-        Assert.Equal(2, first.World.Living.Rules.Catalog.Count(item => item.Kind == LivingItemKind.Housing));
-        Assert.Equal("grain", Assert.Single(first.World.Living.Players).State.Job!.Item);
-        Assert.Equal(("wood", 3), (Assert.Single(first.World.Living.Players[0].State.WorkQueue!).Item,
-            first.World.Living.Players[0].State.WorkQueue![0].RemainingBatches));
+        Assert.DoesNotContain(first.World.Living!.Rules.Catalog, item => item.Kind == LivingItemKind.Housing);
+        var livingPlayer = first.World.Living.Players.Single(entry => entry.PlayerId == Assert.Single(first.Accounts).PlayerId).State;
+        Assert.Equal("grain", livingPlayer.Job!.Item);
+        var queued = Assert.Single(livingPlayer.WorkQueue!);
+        Assert.Equal(("wood", 3), (queued.Item, queued.RemainingBatches));
         Assert.Empty(first.World.Living.Rules.Recipes.Single(recipe => recipe.Item == "clothes").Inputs);
         AssertSave(first, await postgres.CreatePersistence().LoadAsync());
-        Assert.Equal(1, await postgres.CountAsync("living_settings", "WHERE \"MealBudget\" = 777"));
         Assert.Equal(1, await postgres.CountAsync("living_catalog", "WHERE \"Item\" = 'test-item'"));
-        Assert.Equal(2, await postgres.CountAsync("living_catalog", "WHERE \"Kind\" = 6"));
+        Assert.Equal(0, await postgres.CountAsync("living_catalog", "WHERE \"Kind\" = 6"));
         Assert.Equal(2, await postgres.CountAsync("living_recipe_inputs", "WHERE \"Recipe\" = 'test-item'"));
-        Assert.Equal(2, await postgres.CountAsync("living_housing_plans"));
+        Assert.Equal(0, await postgres.CountAsync("living_housing_plans"));
         await postgres.ExecuteAsync("CREATE TABLE unrelated (id integer); INSERT INTO unrelated VALUES (42);");
         await postgres.ExecuteAsync("""
             CREATE TABLE world_snapshots ("Id" integer PRIMARY KEY, "PayloadJson" text);
@@ -304,7 +342,11 @@ public sealed class TradingPersistenceTests
             new(new(41, "grain", "buy", 3, 10_000, 2, "partial", 31), playerId, null, 10_000),
             new(new(42, "grain", "sell", 4, 10_500, 4, "open", 31), null, 0, 0),
         ];
-        return new(new(31, [grain, cloth, iron], [player], bots, orders, LastOrderId: 47),
+        var living = new LivingSnapshot(LivingRules.Default,
+            [new(playerId, new([new(1, "grain", 7, 0, playerId, null, "startup", []),
+                new(2, "cloth", 2, 0, playerId, null, "startup", [])], null, []))],
+            [new([new(3, "grain", 12, 0, null, 0, "startup", [])], null, []), new([], null, [])], 3, 0);
+        return new(new(31, [grain, cloth, iron], [player], bots, orders, LastOrderId: 47, Living: living),
             [new(playerId, "TraderOne", "existing-password-hash")]);
     }
 

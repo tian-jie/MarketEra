@@ -1,14 +1,12 @@
 using MarketEra.Api.Services;
+using MarketEra.Economy.Trading;
 using Microsoft.EntityFrameworkCore;
 
 namespace MarketEra.Api.Data;
 
-// One-shot schema and seed initialization. There is no migration history and no
-// data compatibility path: a database created by the retired migration-based
-// version is rebuilt from scratch, and no snapshot table is ever read or written.
 internal static class WorldDatabase
 {
-    internal static async Task InitializeAsync(IServiceProvider services, IConfiguration configuration)
+    internal static async Task InitializeAsync(IServiceProvider services)
     {
         await using var scope = services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<WorldDbContext>();
@@ -16,25 +14,20 @@ internal static class WorldDatabase
         if (await db.Set<TradingWorldRow>().AsNoTracking().AnyAsync()) return;
 
         var persistence = scope.ServiceProvider.GetRequiredService<TradingPersistence>();
-        await persistence.SaveAsync(InitialWorld.Create(configuration), previous: null);
+        await persistence.SaveAsync(new TradingSave(TradingWorld.CreateCityWorld().Capture(), []), previous: null);
     }
 
     internal static async Task EnsureSchemaAsync(WorldDbContext db)
     {
         if (await TableExistsAsync(db, "\"__EFMigrationsHistory\""))
-        {
-            await db.Database.ExecuteSqlRawAsync("""
-                DROP TABLE IF EXISTS
-                    trading_worlds, trading_markets, trading_price_history, trading_intraday_points,
-                    trading_daily_candles, trading_players, trading_accounts, trading_bots,
-                    trading_player_holdings, trading_bot_holdings, trading_fills, trading_orders,
-                    living_settings, living_catalog, living_recipes, living_recipe_inputs,
-                    living_housing_settings, living_housing_plans,
-                    "__EFMigrationsHistory"
-                """);
-        }
+            throw new InvalidOperationException("The legacy migration-based schema is not supported. Use an empty schema for the city economy.");
 
-        if (await TableExistsAsync(db, "trading_worlds")) return;
+        if (await TableExistsAsync(db, "trading_worlds"))
+        {
+            if (!await ColumnExistsAsync(db, "living_recipes", "ToolHours"))
+                await db.Database.ExecuteSqlRawAsync("""ALTER TABLE living_recipes ADD COLUMN IF NOT EXISTS "ToolHours" integer""");
+            return;
+        }
         if (!await db.Database.CanConnectAsync())
             await db.Database.EnsureCreatedAsync();
         else
@@ -45,5 +38,11 @@ internal static class WorldDatabase
     private static Task<bool> TableExistsAsync(WorldDbContext db, string name) =>
         db.Database.SqlQuery<bool>($"""
             SELECT to_regclass({name}) IS NOT NULL AS "Value"
+            """).SingleAsync();
+
+    private static Task<bool> ColumnExistsAsync(WorldDbContext db, string table, string column) =>
+        db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (SELECT 1 FROM pg_attribute
+                WHERE attrelid = to_regclass({table}) AND attname = {column} AND NOT attisdropped) AS "Value"
             """).SingleAsync();
 }

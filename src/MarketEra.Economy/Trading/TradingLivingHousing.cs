@@ -7,6 +7,15 @@ public sealed partial class TradingWorld
     public HousingUnit AddSystemHouse(HousingKind kind, int? remainingDurabilityDays = null, long? askingPriceFen = null) =>
         RequireHousing().AddSystemHouse(kind, remainingDurabilityDays, askingPriceFen);
 
+    public HousingUnit AddSystemHouse(string product, bool forSale = false)
+    {
+        var housing = RequireHousing();
+        if (!_livingItems.TryGetValue(product, out var item) || item.Kind != LivingItemKind.Housing ||
+            !_livingRecipes.TryGetValue(product, out var recipe))
+            throw LivingError("invalid_input", "Choose a housing product with a recipe.");
+        return housing.AddSystemHouse(item, recipe, forSale ? item.InitialPrice : null);
+    }
+
     private HousingRules RequireHousing() => _housing ?? throw LivingError("housing_disabled", "Housing is not configured.");
 
     private HousingRules? CreateHousing(LivingRules rules, HousingSnapshot? snapshot)
@@ -92,16 +101,4 @@ public sealed partial class TradingWorld
         _housing?.AdvanceToHour(Hour);
     }
 
-    partial void AssessHousing(Account account, ref int tier, ref int mood)
-    {
-        if (_housing is not { } housing) return;
-        if (account.PlayerId is { } playerId)
-            foreach (var house in housing.Capture().Houses)
-                if (house.IsHabitable && (house.Lease?.TenantId == playerId ||
-                    (house.Owner.PlayerId == playerId && house.Lease is null && house.AskingPriceFen is null)))
-                    tier = Math.Max(tier, house.Kind == HousingKind.Luxury ? 2 : 1);
-        if (tier == 0 && mood > 10) mood = Math.Max(10, mood - (mood > 50 ? 10 : 5));
-        else if (tier == 1 && mood < 70) mood = Math.Min(70, mood + (mood < 50 ? 12 : 4));
-        else if (tier == 2) mood = Math.Min(100, mood + (mood < 50 ? 15 : mood < 70 ? 7 : 3));
-    }
 }

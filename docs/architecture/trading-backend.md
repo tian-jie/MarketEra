@@ -17,6 +17,6 @@
 | 市场和价格历史 | `trading_markets`、`trading_price_history` |
 | 分时点和日 K 线 | `trading_intraday_points`、`trading_daily_candles` |
 
-启动时按 EF Core 模型一次性建表，不使用迁移机制，也不写迁移历史。数据库中尚无交易世界时写入全部种子数据：默认行情、机器人、商品目录、配方和住房配置。不读取、不导入 `world_snapshots` 旧表；带 `__EFMigrationsHistory` 的旧库首次启动直接重建为空并重新初始化，不做数据兼容。
+启动时按 EF Core 模型一次性建表，不使用迁移机制，也不写迁移历史。数据库中尚无交易世界时只初始化经营世界：默认行情、经营机器人、城市买家、商品目录与配方。不读取、不导入 `world_snapshots` 旧表；带 `__EFMigrationsHistory` 的旧 schema 或不含经营状态的交易存档会使启动失败，不会被自动重建或转换。
 
 世界只保存在 PostgreSQL 关系表中，本地 JSON 文件模式与 `--import-living-file` 已删除。[新版切换和清档](../living.md#切换清档)是单独维护操作。真实 PostgreSQL 集成测试通过 `MARKETERA_TEST_POSTGRES` 提供测试库连接串显式启用；测试角色须能创建和删除隔离的 schema。

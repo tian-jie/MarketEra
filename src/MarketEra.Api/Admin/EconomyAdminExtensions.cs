@@ -127,8 +127,9 @@ public static class EconomyAdminExtensions
     {
         if (!TryTarget(context, out var table, out var key, out var parent, out var adding, out var deleting)) return Results.NotFound();
         var rules = await host.GetLivingRulesAsync();
+        if (table == "housing" && rules.Housing is null) return Results.NotFound();
         var tokens = antiforgery.GetAndStoreTokens(context);
-        if (rules is null || (!adding && key is null))
+        if (!adding && key is null)
             return EconomyAdminPages.Dashboard(tokens, rules, table, saved: context.Request.Query["saved"] == "1");
         try { return deleting ? EconomyAdminPages.ConfirmInputDeletion(tokens, rules, key!, parent!)
             : EconomyAdminPages.Editor(tokens, rules, table, key, parent); }
@@ -151,7 +152,6 @@ public static class EconomyAdminExtensions
         {
             var tokens = antiforgery.GetAndStoreTokens(context);
             var rules = await host.GetLivingRulesAsync();
-            if (rules is null) return EconomyAdminPages.Dashboard(tokens, null, table, status: StatusCodes.Status409Conflict);
             try { return deleting
                 ? EconomyAdminPages.ConfirmInputDeletion(tokens, rules, key!, parent!, exception.Message, StatusCodes.Status400BadRequest)
                 : EconomyAdminPages.Editor(tokens, rules, table, key, parent, form, exception.Message, StatusCodes.Status400BadRequest); }
@@ -163,7 +163,7 @@ public static class EconomyAdminExtensions
     private static bool TryTarget(HttpContext context, out string table, out string? key, out string? parent, out bool adding, out bool deleting)
     {
         var query = context.Request.Query;
-        table = query["table"].FirstOrDefault() ?? "settings";
+        table = query["table"].FirstOrDefault() ?? "catalog";
         key = query["key"].FirstOrDefault();
         parent = query["parent"].FirstOrDefault();
         adding = query["new"] == "1";

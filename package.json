@@ -1,0 +1,8 @@
+{
+  "name": "marketera",
+  "private": true,
+  "scripts": {
+    "dev:all": "node scripts/dev-all.mjs",
+    "test:webui": "npm --prefix client/webui test"
+  }
+}

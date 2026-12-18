@@ -259,7 +259,7 @@ public class TradingApiTests
         var originalCash = (await GetPortfolioAsync(owner)).Cash;
         var market = await GetMarketAsync(owner);
         var price = Grain(market).UpperLimit;
-        var quantity = (int)((originalCash - 1_000) / price);
+        var quantity = (int)((originalCash - 500) / price);
         var order = await PlaceOrderAsync(owner, market, "buy", quantity, price);
         Assert.Equal("queued", order.Status);
         Assert.Equal(quantity, order.Remaining);
@@ -325,13 +325,13 @@ public class TradingApiTests
         await using var factory = environment.CreateFactory();
         using var client = factory.CreateClient();
         var chart = await GetAsync<Chart>(client, "/market/chart?category=grain");
-        Assert.Equal(("grain", 0L, 10_000L), (chart.Category, chart.Day, chart.PreviousClose));
+        Assert.Equal(("grain", 0L, 100L), (chart.Category, chart.Day, chart.PreviousClose));
         Assert.Empty(chart.Intraday);
         Assert.Empty(chart.Candles);
         Assert.Equal(new Turnover(0, 0, 0), chart.Turnover);
         using var missing = await client.GetAsync("/market/chart");
         await AssertErrorAsync(missing, HttpStatusCode.BadRequest, "invalid_input");
-        using var unknown = await client.GetAsync("/market/chart?category=wood");
+        using var unknown = await client.GetAsync("/market/chart?category=unknown");
         await AssertErrorAsync(unknown, HttpStatusCode.BadRequest, "invalid_input");
     }
 
@@ -339,15 +339,16 @@ public class TradingApiTests
     public async Task MarketChartSerializesWideTurnoverAsNumbersAndUnavailableLegacyTurnoverAsNull()
     {
         await using var environment = await TradingApiTestEnvironment.CreateAsync();
-        var world = new TradingWorld().Capture() with { Hour = 24 + 7 };
+        var world = TradingWorld.CreateCityWorld().Capture() with { Hour = 24 + 7 };
         var turnover = new TradingTurnover((Int128)long.MaxValue + 1, 100, 200);
         world.Markets[0] = world.Markets[0] with
         {
-            Open = 10_000, Turnover = turnover,
+            MidFen = 10_000, Open = 10_000, DayPreviousClose = 10_000, Turnover = turnover,
             Intraday = [new(6, 10_000, default(TradingTurnover)), new(7, 10_000, turnover)],
             Candles = [new(0, 10_000, 10_000, 10_000, 10_000), new(1, 10_000, 10_000, 10_000, 10_000, turnover)]
         };
-        world.Markets[1] = world.Markets[1] with
+        var clothIndex = Array.FindIndex(world.Markets, market => market.Category == "cloth");
+        world.Markets[clothIndex] = world.Markets[clothIndex] with
         {
             Open = 15_000, Turnover = null, Intraday = [new(7, 15_000)],
             Candles = [new(1, 15_000, 15_000, 15_000, 15_000)]
@@ -391,7 +392,7 @@ public class TradingApiTests
         var initial = await GetMarketAsync(client);
         Assert.Equal(0L, initial.Hour);
         var initialHistory = await GetHistoryAsync(client);
-        Assert.Equal(new Point(initial.Hour, Grain(initial).Price), Assert.Single(initialHistory.Points));
+        Assert.Empty(initialHistory.Points);
 
         var slot = await factory.Time.AdvanceToNextScheduledHourAsync();
         Assert.Equal(now.AddMinutes(1), slot);
@@ -399,7 +400,7 @@ public class TradingApiTests
         Assert.Equal(initial.Hour + 1, advanced.Hour);
         var history = await GetHistoryAsync(client);
         Assert.Equal("grain", history.Category);
-        Assert.Equal(new[] { initialHistory.Points[0], new Point(advanced.Hour, Grain(advanced).Price) }, history.Points);
+        Assert.Equal(new Point(advanced.Hour, Grain(advanced).Price), Assert.Single(history.Points));
     }
 
     [PostgresFact]

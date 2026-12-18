@@ -9,8 +9,6 @@ public static class LivingWorldReset
 
     public static async Task RunAsync(IServiceProvider services, IConfiguration configuration)
     {
-        if (!configuration.GetValue<bool>("Living:Enabled"))
-            throw new InvalidOperationException("The living-world reset requires Living:Enabled to be true.");
         if (!string.Equals(configuration["Living:ResetConfirmation"], RequiredConfirmation, StringComparison.Ordinal))
             throw new InvalidOperationException("The living-world reset requires the exact Living:ResetConfirmation value.");
 

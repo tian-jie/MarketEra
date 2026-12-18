@@ -1,4 +1,5 @@
 using System.Reflection;
+using MarketEra.Economy.Trading;
 
 namespace MarketEra.Economy.Tests;
 

@@ -2,7 +2,7 @@ namespace MarketEra.Economy.Trading;
 
 public sealed partial class TradingWorld
 {
-    private const int MaxWaitingBatches = 100;
+    private const int MaxWaitingBatches = 1_000;
     private const int MaxWorkFailures = 100;
 
     private void EnqueueWork(Account account, LivingRecipe recipe, int batches)
@@ -13,7 +13,7 @@ public sealed partial class TradingWorld
         var waiting = (long)(life.ActiveWork?.RemainingBatches ?? 0) + life.WorkQueue.Sum(work => (long)work.RemainingBatches);
         var added = (long)batches - (life.Job is null ? 1 : 0);
         if (waiting + added > MaxWaitingBatches)
-            throw LivingError("work_queue_full", "At most 100 batches may wait in the work queue.");
+            throw LivingError("work_queue_full", $"At most {MaxWaitingBatches} batches may wait in the work queue.");
         if (life.Job is null && JobRejection(account, recipe, 1) is { } error)
             throw LivingError(error, "The first batch cannot start.");
         var work = new LivingWork(++life.LastWorkId, recipe.Item, batches);
@@ -71,21 +71,23 @@ public sealed partial class TradingWorld
         var life = account.Living!;
         if (life.Job is not null) return "job_in_progress";
         if (recipe.Quantity > 100) return "batch_output_limit";
-        var skill = LivingRules.SkillFor(recipe);
-        if (life.Skills.GetValueOrDefault(skill) < recipe.MinimumSkill) return "insufficient_skill";
         if ((Int128)recipe.Fee * batches > account.AvailableCash) return "insufficient_cash";
         if ((long)recipe.Quantity * batches + account.Holdings.GetValueOrDefault(recipe.Item).Quantity +
                 account.ReservedBuys.GetValueOrDefault(recipe.Item) > int.MaxValue ||
             (Int128)recipe.Hours * batches + Hour > long.MaxValue) return "limit_exceeded";
         foreach (var input in recipe.Inputs)
             if ((long)input.Quantity * batches > AvailableUnits(account, input.Item)) return "insufficient_inventory";
-        if (recipe.Tool is { } tool)
-        {
-            var hours = (long)recipe.Hours * batches;
-            if (FindTool(life, tool, hours) is null && (AvailableUnits(account, tool) == 0 ||
-                life.Batches[tool].First!.Value.DurabilityHours < hours)) return "tool_required";
-        }
+        if (recipe.Tool is { } tool && !HasRecipeTool(account, recipe, tool, batches)) return "tool_required";
         return null;
+    }
+
+    private static bool HasRecipeTool(Account account, LivingRecipe recipe, string tool, int batches)
+    {
+        if (recipe.ToolHours is { } wear) return HasToolHours(account, tool, (long)wear * batches);
+        var hours = (long)recipe.Hours * batches;
+        var life = account.Living!;
+        return FindTool(life, tool, hours) is not null || (AvailableUnits(account, tool) > 0 &&
+            life.Batches[tool].First!.Value.DurabilityHours >= hours);
     }
 
     private void StartLivingJob(Account account, LivingRecipe recipe, int batches)
@@ -96,9 +98,11 @@ public sealed partial class TradingWorld
         var inputs = BatchInputs(recipe.Inputs.SelectMany(input => UseUnits(account, input.Item, input.Quantity * batches)));
         account.Cash -= fee;
         long? toolId = null;
-        if (recipe.Tool is { } tool)
+        if (recipe.Tool is { } tool && recipe.ToolHours is { } wear)
+            toolId = SpendToolHours(account, tool, (long)wear * batches);
+        else if (recipe.Tool is { } legacyTool)
         {
-            var asset = FindTool(life, tool, hours) ?? OpenAsset(account, tool);
+            var asset = FindTool(life, legacyTool, hours) ?? OpenAsset(account, legacyTool);
             toolId = asset.Id;
             Wear(life, asset, (int)hours);
         }
@@ -116,14 +120,52 @@ public sealed partial class TradingWorld
         if (job.HousingItem is { } housingItem && job.HousingRecipe is { } housingRecipe)
             RequireHousing().AddCompleted(account.PlayerId!.Value, housingItem, housingRecipe);
         else CreditBatch(account, job.Item, job.Quantity, "production", job.Inputs, job.DurabilityHours);
-        var skill = life.Skills.GetValueOrDefault(job.Item);
-        if (skill < int.MaxValue) life.Skills[job.Item] = skill + 1;
         StartNextWork(account);
     }
 
     private static LivingAsset? FindTool(LivingAccount life, string item, long hours) => life.Assets.Values
         .Where(asset => asset.Item == item && asset.AskingPrice is null && asset.RemainingHours >= hours)
         .MinBy(asset => (asset.RemainingHours, asset.Id));
+
+    private static bool HasToolHours(Account account, string tool, long required)
+    {
+        var life = account.Living!;
+        required -= life.Assets.Values.Where(asset => asset.Item == tool && asset.AskingPrice is null)
+            .Sum(asset => (long)asset.RemainingHours);
+        if (required <= 0) return true;
+        var available = AvailableUnits(account, tool);
+        if (available == 0) return false;
+        foreach (var batch in life.Batches[tool])
+        {
+            var quantity = Math.Min(batch.Quantity, available);
+            required -= (long)quantity * batch.DurabilityHours;
+            if (required <= 0) return true;
+            available -= quantity;
+            if (available == 0) break;
+        }
+        return false;
+    }
+
+    private long? SpendToolHours(Account account, string tool, long required)
+    {
+        var life = account.Living!;
+        var used = life.Assets.Values.Where(asset => asset.Item == tool && asset.AskingPrice is null)
+            .OrderBy(asset => asset.RemainingHours).ThenBy(asset => asset.Id).ToArray();
+        foreach (var asset in used)
+        {
+            if (Wear(life, asset, (int)Math.Min(required, asset.RemainingHours))) return asset.Id;
+            required -= asset.RemainingHours;
+            if (required == 0) return null;
+        }
+        // All but the last tool are exhausted at startup; only a surviving tool needs an in-job lock.
+        while (required > 0)
+        {
+            var asset = OpenAsset(account, tool);
+            if (Wear(life, asset, (int)Math.Min(required, asset.RemainingHours))) return asset.Id;
+            required -= asset.RemainingHours;
+        }
+        return null;
+    }
 
     private LivingAsset OpenAsset(Account account, string item)
     {
@@ -132,36 +174,6 @@ public sealed partial class TradingWorld
                     Source: BatchInput(batch));
         account.Living!.Assets.Add(asset.Id, asset);
         return asset;
-    }
-
-    private void EquipClothing(Account account, string? item, string? reference)
-    {
-        var life = account.Living!;
-        LivingAsset asset;
-        if (reference is not null)
-        {
-            if (!life.Assets.TryGetValue(ReadAssetId(reference), out var selected) || selected.AskingPrice is not null ||
-                _livingItems[selected.Item].Kind != LivingItemKind.Clothing || (item is not null && selected.Item != item))
-                throw LivingError("asset_unavailable", "Choose an owned, unlisted clothing asset.");
-            asset = selected;
-        }
-        else
-        {
-            if (item is null || !_livingItems.TryGetValue(item, out var clothing) || clothing.Kind != LivingItemKind.Clothing)
-                throw LivingError("invalid_input", "Choose a clothing item.");
-            if (life.EquippedClothingId is { } equipped && life.Assets[equipped].Item == item) return;
-            asset = life.Assets.Values.FirstOrDefault(candidate => candidate.Item == item && candidate.AskingPrice is null)
-                ?? (AvailableUnits(account, item) > 0 ? OpenAsset(account, item)
-                    : throw LivingError("insufficient_inventory", "No available clothing of this kind."));
-        }
-        SetClothing(account, asset);
-    }
-
-    private void SetClothing(Account account, LivingAsset? asset)
-    {
-        var life = account.Living!;
-        life.EquippedClothingId = asset?.Id;
-        life.Status = DeriveStatus(life.Status with { ClothingTier = asset is null ? 0 : _livingItems[asset.Item].Tier });
     }
 
     private static bool Wear(LivingAccount life, LivingAsset asset, int hours)
@@ -201,8 +213,7 @@ public sealed partial class TradingWorld
             life.Assets.Add(id, asset with { AskingPrice = null });
             return;
         }
-        if (!life.Assets.TryGetValue(id, out var owned) || life.EquippedClothingId == id || life.Job?.ToolId == id ||
-            life.LastLuxuryUse?.AssetId == id)
+        if (!life.Assets.TryGetValue(id, out var owned) || life.Job?.ToolId == id)
             throw LivingError("asset_unavailable", "Choose an owned asset that isn't equipped or in use.");
         if (action == "list-used" && limitPrice is null or <= 0)
             throw LivingError("invalid_input", "Supply a positive asking price.");

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { GameNavigation, dailyCandleChange, dailyCandleSelection, dailyChart, depthRows, errorMessage, estimateHolding, formatAverageCost, formatGameHour, formatMoney, formatSignedMoney, formatSignedPercent, formatTurnoverScale, intradayChart, parseLimitPrice, parseQuantity, percentScale, turnoverLabels } from "./assets/scripts/view.ts";
+import { GameNavigation, dailyCandleChange, dailyCandleSelection, dailyChart, depthRows, errorMessage, estimateHolding, formatAverageCost, formatGameHour, formatMoney, formatSignedMoney, formatSignedPercent, formatTurnoverScale, formatWorldClock, intradayChart, isThemeName, nextTheme, parseLimitPrice, parseQuantity, percentScale, themes, turnoverLabels } from "./assets/scripts/view.ts";
 
 test("home remains the default when an account is restored or created", () => {
   const nav = new GameNavigation();
@@ -153,19 +153,53 @@ test("coin input converts to exact fen and rejects overprecision and unsafe pric
   }
 });
 
-test("orders are a signed-in market child and return to market on back or sign-out", () => {
+test("orders open from home or market and return to their entry page on back or sign-out", () => {
   const nav = new GameNavigation();
-  assert.equal(nav.openOrders(true), false);
-  nav.openMarket();
   assert.equal(nav.openOrders(false), false);
   assert.equal(nav.openOrders(true), true);
   assert.equal(nav.page, "orders");
+  assert.equal(nav.backPage, "home");
+  nav.back();
+  assert.equal(nav.page, "home");
+  nav.openMarket();
+  assert.equal(nav.openOrders(true), true);
   assert.equal(nav.backPage, "market");
   nav.back();
   assert.equal(nav.page, "market");
   nav.openOrders(true);
   nav.syncAccount(false);
   assert.equal(nav.page, "market");
+  nav.goHome();
+  assert.equal(nav.page, "home");
+});
+
+test("world clock ticks one game minute per real second between snapshots", () => {
+  assert.equal(formatWorldClock(31, 100000, 100000), "第 2 天 07:00");
+  assert.equal(formatWorldClock(31, 100000, 159000), "第 2 天 07:59");
+  assert.equal(formatWorldClock(31, 100000, 160000), "第 2 天 08:00");
+  assert.equal(formatWorldClock(47, 0, 61000), "第 3 天 00:01");
+  assert.equal(formatWorldClock(31, undefined, 5000), "第 2 天 07:00");
+  assert.equal(formatWorldClock(0, 5000, 1000), "第 1 天 00:00");
+});
+
+test("orange and tech themes define the same palette roles and cycle in the UI", () => {
+  assert.deepEqual(Object.keys(themes.orange).sort(), Object.keys(themes.tech).sort());
+  for (const [theme, palette] of Object.entries(themes)) {
+    for (const [role, value] of Object.entries(palette)) {
+      if (role === "name") {
+        assert.equal(typeof value, "string");
+        continue;
+      }
+      assert.match(value, /^#[0-9a-f]{6}$/, `${theme}.${role}`);
+    }
+  }
+  assert.notEqual(themes.orange.pageBg, themes.tech.pageBg);
+  assert.equal(nextTheme("orange"), "tech");
+  assert.equal(nextTheme("tech"), "orange");
+  assert.equal(isThemeName("orange"), true);
+  assert.equal(isThemeName("tech"), true);
+  assert.equal(isThemeName("blue"), false);
+  assert.equal(isThemeName(null), false);
 });
 
 test("daily candles preserve gaps, use wick extremes, and compare close with open", () => {
