@@ -17,6 +17,10 @@ MarketEra is a commodity trading game with a server-run market and a portrait Co
 
 New worlds use the [default production recipes](docs/living.md#游戏与管理); updates to those defaults do not overwrite existing worlds.
 
+Ordinary and fine clothing have a design durability of 240 game hours. The city issues ordinary clothing every 240 game hours (10 game days). The API applies this rule to existing city saves on restart, without changing existing clothing batches or clearing stock.
+
+The [administrator dashboard](src/MarketEra.Api/Admin/README.md) includes read-only tabs for current bot jobs and daily bot-hours by output, with idle time and utilization. History starts after upgrading and is retained across restarts.
+
 ## Repository layout
 
 ```text
@@ -42,7 +46,7 @@ The API requires database credentials by default outside Docker. Local file mode
 
 ## Quick start: Vue and .NET
 
-The Web UI uses TDesign across all screens, with desktop sidebar navigation, mobile bottom navigation, and a persistent light or dark theme choice.
+The Web UI uses TDesign across all screens, with desktop sidebar navigation and mobile bottom navigation. The header cycles through Classic Orange (default), Deep Blue, and Neon Tech and remembers your choice. Neon Tech adds a page sweep and animated press feedback that respect the system’s reduced-motion preference.
 
 After installing dependencies with `npm --prefix client/webui install`, start the Vue development server and .NET API together from the repository root:
 

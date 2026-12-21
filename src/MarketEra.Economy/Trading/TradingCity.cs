@@ -3,7 +3,8 @@ namespace MarketEra.Economy.Trading;
 public sealed partial class TradingWorld
 {
     private static readonly Guid CityBuyerId = new("00000000-0000-0000-0000-000000000001");
-    private static readonly (string Item, int Interval)[] CityNeeds = [("ration", 24), ("clothes", 100)];
+    private const int LegacyClothesInterval = 100;
+    private static readonly (string Item, int Interval)[] CityNeeds = [("ration", 24), ("clothes", 240)];
     private const int CityPopulation = 160;
     private const int CityReserveDays = 30;
     private const int CityEmergencyDays = 10;
@@ -18,8 +19,26 @@ public sealed partial class TradingWorld
         var buyer = new Account(0) { PlayerId = CityBuyerId };
         world.InitializeLiving(buyer);
         world._players.Add(CityBuyerId, buyer);
-        world._city = new(CityPopulation, 0, 0, 0, 0);
+        world._city = new(CityPopulation, 0, 0, 0, 0, ClothesCycleAnchorHour: 1);
         return world;
+    }
+
+    private void UpgradeCityClothingRules()
+    {
+        if (_city is not { ClothesCycleAnchorHour: null } city) return;
+
+        var anchor = Hour == 0 ? 1 : Hour - (Hour - 1) % LegacyClothesInterval;
+        _city = city with { ClothesCycleAnchorHour = anchor };
+        SetLivingRules(_livingRules with
+        {
+            Catalog = _livingRules.Catalog.Select(item => item.Id is "clothes" or "fine-clothes"
+                ? item with { DurabilityHours = LivingRules.DefaultClothingDurabilityHours } : item).ToArray()
+        }, allowLegacyBatchOutput: true);
+
+        var buyer = _players[CityBuyerId];
+        var market = GetMarket("clothes");
+        if (buyer.Orders.Values.SingleOrDefault(order => order.Market == market) is { } previousBid)
+            Cancel(previousBid);
     }
 
     private void AdvanceCity()
@@ -31,7 +50,8 @@ public sealed partial class TradingWorld
             var market = GetMarket(item);
             var order = buyer.Orders.Values.SingleOrDefault(order => order.Market == market);
             var food = item == "ration";
-            if ((Hour - 1) % interval == 0)
+            var anchor = food ? 1 : _city.ClothesCycleAnchorHour!.Value;
+            if ((Hour - anchor) % interval == 0)
             {
                 if (order is not null) Cancel(order);
                 order = null;

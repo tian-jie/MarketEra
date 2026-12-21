@@ -30,6 +30,13 @@ public sealed class TradingPersistence(IServiceScopeFactory scopes)
         await WriteWorldAsync(db, save, previous);
     }
 
+    internal async Task<BotWorkDay[]> ReadBotWorkHistoryAsync(int page)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<WorldDbContext>();
+        return await BotWorkDays.ReadPageAsync(db, page);
+    }
+
     private static async Task<TradingSave> ReadWorldAsync(WorldDbContext db, TradingWorldRow world)
     {
         var save = await TradingParticipantRows.ReadAsync(db, world);
@@ -47,13 +54,15 @@ public sealed class TradingPersistence(IServiceScopeFactory scopes)
         return save with { World = save.World with { Living = living } };
     }
 
-    private static Task WriteWorldAsync(WorldDbContext db, TradingSave next, TradingSave? previous)
+    private static async Task WriteWorldAsync(WorldDbContext db, TradingSave next, TradingSave? previous)
     {
         db.Sync([ToWorldRow(next.World)], previous is null ? [] : [ToWorldRow(previous.World)], row => row.Id);
         TradingMarketRows.Apply(db, next.World.Markets, previous?.World.Markets ?? []);
         TradingParticipantRows.Apply(db, next, previous);
         LivingRuleRows.Apply(db, next.World.Living?.Rules, previous?.World.Living?.Rules);
-        return db.SaveChangesAsync();
+        if (previous?.World.Living is { } living && previous.World.Hour == next.World.Hour - 1)
+            await BotWorkDays.RecordHourAsync(db, previous.World.Hour, living.Bots);
+        await db.SaveChangesAsync();
     }
 
     private static TradingWorldRow ToWorldRow(TradingSnapshot world) => new(TradingWorldRow.SingletonId,

@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using MarketEra.Api.Data;
 using MarketEra.Economy.Trading;
 using Microsoft.AspNetCore.Identity;
 
@@ -22,7 +23,8 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
         {
             Restore(saved);
             _saved = saved;
-            if (_world.ExpandCityBots()) await SaveAsync();
+            if (_world.ExpandCityBots() || saved.World.Living?.City is { ClothesCycleAnchorHour: null })
+                await SaveAsync();
         }
         else
         {
@@ -31,6 +33,17 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
     }
 
     public Task<LivingRules> GetLivingRulesAsync() => Read(() => _world.LivingRules);
+
+    internal Task<BotWorkNow> GetBotWorkNowAsync() => Read(() =>
+    {
+        var snapshot = _saved?.World ?? throw new InvalidOperationException("The trading world is not initialized.");
+        var living = snapshot.Living ?? throw new InvalidOperationException("The living economy is not initialized.");
+        return new BotWorkNow(snapshot.Hour, living.Rules, living.Bots.Select((bot, index) =>
+            new BotWorkStatus(index, bot.Job, bot.BotProductionTarget, bot.BotFunding)).ToArray());
+    });
+
+    internal Task<(LivingRules Rules, BotWorkDay[] Days)> GetBotWorkHistoryAsync(int page) => Locked(async () =>
+        (_world.LivingRules, await persistence.ReadBotWorkHistoryAsync(page)));
 
     public Task<LivingRules> UpdateLivingRulesAsync(LivingRules rules) => UpdateLivingRulesAsync(_ => rules);
 
@@ -205,3 +218,5 @@ public sealed record TradingAccount(Guid PlayerId, string Username, string Passw
 public sealed record TradingSave(TradingSnapshot World, TradingAccount[] Accounts);
 public sealed record TradingSession(string Username, string Token);
 public sealed record TradingMarket(long Hour, IReadOnlyList<TradingQuote> Quotes, long ServerTime, string Phase, long Revision);
+internal sealed record BotWorkNow(long Hour, LivingRules Rules, BotWorkStatus[] Bots);
+internal sealed record BotWorkStatus(int Index, LivingJob? Job, string? Target, bool Funding);

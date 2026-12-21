@@ -42,6 +42,7 @@ public sealed partial class TradingWorld
             live.Market.Book(live.Buy).Add(live);
             _lastOrderId = Math.Max(_lastOrderId, order.Id);
         }
+        UpgradeCityClothingRules();
         ExpireLuxuries();
     }
 

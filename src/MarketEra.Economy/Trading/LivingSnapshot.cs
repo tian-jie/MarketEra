@@ -30,6 +30,6 @@ public sealed record LivingAccountSnapshot(LivingBatch[] Batches, LivingJob? Job
 public sealed record BotQuoteStreak(string Item, int Hours);
 public sealed record LivingPlayerSnapshot(Guid PlayerId, LivingAccountSnapshot State);
 public sealed record CityConsumptionSnapshot(int Population, int RationsNeeded, int ClothesNeeded,
-    long RationsConsumed, long ClothesConsumed);
+    long RationsConsumed, long ClothesConsumed, long? ClothesCycleAnchorHour = null);
 public sealed record LivingSnapshot(LivingRules Rules, LivingPlayerSnapshot[] Players, LivingAccountSnapshot[] Bots,
     long LastBatchId, long LastAssetId, HousingSnapshot? Housing = null, CityConsumptionSnapshot? City = null);

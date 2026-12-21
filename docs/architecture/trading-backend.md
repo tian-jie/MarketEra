@@ -12,6 +12,7 @@
 |---|---|
 | 世界状态 | `trading_worlds`；新版经营配置、工单、批次和房产快照保存在同一行的 `LivingState`，与其余交易变化同事务提交 |
 | 账号、玩家、机器人 | `trading_accounts`、`trading_players`、`trading_bots` |
+| 机器人每日工时 | `trading_bot_work_days`（已记录游戏小时、空闲机器人工时、按商品汇总的机器人工时） |
 | 玩家和机器人持仓 | `trading_player_holdings`、`trading_bot_holdings` |
 | 成交和订单 | `trading_fills`、`trading_orders` |
 | 市场和价格历史 | `trading_markets`、`trading_price_history` |
