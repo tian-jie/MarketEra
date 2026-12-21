@@ -32,6 +32,8 @@ beforeEach(async () => {
 })
 afterEach(() => {
   signOut()
+  document.documentElement.removeAttribute('theme-mode')
+  delete document.documentElement.dataset.appTheme
   vi.unstubAllGlobals()
 })
 
@@ -63,20 +65,50 @@ describe('shell', () => {
     expect(wrapper.text()).not.toContain('1,234.50')
   })
 
-  it('switches TDesign’s theme mode and restores the persisted selection on remount', async () => {
+  it('cycles three themes and restores the neon theme on remount', async () => {
     const wrapper = mount(App, { global: globalOptions })
     await router.isReady()
-    const themeButton = wrapper.get('button[title="主题"]')
+    const root = document.documentElement
+    const themeButton = wrapper.get('button[aria-label="主题：橘红经典，切换到深蓝科技"]')
+    expect(root.getAttribute('theme-mode')).toBe('light')
     await themeButton.trigger('click')
-    expect(document.documentElement.getAttribute('theme-mode')).toBe('dark')
-    expect(themeButton.attributes('aria-pressed')).toBe('true')
+    expect(root.getAttribute('theme-mode')).toBe('dark')
+    expect(root.dataset.appTheme).toBe('tech')
     expect(localStorage.getItem('marketera-webui-theme')).toBe('tech')
+    await wrapper.get('button[aria-label="主题：深蓝科技，切换到霓虹科技"]').trigger('click')
+    expect(root.getAttribute('theme-mode')).toBe('dark')
+    expect(root.dataset.appTheme).toBe('neon')
+    expect(localStorage.getItem('marketera-webui-theme')).toBe('neon')
     wrapper.unmount()
     const restored = mount(App, { global: globalOptions })
-    expect(document.documentElement.getAttribute('theme-mode')).toBe('dark')
-    await restored.get('button[title="主题"]').trigger('click')
-    expect(document.documentElement.getAttribute('theme-mode')).toBe('light')
+    expect(root.dataset.appTheme).toBe('neon')
+    await restored.get('button[aria-label="主题：霓虹科技，切换到橘红经典"]').trigger('click')
+    expect(root.getAttribute('theme-mode')).toBe('light')
+    expect(root.dataset.appTheme).toBe('warm')
     expect(localStorage.getItem('marketera-webui-theme')).toBe('warm')
+  })
+
+  it('preserves the saved blue theme without enabling the neon scan', () => {
+    localStorage.setItem('marketera-webui-theme', 'tech')
+    const wrapper = mount(App, { global: globalOptions })
+    expect(document.documentElement.getAttribute('theme-mode')).toBe('dark')
+    expect(wrapper.get('button[title="主题"]').text()).toBe('深蓝科技')
+    expect(wrapper.find('.route-scan').exists()).toBe(false)
+  })
+
+  it('restarts the decorative neon scan on navigation without remounting a reused page', async () => {
+    localStorage.setItem('marketera-webui-theme', 'neon')
+    await router.push('/production')
+    const wrapper = mount(App, { global: globalOptions })
+    const productionPage = wrapper.get('main > .page').element
+    const scan = wrapper.get('.route-scan[aria-hidden="true"]').element
+    await router.push('/production?mode=life')
+    expect(wrapper.get('main > .page').element).toBe(productionPage)
+    expect(wrapper.text()).toContain('城市居民采购口粮和衣服')
+    expect(wrapper.get('.route-scan').element).not.toBe(scan)
+    await wrapper.get('button[title="主题"]').trigger('click')
+    expect(wrapper.find('.route-scan').exists()).toBe(false)
+    expect(wrapper.get('main > .page').element).toBe(productionPage)
   })
 
   it('marks the correct navigation entry on nested routes and separates mobile production from life', async () => {

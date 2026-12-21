@@ -63,3 +63,28 @@ describe('shared web typography', () => {
     expect(['.market-page h1', '.modal-start', '.trade-axis'].map(size)).toEqual([40, 17.5, 15])
   })
 })
+
+describe('neon motion', () => {
+  it('keeps the overlay hidden by default and enables non-blocking motion only with motion allowed', () => {
+    const style = document.createElement('style')
+    style.textContent = appCss
+    document.head.append(style)
+
+    try {
+      const rules = Array.from(style.sheet!.cssRules)
+      const styleRules = (items: CSSRule[]) => items.filter((rule): rule is CSSStyleRule => rule.type === CSSRule.STYLE_RULE)
+      const scanRule = (rule: CSSStyleRule) => rule.selectorText.endsWith('.route-scan')
+      const base = styleRules(rules)
+      expect(base.find(scanRule)?.style.getPropertyValue('display')).toBe('none')
+      expect(base.some((rule) => rule.style.getPropertyValue('scale'))).toBe(false)
+      const motion = rules.find((rule): rule is CSSMediaRule =>
+        rule.type === CSSRule.MEDIA_RULE && (rule as CSSMediaRule).conditionText === '(prefers-reduced-motion: no-preference)')
+      const motionRules = styleRules(Array.from(motion?.cssRules ?? []))
+      expect(motionRules.find(scanRule)?.style.getPropertyValue('pointer-events')).toBe('none')
+      expect(motionRules.some((rule) => rule.style.getPropertyValue('animation').includes('neon-route-sweep'))).toBe(true)
+      expect(motionRules.some((rule) => rule.style.getPropertyValue('scale') === '0.96')).toBe(true)
+    } finally {
+      style.remove()
+    }
+  })
+})

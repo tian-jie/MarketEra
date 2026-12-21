@@ -33,6 +33,28 @@
   --td-bg-color-secondarycontainer: #202c3e;
 }
 
+:root[theme-mode='dark'][data-app-theme='neon'] {
+  --td-bg-color-page: #07111f;
+  --td-bg-color-container: #0e1e30;
+  --td-bg-color-container-hover: #162e44;
+  --td-bg-color-secondarycontainer: #15283e;
+  --td-bg-color-component: #1a3048;
+  --td-border-level-1-color: #24455f;
+  --td-border-level-2-color: #416780;
+  --td-brand-color: #086b78;
+  --td-brand-color-hover: #08616e;
+  --td-brand-color-active: #075360;
+  --td-brand-color-focus: #236078;
+  --td-brand-color-disabled: #293f52;
+  --td-brand-color-light: #123345;
+  --td-brand-color-light-hover: #194658;
+  --td-text-color-brand: #74eafa;
+  --td-text-color-link: var(--td-text-color-brand);
+  --app-neon-accent: var(--td-text-color-brand);
+  --app-neon-grid: color-mix(in srgb, var(--app-neon-accent) 9%, transparent);
+  --app-neon-glow: color-mix(in srgb, var(--app-neon-accent) 24%, transparent);
+}
+
 @media (max-width: 680px) {
   :root {
     --app-page-title: 1.5rem;
