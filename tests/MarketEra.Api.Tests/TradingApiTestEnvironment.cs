@@ -57,7 +57,7 @@ internal sealed class TradingApiTestEnvironment : IAsyncDisposable
         await _postgres.ExecuteAsync("""
             TRUNCATE TABLE ONLY trading_worlds, ONLY trading_markets, ONLY trading_price_history,
                 ONLY trading_intraday_points, ONLY trading_daily_candles, ONLY trading_players,
-                ONLY trading_accounts, ONLY trading_bots, ONLY trading_player_holdings,
+                ONLY trading_accounts, ONLY trading_bots, ONLY trading_bot_work_days, ONLY trading_player_holdings,
                 ONLY trading_bot_holdings, ONLY trading_fills, ONLY trading_orders,
                 ONLY living_settings, ONLY living_catalog, ONLY living_recipes, ONLY living_recipe_inputs,
                 ONLY living_housing_settings, ONLY living_housing_plans

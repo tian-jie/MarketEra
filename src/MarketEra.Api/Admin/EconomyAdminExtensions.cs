@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using MarketEra.Api.Data;
 using MarketEra.Api.Services;
 using MarketEra.Economy.Trading;
 using Microsoft.AspNetCore.Antiforgery;
@@ -88,6 +89,8 @@ public static class EconomyAdminExtensions
         admin.MapPost("/login", LoginAsync).AllowAnonymous();
         admin.MapGet("/style.css", () => Results.Content(EconomyAdminPages.Style, "text/css; charset=utf-8")).AllowAnonymous();
         admin.MapGet("", ShowEconomyAsync);
+        admin.MapGet("/bots", ShowBotsAsync);
+        admin.MapGet("/bots/history", ShowBotHistoryAsync);
         admin.MapPost("/economy", SaveEconomyAsync);
         admin.MapPost("/logout", LogoutAsync);
         app.MapFallback("/admin/{**path}", static context =>
@@ -96,6 +99,18 @@ public static class EconomyAdminExtensions
             return Task.CompletedTask;
         }).AllowAnonymous();
         return app;
+    }
+
+    private static async Task<IResult> ShowBotsAsync(HttpContext context, IAntiforgery antiforgery, TradingHost host) =>
+        EconomyAdminPages.Bots(antiforgery.GetAndStoreTokens(context), await host.GetBotWorkNowAsync());
+
+    private static async Task<IResult> ShowBotHistoryAsync(HttpContext context, IAntiforgery antiforgery, TradingHost host,
+        int page = 1)
+    {
+        if (page < 1 || page > int.MaxValue / BotWorkDays.PageSize)
+            return Results.BadRequest("Invalid bot history page.");
+        var (rules, days) = await host.GetBotWorkHistoryAsync(page);
+        return EconomyAdminPages.BotHistory(antiforgery.GetAndStoreTokens(context), rules, days, page);
     }
 
     private static async Task<IResult> LoginAsync(HttpContext context, IAntiforgery antiforgery)

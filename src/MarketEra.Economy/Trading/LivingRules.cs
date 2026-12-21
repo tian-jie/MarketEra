@@ -12,6 +12,7 @@ public sealed record LivingRecipe(string Item, int Quantity, int Hours, long Fee
 public sealed record LivingRules(LivingItem[] Catalog, LivingRecipe[] Recipes, HousingConfig? Housing = null)
 {
     public const int DefaultLuxuryDurabilityHours = 3_250 * 24;
+    internal const int DefaultClothingDurabilityHours = 240;
 
     public static LivingRules Default => new(
         [new("grain", "粮食", LivingItemKind.Raw, 100), new("wood", "木料", LivingItemKind.Raw, 125),
@@ -20,8 +21,8 @@ public sealed record LivingRules(LivingItem[] Catalog, LivingRecipe[] Recipes, H
          new("fine-ration", "高级口粮", LivingItemKind.Food, 33_050, Tier: 2),
          new("farm-tool", "农具", LivingItemKind.Tool, 5_400, 100),
          new("work-tool", "工具", LivingItemKind.Tool, 5_400, 100),
-         new("clothes", "普通衣服", LivingItemKind.Clothing, 30_808, 100, 1),
-         new("fine-clothes", "华丽衣服", LivingItemKind.Clothing, 116_116, 100, 2),
+         new("clothes", "普通衣服", LivingItemKind.Clothing, 30_808, DefaultClothingDurabilityHours, 1),
+         new("fine-clothes", "华丽衣服", LivingItemKind.Clothing, 116_116, DefaultClothingDurabilityHours, 2),
          new("jewelry", "首饰", LivingItemKind.Luxury, 148_100, DefaultLuxuryDurabilityHours),
          new("decoration", "装饰品", LivingItemKind.Luxury, 174_516, DefaultLuxuryDurabilityHours),
          new("fine-furnishing", "精致家具", LivingItemKind.Luxury, 401_048, DefaultLuxuryDurabilityHours)],

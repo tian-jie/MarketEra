@@ -28,6 +28,15 @@ internal static class WorldDatabase
                 await db.Database.ExecuteSqlRawAsync("""ALTER TABLE living_recipes ADD COLUMN IF NOT EXISTS "ToolHours" integer""");
             if (!await ColumnExistsAsync(db, "trading_daily_candles", "Volume"))
                 await db.Database.ExecuteSqlRawAsync("""ALTER TABLE trading_daily_candles ADD COLUMN IF NOT EXISTS "Volume" bigint""");
+            if (!await TableExistsAsync(db, "trading_bot_work_days"))
+                await db.Database.ExecuteSqlRawAsync("""
+                    CREATE TABLE IF NOT EXISTS trading_bot_work_days (
+                        "Day" bigint CONSTRAINT "PK_trading_bot_work_days" PRIMARY KEY,
+                        "HoursObserved" integer NOT NULL,
+                        "IdleHours" integer NOT NULL,
+                        "WorkHours" text NOT NULL
+                    )
+                    """);
             return;
         }
         if (!await db.Database.CanConnectAsync())

@@ -20,6 +20,7 @@ public sealed class WorldDbContext(DbContextOptions<WorldDbContext> options) : D
         TradingMarketRows.Configure(modelBuilder);
         TradingParticipantRows.Configure(modelBuilder);
         LivingRuleRows.Configure(modelBuilder);
+        BotWorkDays.Configure(modelBuilder);
     }
 
     // The host supplies exactly the last committed state. Attach only changed rows, not the entire world.

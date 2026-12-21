@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Antiforgery;
 
 namespace MarketEra.Api.Admin;
 
-internal static class EconomyAdminPages
+internal static partial class EconomyAdminPages
 {
     internal const string Style = """
         :root{color-scheme:light;--blue:#1d4ed8;--deep:#112a58;--muted:#485c7a;--line:#dbe5f3;--paper:#fff}
@@ -21,6 +21,17 @@ internal static class EconomyAdminPages
         button,.button{display:inline-flex;align-items:center;justify-content:center;background:var(--blue);color:white;border:1px solid transparent;border-radius:.55rem;padding:.55rem .9rem;font:inherit;font-weight:700;cursor:pointer}button:hover,.button:hover{background:#1e40af;text-decoration:none}.secondary{background:white;border-color:var(--line);color:var(--deep)}.secondary:hover{background:#eaf1ff}.hero button{background:transparent;border-color:#a7c3ff}.hero button:hover{background:#ffffff20}.actions{justify-content:flex-start}
         .notice{padding:.75rem 1rem;border-radius:.55rem;margin:0 0 .9rem;background:#e7f6ef;color:#155338}.error{background:#fff0ed;color:#962b23}
         .input-group{padding:1rem 0;border-top:1px solid var(--line)}.input-group h3{margin:.25rem 0}.input-group .scroll{margin-top:.65rem}.danger{background:#a52a2a}.danger:hover{background:#7f1d1d}
+        .bot-chart{margin:0 0 1rem}.bot-chart-plot{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:.6rem;padding:.65rem .5rem 0;color:var(--muted);font-size:.875rem}
+        .bot-chart svg{grid-area:1/2;display:block;width:100%;height:clamp(10rem,24vw,15rem)}.bot-chart-grid{stroke:var(--line)}
+        .bot-chart-y{display:flex;flex-direction:column;justify-content:space-between;margin:-.775em 0;text-align:right}.bot-chart-x{grid-column:2;display:flex;text-align:center}.bot-chart-x span{flex:1;min-width:0;white-space:nowrap}.bot-chart-axis-title{grid-column:2;text-align:right}
+        @media(max-width:40rem){.bot-chart-plot{font-size:.75rem}.bot-chart-sparse{visibility:hidden}}
+        .bot-chart-legend{display:flex;flex-wrap:wrap;gap:.45rem 1rem;list-style:none;padding:0;margin:.5rem 0}.bot-chart-legend li,.bot-chart-tooltip dt{display:flex;align-items:center;gap:.35rem}.bot-chart-legend span,.bot-chart-tooltip dt span{width:.8rem;height:.8rem;border-radius:.2rem;background:var(--series)}
+        .bot-chart rect[class]{fill:var(--series)}.bot-chart-grain{--series:#008378}.bot-chart-ration{--series:#245ccc}.bot-chart-clothes{--series:#9c419a}.bot-chart-other{--series:#b15c12}.bot-chart-idle{--series:#a4b2c5}
+        .bot-chart-interactions{grid-area:1/2;z-index:1;position:relative;display:flex;min-width:0}.bot-chart-point{flex:1;min-width:0}
+        .bot-chart-hit,.bot-chart-hit:hover{display:block;width:100%;height:100%;padding:0;border:0;border-radius:0;background:transparent;cursor:crosshair}.bot-chart-hit:hover,.bot-chart-hit:focus-visible{background:#1d4ed814}.bot-chart-hit:focus-visible{outline-offset:-2px}
+        .bot-chart-tooltip{position:absolute;z-index:2;top:.35rem;right:.35rem;max-width:calc(100% - .7rem);visibility:hidden;pointer-events:none;background:var(--paper);color:var(--deep);border:1px solid var(--line);border-radius:.5rem;box-shadow:0 .4rem 1rem #112a582b;padding:.45rem .65rem}
+        .bot-chart-point-end .bot-chart-tooltip{left:.35rem;right:auto}.bot-chart-point:hover .bot-chart-tooltip,.bot-chart-point:focus-within .bot-chart-tooltip{visibility:visible}.bot-chart-interactions:hover .bot-chart-point:not(:hover) .bot-chart-tooltip{visibility:hidden}
+        .bot-chart-tooltip>small{display:block;color:var(--muted)}.bot-chart-tooltip dl{display:grid;grid-template-columns:1fr auto;column-gap:.7rem;margin:.3rem 0 0}.bot-chart-tooltip dd{margin:0;text-align:right}.bot-chart-tooltip dd small{color:var(--muted)}
         """;
 
     internal static IResult Login(AntiforgeryTokenSet tokens, bool invalid = false) => Page("管理员登录", $"""
@@ -169,11 +180,16 @@ internal static class EconomyAdminPages
         return $"<label>{Encode(field.Label)}{content}</label>";
     }
 
-    private static string Navigation(string table, LivingRules rules) => "<nav aria-label=\"配置分类\"><ul class=\"tabs\">" +
+    private static string Navigation(string table, LivingRules rules) => "<nav aria-label=\"管理分类\"><ul class=\"tabs\">" +
         string.Concat(EconomyAdminTables.Sections.Where(s => s.Id != "housing" || rules.Housing is not null)
-            .Select(s => $"<li><a href=\"{Encode(Url(s.Id))}\"{(s.Id == table ? " aria-current=\"page\"" : "")}>{Encode(s.Title)}</a></li>")) + "</ul></nav>";
+            .Select(s => NavigationTab(Url(s.Id), s.Title, s.Id == table))) +
+        NavigationTab("/admin/bots", "机器人现况", table == "bots") +
+        NavigationTab("/admin/bots/history", "机器人历史", table == "bot-history") + "</ul></nav>";
 
-    private static IResult AdminPage(AntiforgeryTokenSet tokens, string body, int status) => Page("经济配置管理", body, status, $"""
+    private static string NavigationTab(string url, string title, bool active) =>
+        $"<li><a href=\"{Encode(url)}\"{(active ? " aria-current=\"page\"" : "")}>{Encode(title)}</a></li>";
+
+    private static IResult AdminPage(AntiforgeryTokenSet tokens, string body, int status, string title = "经济配置管理") => Page(title, body, status, $"""
         <form method="post" action="/admin/logout">{Token(tokens)}<button type="submit">退出登录</button></form>
         """);
 
