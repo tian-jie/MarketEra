@@ -8,9 +8,15 @@ const route = useRoute()
 const username = ref('')
 const password = ref('')
 const registering = ref(false)
-const theme = ref<'warm' | 'tech'>(
-  localStorage.getItem('marketera-webui-theme') === 'tech' ? 'tech' : 'warm',
-)
+const themeKey = 'marketera-webui-theme'
+const themes = {
+  warm: { label: '橘红经典', mode: 'light', next: 'tech' },
+  tech: { label: '深蓝科技', mode: 'dark', next: 'neon' },
+  neon: { label: '霓虹科技', mode: 'dark', next: 'warm' },
+} as const
+const savedTheme = localStorage.getItem(themeKey)
+const theme = ref<keyof typeof themes>(savedTheme === 'tech' || savedTheme === 'neon' ? savedTheme : 'warm')
+const activeTheme = computed(() => themes[theme.value])
 
 const navItems = [
   { name: 'home', label: '世界首页' },
@@ -44,14 +50,15 @@ async function submitAccount(): Promise<void> {
 }
 
 function applyTheme(): void {
-  document.documentElement.setAttribute('theme-mode', theme.value === 'tech' ? 'dark' : 'light')
-  localStorage.setItem('marketera-webui-theme', theme.value)
+  document.documentElement.setAttribute('theme-mode', activeTheme.value.mode)
+  document.documentElement.dataset.appTheme = theme.value
+  localStorage.setItem(themeKey, theme.value)
 }
 
-function toggleTheme(): void {
-  theme.value = theme.value === 'warm' ? 'tech' : 'warm'
+function cycleTheme(): void {
+  theme.value = activeTheme.value.next
   applyTheme()
-  MessagePlugin.success(theme.value === 'tech' ? '已切换到深蓝科技主题' : '已切换到橘红经典主题')
+  MessagePlugin.success(`已切换到${activeTheme.value.label}主题`)
 }
 
 function notify(message: string): void {
@@ -112,7 +119,10 @@ onBeforeUnmount(() => {
         </t-breadcrumb>
         <div class="top-actions">
           <t-tag variant="light">{{ marketPhase }}</t-tag>
-          <t-button title="主题" variant="text" :aria-pressed="theme === 'tech'" @click="toggleTheme">主题</t-button>
+          <t-button title="主题" variant="outline"
+            :aria-label="`主题：${activeTheme.label}，切换到${themes[activeTheme.next].label}`" @click="cycleTheme">
+            {{ activeTheme.label }}
+          </t-button>
           <t-button variant="text" @click="notify('暂时没有新通知')">通知</t-button>
           <t-button variant="text" @click="notify('帮助中心原型暂未开放')">帮助</t-button>
         </div>
@@ -137,7 +147,10 @@ onBeforeUnmount(() => {
         </form>
       </section>
 
-      <main class="page-content"><RouterView /></main>
+      <main class="page-content">
+        <RouterView />
+        <span v-if="theme === 'neon'" :key="route.fullPath" class="route-scan" aria-hidden="true"></span>
+      </main>
     </div>
 
     <nav class="mobile-nav" aria-label="移动端导航">

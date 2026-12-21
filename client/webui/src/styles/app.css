@@ -205,6 +205,63 @@ a:focus-visible, .field-input:focus-visible { outline: 2px solid var(--td-brand-
 .legend-sell { color: var(--app-fall); }
 .legend-auction { color: var(--td-text-color-secondary); }
 
+[data-app-theme='neon'] .main-area {
+  background-image:
+    radial-gradient(ellipse at 82% 0%, var(--app-neon-glow), transparent 42%),
+    linear-gradient(var(--app-neon-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--app-neon-grid) 1px, transparent 1px);
+  background-size: 100% 32rem, var(--td-comp-size-xxl) var(--td-comp-size-xxl), var(--td-comp-size-xxl) var(--td-comp-size-xxl);
+  background-repeat: no-repeat, repeat, repeat;
+}
+
+[data-app-theme='neon'] :is(.topbar, .sidebar, .mobile-nav) {
+  box-shadow: inset 0 0 var(--td-size-6) var(--app-neon-grid);
+}
+
+[data-app-theme='neon'] :is(.nav-item, .mobile-nav a).active {
+  box-shadow: inset 0 0 0 1px var(--app-neon-glow);
+}
+
+[data-app-theme='neon'] .hero-card {
+  background-image: linear-gradient(115deg, var(--td-brand-color-light), var(--td-bg-color-container));
+  box-shadow: 0 0 var(--td-size-6) var(--app-neon-grid);
+}
+
+[data-app-theme='neon'] .page-content { position: relative; }
+[data-app-theme='neon'] .route-scan { display: none; }
+[data-app-theme='neon'] :is(a, .field-input, .t-button):focus-visible {
+  outline: 2px solid var(--app-neon-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-app-theme='neon'] .route-scan {
+    display: block; position: absolute; z-index: 3; pointer-events: none; overflow: hidden;
+    inset: 0 var(--app-gutter) auto; block-size: min(60%, 24rem);
+    mask-image: linear-gradient(black, transparent);
+  }
+
+  [data-app-theme='neon'] .route-scan::before {
+    content: ''; position: absolute; inset: 0;
+    background: linear-gradient(100deg, transparent 35%, var(--app-neon-glow) 49%, transparent 58%);
+    animation: neon-route-sweep 420ms ease-out both;
+  }
+
+  [data-app-theme='neon'] :is(.t-button, .nav-item, .mobile-nav a, .t-radio-button) {
+    transition: scale 160ms ease-out, box-shadow 160ms ease-out, background-color 160ms ease-out;
+  }
+
+  [data-app-theme='neon'] :is(.t-button, .nav-item, .mobile-nav a, .t-radio-button):active:not(:disabled, [aria-disabled='true'], .t-is-disabled, .t-is-loading) {
+    scale: 0.96;
+    box-shadow: 0 0 var(--td-size-4) var(--app-neon-glow);
+  }
+}
+
+@keyframes neon-route-sweep {
+  from { transform: translateX(-65%); }
+  to { transform: translateX(65%); opacity: 0; }
+}
+
 @media (max-width: 1080px) {
   .production-layout, .trade-detail-grid { grid-template-columns: minmax(0, 1fr); }
 }
