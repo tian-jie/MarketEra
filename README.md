@@ -70,6 +70,42 @@ This starts a same-origin development proxy at `http://127.0.0.1:5173`; only `/a
 
 ## Docker
 
+### Local build and run
+
+From the repository root, publish both backends and the active frontends first:
+
+```sh
+npm run publish:backends
+```
+
+This creates `artifacts/game-api/` and `artifacts/admin-api/`. Use `sh scripts/publish-backend.sh --api-only` for APIs only, `--cocos` for the Cocos export, or `--webui` explicitly for the Vue game and Vue admin frontends.
+
+Build the two images:
+
+```sh
+npm run docker:game
+npm run docker:admin
+```
+
+`npm run docker:game` requires a complete Cocos Web export at `web-build/index.html` and builds `marketera-api:local`. `npm run docker:admin` builds `marketera-admin:local` and includes `client/adminui/dist/`. You can also build them directly:
+
+```sh
+docker build -t marketera-api:local .
+docker build -f Dockerfile.admin -t marketera-admin:local .
+```
+
+Before Compose deployment, set the required values in the repository-root `.env` or export them in the shell. `MARKETERA_GAME_POSTGRES` must be the game container's PostgreSQL connection string. Generate the admin password hash with the [admin setup](src/MarketEra.Admin.Api/Admin/README.md), then set `Admin__Username`, `Admin__PasswordHash`, and `Admin__TrustedProxy`.
+
+Start, inspect, and stop the two-container deployment:
+
+```sh
+npm run deploy:compose
+docker compose -f deploy/compose.yaml ps
+npm run deploy:compose:stop
+```
+
+Compose publishes only loopback game API port `5000` and admin port `5444`; the game internal port `5101` remains container-only. It does not provide public HTTPS or certificates. In a same-host production deployment, run nginx with `deploy/nginx.marketera.conf`, replace the certificate paths/domain, and keep the game and admin containers bound to loopback. The nginx entrypoint routes `/admin` to `127.0.0.1:5444`, `/api/` and WebSocket traffic to `127.0.0.1:5000`, and never proxies `/internal/admin/` or port `5101`.
+
 The existing container continues to publish the Cocos Creator Web build together with the game API; this release path is unchanged and retains its `http://+:8080` listener. `Dockerfile.admin` publishes the independent admin process. `scripts/publish-backend.sh` defaults to building the active Vue game and the independent `client/adminui` TDesign admin UI into separate `wwwroot` trees. Use `--cocos` to keep the existing Cocos game export while still publishing admin Vue, or `--api-only` to omit both frontends and retain the C# admin fallback. The same-host HTTPS nginx split is provided at `deploy/nginx.marketera.conf`; it proxies `/admin` to the admin process, game HTTP/WebSocket to the game process, and never exposes the game internal listener. The repository currently contains Cocos TypeScript sources but no complete Creator project or generated Web output. Add `client/creator-project/` or set `COCOS_PROJECT_PATH`, `COCOS_CREATOR_BIN`, and optionally `COCOS_BUILD_CONFIG` as Actions variables before browser deployment.
 
 ### Automatic release

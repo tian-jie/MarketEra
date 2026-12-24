@@ -70,6 +70,42 @@ Admin__Username=local-operator node scripts/dev-admin.mjs
 
 ## Docker
 
+### 本机构建与运行
+
+在仓库根目录先发布后端和前端产物：
+
+```sh
+npm run publish:backends
+```
+
+这会生成 `artifacts/game-api/` 和 `artifacts/admin-api/`。需要只发布 API 时使用 `sh scripts/publish-backend.sh --api-only`；使用既有 Cocos 导出时使用 `--cocos`；默认与显式的 `--webui` 会发布 Vue 游戏和 Vue 管理站。
+
+构建两个镜像：
+
+```sh
+npm run docker:game
+npm run docker:admin
+```
+
+`npm run docker:game` 要求仓库根目录存在完整 Cocos Web 导出 `web-build/index.html`，并生成 `marketera-api:local`。`npm run docker:admin` 构建 `marketera-admin:local`，内部包含 `client/adminui/dist/`。也可直接执行：
+
+```sh
+docker build -t marketera-api:local .
+docker build -f Dockerfile.admin -t marketera-admin:local .
+```
+
+Compose 部署前，先在仓库根目录 `.env` 或当前 shell 设置必需变量。`MARKETERA_GAME_POSTGRES` 必须是游戏容器可访问的 PostgreSQL 完整连接串；管理密码使用[后台启动说明](src/MarketEra.Admin.Api/Admin/README.md)生成哈希后，设置 `Admin__Username`、`Admin__PasswordHash` 和 `Admin__TrustedProxy`。
+
+启动、检查和停止双容器部署：
+
+```sh
+npm run deploy:compose
+docker compose -f deploy/compose.yaml ps
+npm run deploy:compose:stop
+```
+
+Compose 只把游戏端口 `5000` 和管理端口 `5444` 映射到宿主机回环地址；游戏内部端口 `5101` 只保留在容器网络内。Compose 不提供公网 HTTPS 或证书。生产同机部署可使用 `deploy/nginx.marketera.conf`，替换证书路径和域名，并把游戏、管理容器继续绑定回环地址。nginx 将 `/admin` 转给 `127.0.0.1:5444`，将 `/api/` 和 WebSocket 转给 `127.0.0.1:5000`，不会代理 `/internal/admin/` 或 `5101`。
+
 原容器继续同时发布 Cocos Creator Web 前端与游戏 API，现有 release 路径及 `http://+:8080` 绑定不变。`Dockerfile.admin` 单独发布管理进程。`scripts/publish-backend.sh` 默认构建活跃 Vue 游戏并复制到游戏发布目录的 `wwwroot`；`--cocos` 使用既有 `web-build`，`--api-only` 不带静态前端。它会把独立 `client/adminui` TDesign 管理站发布到管理 API；`--api-only` 没有静态资产时才回退到原 C# 管理页。`deploy/nginx.marketera.conf` 提供同机 HTTPS `/admin` 分流，并转发游戏 HTTP/WebSocket；游戏内部 listener 不对公网开放。当前仓库只有 Cocos TypeScript 源码，没有完整的 Creator 工程或已生成的 Web 构建产物。请在 `client/creator-project/` 放入完整工程，或在 Actions Variables 中设置 `COCOS_PROJECT_PATH`、`COCOS_CREATOR_BIN` 和可选的 `COCOS_BUILD_CONFIG`。
 
 ### 自动发布
