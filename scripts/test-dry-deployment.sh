@@ -4,6 +4,11 @@ set -eu
 cd "$(dirname "$0")/.."
 node --check scripts/dev-admin.mjs
 node scripts/dev-admin.mjs --dry-run >/dev/null
+grep -Fq '"dev:admin"' package.json
+grep -Fq '"publish:backends"' package.json
+grep -Fq '"docker:game"' package.json
+grep -Fq '"docker:admin"' package.json
+grep -Fq '"deploy:compose"' package.json
 sh scripts/publish-backend.sh --api-only
 test ! -e artifacts/game-api/wwwroot/index.html
 test ! -e artifacts/admin-api/wwwroot/index.html

@@ -120,6 +120,12 @@
 
 双进程生产发布保留上述单游戏/Cocos 镜像能力，另用 `Dockerfile.admin` 和 `scripts/publish-backend.sh` 发布独立管理进程。`publish-backend.sh` 默认构建活跃 Vue 游戏并复制到游戏发布目录 `wwwroot`；`--cocos` 复用 `web-build`，`--api-only` 不带静态文件。使用 [nginx 配置](../deploy/nginx.marketera.conf)在唯一公网 listener 按 `/admin` 分流；`/api/` 去前缀转发游戏 HTTP/WS，普通 `/` 访问游戏 API 托管的 SPA。[双容器配置](../deploy/compose.yaml)使用私有网络地址 `http://game-api:5101`，不映射或代理内部端口。默认发布会把 `client/adminui` Vue 管理端与独立管理 API 一同托管；仅 `--api-only` 回退到既有 C# 页面。管理已知深链接返回 SPA 入口，未知路由、缺失资产和 API 返回 404；API 未认证返回 401，CSP 不允许 inline script。游戏仍接受 Docker 默认的 `http://+:8080` 绑定并额外监听独立内部端口。
 
+运行入口按用途分为三组：
+
+1. 本地开发：`npm run dev:all` 同时启动活跃 Vue 游戏和游戏 API；`npm run dev:admin` 同时启动游戏、管理、管理 UI 和同源代理，访问 `/admin`。
+2. 发布产物：`npm run publish:backends` 或 `sh scripts/publish-backend.sh [--webui|--cocos|--api-only]` 生成 `artifacts/game-api/` 和 `artifacts/admin-api/`。
+3. Docker 部署：先准备 `.env`，再执行 `npm run docker:game`、`npm run docker:admin` 或直接运行对应的 `docker build`；最后执行 `npm run deploy:compose`。Compose 不生成 TLS，公开部署需另配置可信 HTTPS/nginx。
+
 ## 运行与持久化
 
 后端使用 ASP.NET Core / .NET 10，客户端使用 Cocos Creator 3.x。Docker 内的浏览器产物强制使用同源游戏 API；本地 Creator 预览仍可在 `PlayScreen.Api Base Url` 指向 `http://127.0.0.1:5000`。部署数据库使用 `192.168.31.250:5432` 上的 PostgreSQL；凭据在仓库根目录 `.env` 配置。没有 Web 根目录时游戏 API 不注册静态文件中间件。独立管理进程不依赖 Cocos 产物；可用 `dotnet run --project src/MarketEra.Admin.Api -- --prompt-admin-password` 在交互终端隐藏输入密码，无人值守时配置 `Admin__PasswordHash`。后台的 HTTPS、凭据与双进程配置见[管理后台说明](../src/MarketEra.Admin.Api/Admin/README.md)。

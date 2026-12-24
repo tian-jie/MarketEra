@@ -3,6 +3,12 @@
   "private": true,
   "scripts": {
     "dev:all": "node scripts/dev-all.mjs",
+    "dev:admin": "node scripts/dev-admin.mjs",
+    "publish:backends": "sh scripts/publish-backend.sh",
+    "docker:game": "sh scripts/build-docker.sh --use-web-build",
+    "docker:admin": "docker build -f Dockerfile.admin -t marketera-admin:local .",
+    "deploy:compose": "docker compose -f deploy/compose.yaml up -d",
+    "deploy:compose:stop": "docker compose -f deploy/compose.yaml down",
     "test:webui": "npm --prefix client/webui test"
   }
 }
