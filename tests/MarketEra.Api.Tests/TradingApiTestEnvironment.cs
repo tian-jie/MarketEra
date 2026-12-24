@@ -41,9 +41,16 @@ internal sealed class TradingApiTestEnvironment : IAsyncDisposable
         var seed = snapshot with
         {
             Hour = 5,
-            Players = [.. snapshot.Players, new TradingPlayerSnapshot(id, sellerPortfolio)],
+            Players = [new TradingPlayerSnapshot(id, sellerPortfolio)],
             Bots = [],
-            Living = living with { Players = [.. living.Players, new(id, new([batch], null, []))], Bots = [], LastBatchId = batch.Id },
+            Living = living with
+            {
+                Players = [new(id, new([batch], null, []))],
+                Bots = [],
+                LastBatchId = batch.Id,
+                City = null,
+                CityOpening = null,
+            },
         };
         seed.Markets[0] = seed.Markets[0] with { MidFen = 10_000, PreviousClose = 10_000, DayPreviousClose = 10_000 };
         return SaveWorldAsync(new TradingSave(seed, [account]));
@@ -53,11 +60,12 @@ internal sealed class TradingApiTestEnvironment : IAsyncDisposable
     {
         await using var scope = _postgres.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MarketEra.Api.Data.WorldDbContext>();
-        await MarketEra.Api.Data.WorldDatabase.EnsureSchemaAsync(db);
+        await MarketEra.Api.Services.WorldDatabase.EnsureSchemaAsync(db);
         await _postgres.ExecuteAsync("""
             TRUNCATE TABLE ONLY trading_worlds, ONLY trading_markets, ONLY trading_price_history,
                 ONLY trading_intraday_points, ONLY trading_daily_candles, ONLY trading_players,
                 ONLY trading_accounts, ONLY trading_bots, ONLY trading_bot_work_days, ONLY trading_player_holdings,
+                ONLY trading_city_warehouse_days,
                 ONLY trading_bot_holdings, ONLY trading_fills, ONLY trading_orders,
                 ONLY living_settings, ONLY living_catalog, ONLY living_recipes, ONLY living_recipe_inputs,
                 ONLY living_housing_settings, ONLY living_housing_plans

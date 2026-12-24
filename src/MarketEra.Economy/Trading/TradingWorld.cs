@@ -142,6 +142,7 @@ public sealed partial class TradingWorld
 
     public void AdvanceHour()
     {
+        if (Hour % 24 == 0) _cityOpening = ReadCityWarehouseTotals();
         Hour = checked(Hour + 1);
         ExpireLuxuries();
         switch (Hour % 24)

@@ -4,9 +4,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace MarketEra.Api.Data;
 
-internal static class BotWorkDays
+public static class BotWorkDays
 {
-    internal const int PageSize = 30;
+    public const int PageSize = 30;
 
     internal static void Configure(ModelBuilder model)
     {
@@ -58,4 +58,4 @@ internal static class BotWorkDays
     }
 }
 
-internal sealed record BotWorkDay(long Day, int HoursObserved, int IdleHours, Dictionary<string, int> WorkHours);
+public sealed record BotWorkDay(long Day, int HoursObserved, int IdleHours, Dictionary<string, int> WorkHours);

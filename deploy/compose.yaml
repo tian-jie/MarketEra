@@ -1,0 +1,28 @@
+services:
+  game-api:
+    image: mcr.microsoft.com/dotnet/aspnet:10.0
+    working_dir: /app
+    command: ["dotnet", "MarketEra.Api.dll"]
+    environment:
+      ASPNETCORE_URLS: "http://+:5000"
+      InternalApi__BindAddress: "0.0.0.0"
+      ConnectionStrings__Postgres: "${MARKETERA_GAME_POSTGRES:?Set the game PostgreSQL connection string}"
+    volumes:
+      - ../artifacts/game-api:/app:ro
+    ports:
+      - "127.0.0.1:5000:5000"
+
+  admin-api:
+    image: mcr.microsoft.com/dotnet/aspnet:10.0
+    working_dir: /app
+    command: ["dotnet", "MarketEra.Admin.Api.dll"]
+    environment:
+      ASPNETCORE_URLS: "http://+:5444"
+      InternalApi__BaseUrl: "http://game-api:5101"
+      Admin__Username: "${Admin__Username:?Set the administrator username}"
+      Admin__PasswordHash: "${Admin__PasswordHash:?Set the administrator password hash}"
+      Admin__TrustedProxy: "${Admin__TrustedProxy:?Set the reverse proxy source IP as seen by the admin container}"
+    volumes:
+      - ../artifacts/admin-api:/app:ro
+    ports:
+      - "127.0.0.1:5444:5444"

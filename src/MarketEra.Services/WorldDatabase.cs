@@ -1,12 +1,12 @@
-using MarketEra.Api.Services;
 using MarketEra.Economy.Trading;
+using MarketEra.Api.Data;
 using Microsoft.EntityFrameworkCore;
 
-namespace MarketEra.Api.Data;
+namespace MarketEra.Api.Services;
 
-internal static class WorldDatabase
+public static class WorldDatabase
 {
-    internal static async Task InitializeAsync(IServiceProvider services)
+    public static async Task InitializeAsync(IServiceProvider services)
     {
         await using var scope = services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<WorldDbContext>();
@@ -36,6 +36,27 @@ internal static class WorldDatabase
                         "IdleHours" integer NOT NULL,
                         "WorkHours" text NOT NULL
                     )
+                    """);
+            if (!await TableExistsAsync(db, "trading_city_warehouse_days"))
+                await db.Database.ExecuteSqlRawAsync("""
+                    CREATE TABLE IF NOT EXISTS trading_city_warehouse_days (
+                        "Day" bigint CONSTRAINT "PK_trading_city_warehouse_days" PRIMARY KEY,
+                        "Population" integer NOT NULL,
+                        "Rations" integer NOT NULL,
+                        "Clothes" integer NOT NULL,
+                        "RationsReceived" bigint,
+                        "RationsIssued" bigint,
+                        "ClothesReceived" bigint,
+                        "ClothesIssued" bigint
+                    )
+                    """);
+            else if (!await ColumnExistsAsync(db, "trading_city_warehouse_days", "RationsReceived"))
+                await db.Database.ExecuteSqlRawAsync("""
+                    ALTER TABLE trading_city_warehouse_days
+                        ADD COLUMN IF NOT EXISTS "RationsReceived" bigint,
+                        ADD COLUMN IF NOT EXISTS "RationsIssued" bigint,
+                        ADD COLUMN IF NOT EXISTS "ClothesReceived" bigint,
+                        ADD COLUMN IF NOT EXISTS "ClothesIssued" bigint
                     """);
             return;
         }

@@ -171,13 +171,14 @@ public sealed partial class TradingWorld
 
     private LivingSnapshot CaptureLiving() => new(_livingRules.Copy(),
         _players.Select(player => new LivingPlayerSnapshot(player.Key, CaptureLivingAccount(player.Value.Living!))).ToArray(),
-        _bots.Select(bot => CaptureLivingAccount(bot.Living!)).ToArray(), _lastBatchId, _lastAssetId, _housing?.Capture(), _city);
+        _bots.Select(bot => CaptureLivingAccount(bot.Living!)).ToArray(), _lastBatchId, _lastAssetId, _housing?.Capture(), _city, _cityOpening);
 
     private void RestoreLiving(LivingSnapshot snapshot)
     {
         SetLivingRules(snapshot.Rules, allowLegacyBatchOutput: true);
         _housing = CreateHousing(_livingRules, snapshot.Housing);
         _city = snapshot.City;
+        _cityOpening = snapshot.CityOpening;
         _lastBatchId = snapshot.LastBatchId;
         _lastAssetId = snapshot.LastAssetId;
         foreach (var player in snapshot.Players) RestoreLivingAccount(_players[player.PlayerId], player.State);

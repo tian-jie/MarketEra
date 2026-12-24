@@ -10,7 +10,7 @@ MarketEra is a commodity trading game with a server-run market and a portrait Co
 - Create an account or sign in with a username and password to trade and view your cash and holdings. New player accounts start with `1000000` fen.
 - Place limit orders on the central order book, cancel unfilled quantities, and view available cash, available holdings, and fills. Orders match by price then time, with commissions charged on fills. There are no direct NPC trades.
 - The server advances game time automatically. Each game day has an opening auction at 07:00, continuous trading until 22:00, and overnight order entry for the next session. Prices and balances use integer fen in the API.
-- The living world is the only supported game mode. A fresh world has 160 production bots (80 aggressive and 80 conservative) and 160 city residents. On startup, existing city worlds with fewer bots are topped up to 160 without resetting the save. The city buys only basic rations and ordinary clothing without a budget cap; the system covers any payment shortfall on fills. It stops restocking at 30 days of stock. Below that, it adjusts its bid from the previous close based on stock, damping further price cuts toward 30% of reference value and further increases toward 300%. Unmet demand does not carry over. Housing is deferred, and only farm tools and work tools use unique instances. The protected `/admin` dashboard edits catalog items, recipes, and ingredients. See [operating the living world](docs/living.md).
+- The living world is the only supported game mode. A fresh world has 160 production bots (80 aggressive and 80 conservative) and 160 city residents. On startup, existing city worlds with fewer bots are topped up to 160 without resetting the save. The city buys only basic rations and ordinary clothing without a budget cap; the system covers any payment shortfall on fills. It stops restocking at 30 days of stock. Below that, it adjusts its bid from the previous close based on stock, damping further price cuts toward 30% of reference value and further increases toward 300%. Unmet demand does not carry over. Housing is deferred, and only farm tools and work tools use unique instances. The independent admin API owns the protected `/admin` dashboard and edits catalog items, recipes, and ingredients. See [operating the living world](docs/living.md).
 - Players and bots have no personal consumption, attribute progression or skill requirements. Goods remain tradable and can be used as recipe inputs.
 - In **经营**, append gathering or manufacturing tasks to a FIFO queue of up to 1,000 waiting batches per account, excluding the batch in progress. Type the batch count or adjust it by 1 or 10 with the recipe dialog buttons. The active button shows the estimated real-time countdown for all remaining batches in the current task, but not later queued tasks. Each batch completes separately on the server; unavailable tasks are skipped with a reason. Batch output (at most 100 items) and hours are configurable. Luxuries age from production. See the [Vue client guide](client/webui/README.md).
 - [The updated catalog and recipes](docs/user-rq.md#新世界默认商品与配方) apply only to new worlds. A batch can use durability from multiple tools if all required hours are available at startup. Basic ration starts at 31 G.
@@ -19,13 +19,17 @@ New worlds use the [default production recipes](docs/living.md#游戏与管理);
 
 Ordinary and fine clothing have a design durability of 240 game hours. The city issues ordinary clothing every 240 game hours (10 game days). The API applies this rule to existing city saves on restart, without changing existing clothing batches or clearing stock.
 
-The [administrator dashboard](src/MarketEra.Api/Admin/README.md) includes read-only tabs for current bot jobs and daily bot-hours by output, with idle time and utilization. History starts after upgrading and is retained across restarts.
+The [administrator dashboard](src/MarketEra.Admin.Api/Admin/README.md) includes read-only city resident and warehouse information, current bot jobs, and daily bot-hours by output, with idle time and utilization. The city view shows stock coverage, current unmet demand, and 30-day reserve targets, and links to daily resident counts, purchases, distributions, and closing stock. History is retained across restarts; unavailable historical flows are not backfilled.
 
 ## Repository layout
 
 ```text
 src/MarketEra.Economy/       Trading rules and legacy economy simulation
-src/MarketEra.Api/           ASP.NET Core HTTP API and world worker
+src/MarketEra.Api/           Public ASP.NET game API
+src/MarketEra.Admin.Api/     Independent admin API
+src/MarketEra.Services/      Trading host, worker, and business services
+src/MarketEra.Data/          PostgreSQL mappings and schema
+
 src/MarketEra.Sim/           Legacy command-line scenario runner
 client/minigame/             Cocos Creator scripts and Node.js tests
 scenarios/                   Legacy simulation scenarios and parameters
@@ -56,9 +60,17 @@ npm run dev:all
 
 Open `http://127.0.0.1:5173` for the Vue UI and `http://127.0.0.1:5000` for the API. The API requires valid PostgreSQL credentials in the repository-root `.env`. Press `Ctrl+C` once to stop both processes. Override the listeners with `MARKETERA_API_URL` and `MARKETERA_WEB_URL`; use `node scripts/dev-all.mjs --dry-run` to inspect the resolved commands. Vite proxies requests to the .NET API. Guests can browse live quotes, charts and five-level order book depth. Sign in to place or cancel limit orders, sell from holdings and view fills, or to manage inventory and production. See the [Vue client guide](client/webui/README.md).
 
+The game and administration backends are two independently publishable processes. The game alone owns the world and database. For the Vue/TDesign admin UI and the `/admin/api/v1` contract, use:
+
+```sh
+Admin__Username=local-operator node scripts/dev-admin.mjs
+```
+
+This starts a same-origin development proxy at `http://127.0.0.1:5173`; only `/admin` goes to the independent admin process. Public game bearer authentication and `/api` HTTP/WebSocket traffic continue to reach the game API, while management cookies stay with the admin process. The game internal listener defaults to loopback port 5101 and is not proxied. No service token is needed. See the [admin guide](src/MarketEra.Admin.Api/Admin/README.md) for local and [two-container deployment](deploy/compose.yaml).
+
 ## Docker
 
-The container publishes the Cocos Creator Web build together with the API. The repository currently contains Cocos TypeScript sources but no complete Creator project or generated Web output. Add `client/creator-project/` or set `COCOS_PROJECT_PATH`, `COCOS_CREATOR_BIN`, and optionally `COCOS_BUILD_CONFIG` as Actions variables before browser deployment.
+The existing container continues to publish the Cocos Creator Web build together with the game API; this release path is unchanged and retains its `http://+:8080` listener. `Dockerfile.admin` publishes the independent admin process. `scripts/publish-backend.sh` defaults to building the active Vue game and the independent `client/adminui` TDesign admin UI into separate `wwwroot` trees. Use `--cocos` to keep the existing Cocos game export while still publishing admin Vue, or `--api-only` to omit both frontends and retain the C# admin fallback. The same-host HTTPS nginx split is provided at `deploy/nginx.marketera.conf`; it proxies `/admin` to the admin process, game HTTP/WebSocket to the game process, and never exposes the game internal listener. The repository currently contains Cocos TypeScript sources but no complete Creator project or generated Web output. Add `client/creator-project/` or set `COCOS_PROJECT_PATH`, `COCOS_CREATOR_BIN`, and optionally `COCOS_BUILD_CONFIG` as Actions variables before browser deployment.
 
 ### Automatic release
 
@@ -113,7 +125,7 @@ dotnet build MarketEra.sln --no-restore
 dotnet run --project src/MarketEra.Api --no-launch-profile --urls http://127.0.0.1:5000
 ```
 
-This HTTP-only command is for game/API use. To use the .NET admin and Cocos Preview together, follow the [local admin setup](src/MarketEra.Api/Admin/README.md#local-cocos-preview-and-admin-on-one-api-process) and open `https://localhost:5443/admin`. Admin requires separate credentials and does not require a Cocos Web export. The local startup command can prompt for the admin password without copying or exporting a hash.
+This HTTP-only command starts the game API only. To use the independent .NET admin, follow the [dual-process admin setup](src/MarketEra.Admin.Api/Admin/README.md) and open the development proxy's `/admin` route. Admin requires separate login credentials but no service token or Cocos Web export. The local admin command prompts for its password without copying or exporting a hash.
 
 In the admin product catalog or recipe inputs, use “配置产量和工时” to edit the batch size and duration of collection and manufacturing recipes. Running batches keep their original settings.
 

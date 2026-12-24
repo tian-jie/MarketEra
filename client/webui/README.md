@@ -27,6 +27,8 @@ UI 访问 `http://127.0.0.1:5173`，API 访问 `http://127.0.0.1:5000`。API 需
 
 Vite 开发和预览会把 `/api/` 下的 HTTP 和 WebSocket 请求转发到 `MARKETERA_API_URL`（默认 `http://127.0.0.1:5000`）并去掉 `/api`。单独运行 Vite 时也需要运行 API。独立托管 `dist/` 时，在站点配置相同代理，或在构建前设置 `VITE_MARKETERA_API_URL` 为可访问的 API 基础地址；HTTPS 页面使用 HTTPS API。无需把数据库凭据交给前端。
 
+管理端由独立的 `client/adminui` Vue/TDesign 项目和 `MarketEra.Admin.Api` 提供。可运行 `scripts/dev-admin.mjs` 由同源代理分流 `/admin`，但不要和 `npm run dev:all` 同时启动同一个游戏 API。公开游戏 bearer 与 `/api` HTTP/WebSocket 正常转发，管理 Cookie 不跨到游戏 API，公开代理不连接游戏内部 listener。只有管理进程按 `InternalApi__BaseUrl` 调用游戏内部接口，不需要令牌。
+
 ## 页面
 
 | 路由 | 内容 |

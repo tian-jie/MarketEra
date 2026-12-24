@@ -34,7 +34,12 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
 
     public Task<LivingRules> GetLivingRulesAsync() => Read(() => _world.LivingRules);
 
-    internal Task<BotWorkNow> GetBotWorkNowAsync() => Read(() =>
+    public Task<TradingCityOverview?> GetCityOverviewAsync() => Read(() => _world.CityOverview());
+
+    public Task<(LivingRules Rules, CityWarehouseDay[] Days)> GetCityHistoryAsync(int page) => Locked(async () =>
+        (_world.LivingRules, await persistence.ReadCityHistoryAsync(page)));
+
+    public Task<BotWorkNow> GetBotWorkNowAsync() => Read(() =>
     {
         var snapshot = _saved?.World ?? throw new InvalidOperationException("The trading world is not initialized.");
         var living = snapshot.Living ?? throw new InvalidOperationException("The living economy is not initialized.");
@@ -42,12 +47,15 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
             new BotWorkStatus(index, bot.Job, bot.BotProductionTarget, bot.BotFunding)).ToArray());
     });
 
-    internal Task<(LivingRules Rules, BotWorkDay[] Days)> GetBotWorkHistoryAsync(int page) => Locked(async () =>
+    public Task<(LivingRules Rules, BotWorkDay[] Days)> GetBotWorkHistoryAsync(int page) => Locked(async () =>
         (_world.LivingRules, await persistence.ReadBotWorkHistoryAsync(page)));
 
     public Task<LivingRules> UpdateLivingRulesAsync(LivingRules rules) => UpdateLivingRulesAsync(_ => rules);
 
-    internal Task<LivingRules> UpdateLivingRulesAsync(Func<LivingRules, LivingRules> update) => Locked(async () =>
+    public Task<LivingRules> ApplyAdminCommandAsync(AdminRuleCommand command) =>
+        UpdateLivingRulesAsync(rules => AdminRuleCommands.Apply(rules, command));
+
+    public Task<LivingRules> UpdateLivingRulesAsync(Func<LivingRules, LivingRules> update) => Locked(async () =>
     {
         _world.UpdateLivingRules(update(_world.LivingRules));
         await SaveAndPublishAsync();
@@ -146,23 +154,32 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
     internal Task AdvanceHourAsync() => Locked(async () =>
     {
         _world.AdvanceHour();
-        await SaveAndPublishAsync();
+        await SaveAndPublishAsync(recordCityDay: _world.Hour % 24 == 0);
         return true;
     });
 
-    private async Task SaveAndPublishAsync()
+    private async Task SaveAndPublishAsync(bool recordCityDay = false)
     {
-        await SaveAsync();
+        await SaveAsync(recordCityDay);
         _marketRevision++;
         MarketChanged?.Invoke(MarketSnapshot());
     }
 
-    private async Task SaveAsync()
+    private async Task SaveAsync(bool recordCityDay = false)
     {
         var next = new TradingSave(_world.Capture(), _accounts.Values.ToArray());
         try
         {
-            await persistence.SaveAsync(next, _saved);
+            CityWarehouseDay? cityDay = null;
+            if (recordCityDay && _world.CityOverview() is { } city)
+            {
+                var flows = _world.CompletedCityWarehouseFlows();
+                cityDay = new CityWarehouseDay(city.Hour / 24 - 1, city.Population,
+                    city.Warehouse.Single(stock => stock.Item == "ration").Quantity,
+                    city.Warehouse.Single(stock => stock.Item == "clothes").Quantity,
+                    flows?.RationsReceived, flows?.RationsIssued, flows?.ClothesReceived, flows?.ClothesIssued);
+            }
+            await persistence.SaveAsync(next, _saved, cityDay);
         }
         catch
         {
@@ -214,9 +231,7 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
     }
 }
 
-public sealed record TradingAccount(Guid PlayerId, string Username, string PasswordHash);
-public sealed record TradingSave(TradingSnapshot World, TradingAccount[] Accounts);
 public sealed record TradingSession(string Username, string Token);
 public sealed record TradingMarket(long Hour, IReadOnlyList<TradingQuote> Quotes, long ServerTime, string Phase, long Revision);
-internal sealed record BotWorkNow(long Hour, LivingRules Rules, BotWorkStatus[] Bots);
-internal sealed record BotWorkStatus(int Index, LivingJob? Job, string? Target, bool Funding);
+public sealed record BotWorkNow(long Hour, LivingRules Rules, BotWorkStatus[] Bots);
+public sealed record BotWorkStatus(int Index, LivingJob? Job, string? Target, bool Funding);

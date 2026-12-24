@@ -10,7 +10,7 @@ MarketEra 是一款商品交易游戏，由服务端运行主市场，使用面�
 - 使用用户名和密码创建账号或登录，登录后可交易并查看余额和持仓。真人新账号默认有 `1000000` 分（10,000 金币）。
 - 在主市场提交限价单、撤销未成交余量，查看可用资金、可卖数量和成交记录。订单按价格、时间优先撮合，成交收取佣金；不直接与 NPC 交易。
 - 服务端自动推进时间。游戏时间 07:00 完成开盘集合竞价，随后连续交易至 22:00，闭市后可预约次日订单。API 中的价格和余额以整数分（fen）表示。
-- 实物经营是唯一的世界版本。空存储初始化 160 个经营机器人（激进、保守各 80 个）和 160 名城市居民。已有城市存档在升级启动时补足缺少的机器人，不清档。城市只采购基础口粮和普通衣服，无预算上限，成交时由系统补足付款差额。库存够 30 天不补货；不足时从昨收按库存调价，越接近参考价值的 30% 越不愿继续降价，越接近 300% 越不愿继续加价。缺额不滚存。本期不开放住房，唯一实例仅用于农具和工具。后台 `/admin` 可编辑商品、配方及耗材。见[实物经济](docs/living.md)。
+- 实物经营是唯一的世界版本。空存储初始化 160 个经营机器人（激进、保守各 80 个）和 160 名城市居民。已有城市存档在升级启动时补足缺少的机器人，不清档。城市只采购基础口粮和普通衣服，无预算上限，成交时由系统补足付款差额。库存够 30 天不补货；不足时从昨收按库存调价，越接近参考价值的 30% 越不愿继续降价，越接近 300% 越不愿继续加价。缺额不滚存。本期不开放住房，唯一实例仅用于农具和工具。独立管理 API 通过 `/admin` 编辑商品、配方及耗材。见[实物经济](docs/living.md)。
 - [更新后的商品和配方](docs/user-rq.md#新世界默认商品与配方)仅用于新世界。玩家和机器人没有个人物品消耗、人物属性或技能机制；开工前备足工具耐久后可由多件工具接力。基础口粮初始参考价 31 G。
 - 后台「商品目录」和「配方耗材」可配置采集和制造的每批数量（最多 100 件）与工时，已开工批次不回算。奢侈品从产出开始折旧。
 - 在「经营」中可设置批数并顺序追加采集、制造任务。网页配方弹窗支持直接输入批数，也可用按钮每次增减 1 批或 10 批。当前工作按秒显示本次提交任务全部剩余批次的预计真实剩余时间，不包括之后排队的任务，完成以服务端结算为准。每个账号最多等待 1000 批（不含正在执行的一批），无法开工的任务会跳过并显示原因。见[网页客户端指南](client/webui/README.md)。
@@ -19,13 +19,17 @@ MarketEra 是一款商品交易游戏，由服务端运行主市场，使用面�
 
 普通衣服和华丽衣服的设计耐久为 240 游戏小时；城市每 240 游戏小时（10 个游戏日）发放普通衣服。旧城市存档在新版 API 重启时自动采用新规则，不清库存、不改已生产的衣服批次。
 
-[管理后台](src/MarketEra.Api/Admin/README.md)可查看每台机器人的当前工单，以及按游戏日汇总的分商品工时、空闲工时和忙碌率。历史从新版运行后开始记录，重启不会清除。
+[管理后台](src/MarketEra.Admin.Api/Admin/README.md)可查看居民数、城市仓库中口粮和普通衣服的库存及可维持天数、本轮缺口、30 天储备目标；「查看城市历史」可查看日末居民数及两种物资的当日入库、当日出库和日末结余。后台也可查看每台机器人的当前工单，以及按游戏日汇总的分商品工时、空闲工时和忙碌率。历史重启保留，不回填缺失流水。
 
 ## 目录结构
 
 ```text
 src/MarketEra.Economy/       交易规则与旧版经济模拟
-src/MarketEra.Api/           ASP.NET Core HTTP API 与世界时钟任务
+src/MarketEra.Api/           公开 ASP.NET 游戏 API
+src/MarketEra.Admin.Api/     独立管理 API
+src/MarketEra.Services/      交易宿主、工作器和业务服务
+src/MarketEra.Data/          PostgreSQL 映射与模式
+
 src/MarketEra.Sim/           旧版命令行场景模拟器
 client/minigame/             Cocos Creator 脚本和 Node.js 测试
 scenarios/                   旧版模拟场景与参数
@@ -56,9 +60,17 @@ npm run dev:all
 
 UI 地址为 `http://127.0.0.1:5173`，API 地址为 `http://127.0.0.1:5000`。API 需要仓库根目录 `.env` 中可用的 PostgreSQL 凭据。按一次 `Ctrl+C` 会同时停止两个进程。可通过 `MARKETERA_API_URL`、`MARKETERA_WEB_URL` 覆盖监听地址；执行 `node scripts/dev-all.mjs --dry-run` 可查看实际启动命令。Vite 将请求转发给 .NET API。游客可查看游戏内真实行情、图表与五档盘口；登录后可提交限价单、撤单、从持仓卖出、查看成交记录，也可查看库存与生产队列并提交生产。详见[网页客户端指南](client/webui/README.md)。
 
+游戏与管理是可独立发布的两个进程；世界、工作器和数据库只由游戏进程持有。开发 Vue/TDesign 管理站与 `/admin/api/v1` 时运行：
+
+```sh
+Admin__Username=local-operator node scripts/dev-admin.mjs
+```
+
+同源代理位于 `http://127.0.0.1:5173`，只把 `/admin` 转给独立管理进程；公开游戏 bearer 与 `/api` HTTP/WS 会正常转给游戏 API，管理 Cookie 只发给管理进程。游戏内部端口 5101 默认仅回环，不经过代理，也不需要服务间令牌。详见[后台指南](src/MarketEra.Admin.Api/Admin/README.md)和[双容器配置](deploy/compose.yaml)。
+
 ## Docker
 
-容器发布时会同时发布 Cocos Creator 的 Web 前端和 API。当前仓库只有 Cocos TypeScript 源码，没有完整的 Creator 工程或已生成的 Web 构建产物。请在 `client/creator-project/` 放入完整工程，或在 Actions Variables 中设置 `COCOS_PROJECT_PATH`、`COCOS_CREATOR_BIN` 和可选的 `COCOS_BUILD_CONFIG`。
+原容器继续同时发布 Cocos Creator Web 前端与游戏 API，现有 release 路径及 `http://+:8080` 绑定不变。`Dockerfile.admin` 单独发布管理进程。`scripts/publish-backend.sh` 默认构建活跃 Vue 游戏并复制到游戏发布目录的 `wwwroot`；`--cocos` 使用既有 `web-build`，`--api-only` 不带静态前端。它会把独立 `client/adminui` TDesign 管理站发布到管理 API；`--api-only` 没有静态资产时才回退到原 C# 管理页。`deploy/nginx.marketera.conf` 提供同机 HTTPS `/admin` 分流，并转发游戏 HTTP/WebSocket；游戏内部 listener 不对公网开放。当前仓库只有 Cocos TypeScript 源码，没有完整的 Creator 工程或已生成的 Web 构建产物。请在 `client/creator-project/` 放入完整工程，或在 Actions Variables 中设置 `COCOS_PROJECT_PATH`、`COCOS_CREATOR_BIN` 和可选的 `COCOS_BUILD_CONFIG`。
 
 ### 自动发布
 
@@ -113,7 +125,7 @@ dotnet build MarketEra.sln --no-restore
 dotnet run --project src/MarketEra.Api --no-launch-profile --urls http://127.0.0.1:5000
 ```
 
-上面的 HTTP 命令只能用于游戏/API。如需同时使用 Cocos 预览与 .NET 后台，按[本地后台启动说明](src/MarketEra.Api/Admin/README.md#local-cocos-preview-and-admin-on-one-api-process)启动，访问 `https://localhost:5443/admin`。后台需要独立管理员凭据，不需要 Cocos Web 导出。本地启动可直接在终端隐藏输入密码，无需复制或导出哈希。
+上面的 HTTP 命令只启动游戏 API。独立 .NET 后台按[双进程启动说明](src/MarketEra.Admin.Api/Admin/README.md)运行并访问开发代理的 `/admin`。后台需要独立管理员登录凭据，不需要服务间令牌或 Cocos Web 导出；本地管理进程可在终端隐藏输入密码。
 
 API 在当前终端前台运行。另开终端查看公开报价与历史行情：
 

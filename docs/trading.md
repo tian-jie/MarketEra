@@ -60,6 +60,14 @@
 
 ## HTTP 接口
 
+### 双进程管理边界
+
+- 游戏 API 公开路径和 `/market/stream` 不变，也不映射 `/admin`。仅其进程持有 `TradingHost`、`TradingWorker`、数据库上下文以及世界初始化和 reset。
+- 独立管理 API 只暴露 `/admin` HTML 与 `/admin/api/v1`。未认证 JSON 返回 401；CSRF、登录和写操作使用专用 HTTPS Cookie，旧 HTML 未登录仍跳转 `/admin/login`。
+- 管理进程通过 `InternalApi:BaseUrl` 单向调用游戏进程的 `/internal/admin/v1/*`，不发送令牌或浏览器 Cookie/Authorization。地址必须指向 `InternalApi:Port` 对应的独立 HTTP listener。公开监听拒绝内部路径，内部监听拒绝公开路径及 SPA 回退。公开游戏接口需要的玩家 `Authorization: Bearer` 仍由 `/api/*` 同源代理正常转发。
+- `/admin/api/v1/csrf` 返回 `{requestToken}`；登录后刷新令牌再写。读接口为 `session`、`rules`、`city`、`city/history?page=1`、`bots`、`bots/history?page=1`。编辑 `POST rules/command` 只接受封闭的 `AdminRuleCommand` 单记录字段，游戏在 `TradingHost` 锁内基于当前规则校验、持久化。
+- Vue 列表与编辑器使用 `GET rules/tables`、`GET rules/table/{table}`、`GET rules/editor/{table}?key=&parent=`；响应显式提供字段、表头、行、选项、锁定和可空状态，选项为 `{value,label}`。Vue 不复刻 C# 领域规则。
+
 需要认证时发送 `Authorization: Bearer TOKEN`。POST 请求体使用 JSON。
 
 | 接口 | 认证 | 请求 / 成功响应 |
@@ -110,15 +118,20 @@
 
 现有 Docker 发布仍使用 Cocos Creator 生成的 Web 产物。Docker 构建只在镜像内的 `index.html` 加入 `marketera-api=same-origin` 元数据，客户端因此忽略场景的 `PlayScreen.Api Base Url`，使用当前页面的协议、主机和端口访问 API 和 `/market/stream`。场景、原始导出目录和开发预览不受影响；独立部署时仍可配置完整 API Origin。完整 Creator 工程、场景、资源和构建配置应继续由 Cocos Creator 管理；仓库中的 `client/minigame/assets/scripts/` 是源码，不能直接作为构建产物或替代 Creator 工程。发布 GitHub Release 时，macOS Runner 使用 `scripts/build-cocos-web.sh` 调用 Cocos Creator CLI，将产物作为构建上下文传给 Docker；Docker 镜像在 API 进程内托管 Cocos Web 文件，使用户通过容器根地址访问相同的 Cocos 前端。本地 `scripts/build-docker.sh` 先构建或检查 `web-build/index.html`；直接执行 `docker build` 不会生成 Web 产物，缺少入口时不会生成镜像。发布前必须配置完整工程、启动场景和 API 地址，并记录实际构建配置及基础路径。
 
+双进程生产发布保留上述单游戏/Cocos 镜像能力，另用 `Dockerfile.admin` 和 `scripts/publish-backend.sh` 发布独立管理进程。`publish-backend.sh` 默认构建活跃 Vue 游戏并复制到游戏发布目录 `wwwroot`；`--cocos` 复用 `web-build`，`--api-only` 不带静态文件。使用 [nginx 配置](../deploy/nginx.marketera.conf)在唯一公网 listener 按 `/admin` 分流；`/api/` 去前缀转发游戏 HTTP/WS，普通 `/` 访问游戏 API 托管的 SPA。[双容器配置](../deploy/compose.yaml)使用私有网络地址 `http://game-api:5101`，不映射或代理内部端口。默认发布会把 `client/adminui` Vue 管理端与独立管理 API 一同托管；仅 `--api-only` 回退到既有 C# 页面。管理已知深链接返回 SPA 入口，未知路由、缺失资产和 API 返回 404；API 未认证返回 401，CSP 不允许 inline script。游戏仍接受 Docker 默认的 `http://+:8080` 绑定并额外监听独立内部端口。
+
 ## 运行与持久化
 
-后端使用 ASP.NET Core / .NET 10，客户端使用 Cocos Creator 3.x。Docker 内的浏览器产物强制使用同源 API；本地 Creator 预览仍可在 `PlayScreen.Api Base Url` 指向 `http://127.0.0.1:5000`。部署数据库使用 `192.168.31.250:5432` 上的 PostgreSQL；凭据在仓库根目录 `.env` 配置。本地测试仍可使用文件快照。没有 Web 根目录时 API 不注册游戏静态文件中间件；`/admin` 不依赖 Cocos 产物。本地可用 `--prompt-admin-password` 在交互终端隐藏输入管理员密码，哈希仅用于本次启动；无人值守时仍需配置 `Admin__PasswordHash`。后台的 HTTPS、凭据与本地双端口配置见[管理后台说明](../src/MarketEra.Api/Admin/README.md)。
+后端使用 ASP.NET Core / .NET 10，客户端使用 Cocos Creator 3.x。Docker 内的浏览器产物强制使用同源游戏 API；本地 Creator 预览仍可在 `PlayScreen.Api Base Url` 指向 `http://127.0.0.1:5000`。部署数据库使用 `192.168.31.250:5432` 上的 PostgreSQL；凭据在仓库根目录 `.env` 配置。没有 Web 根目录时游戏 API 不注册静态文件中间件。独立管理进程不依赖 Cocos 产物；可用 `dotnet run --project src/MarketEra.Admin.Api -- --prompt-admin-password` 在交互终端隐藏输入密码，无人值守时配置 `Admin__PasswordHash`。后台的 HTTPS、凭据与双进程配置见[管理后台说明](../src/MarketEra.Admin.Api/Admin/README.md)。
 
 | 配置项 | 环境变量 | 默认值 / 用途 |
 |---|---|---|
 | `Trading:TimeZone` | `Trading__TimeZone` | `Asia/Shanghai`；服务端推进时区 |
 | `ConnectionStrings:Postgres` | `ConnectionStrings__Postgres` | 用 PostgreSQL 关系表保存交易世界；直接配置时优先于 `.env` |
 | PostgreSQL 字段 | `POSTGRES_HOST`、`POSTGRES_PORT`、`POSTGRES_DATABASE`、`POSTGRES_USER`、`POSTGRES_PASSWORD` | 仓库根目录 `.env`；主机默认 `192.168.31.250:5432`，数据库默认为 `marketera` |
+| `InternalApi:Port` | `InternalApi__Port` | 游戏内部 listener 默认 5101，不发布到公网 |
+| `InternalApi:BindAddress` | `InternalApi__BindAddress` | 默认 `localhost`；可在 Docker 内绑定 `0.0.0.0`，但不映射内部端口 |
+| `InternalApi:BaseUrl` | `InternalApi__BaseUrl` | 管理端调用的游戏内部地址，本机默认 `http://127.0.0.1:5101`，Compose 为 `http://game-api:5101` |
 
 服务端全天每现实分钟推进一个游戏小时，夜间不减速。交易不推进时钟，也没有公开的手动推进接口。API 进程离线或机器休眠期间世界不推进；重启或从长时间休眠唤醒后，从下一个计划时刻继续，不补跑错过的时段。
 
@@ -130,7 +143,9 @@
 
 生活经济配置在 `living_settings`、`living_catalog`、`living_recipes`、`living_recipe_inputs` 中保存，建库时随种子数据写入初始商品目录和配方。配方用商品作为产出主键，工具和耗材引用目录；旧技能与生活字段不参与游戏，耗材用配方与商品组成主键。`/admin` 在宿主锁内从当前配置校验和提交；必须随商品一起存在的配方可在同一次保存中写入。生活运行状态仍在 `trading_worlds.LivingState`，不写入规则配置。
 
-`/admin/bots` 读取最后提交的机器人工单快照；`/admin/bots/history` 每页显示至多 30 个有记录的游戏日。每次成功推进世界时，把推进前的工单和空闲状态计入刚结束的 `[hour, hour + 1)`，在同一次提交中增量更新 `trading_bot_work_days` 的该日记录。未推进、失败回滚或重启不追加工时。旧库启动时创建空历史表，不回填旧数据；显式清档同时清除此表。
+`/admin/city` 读取当前世界的居民与城市系统采购账号实际持仓，按口粮、普通衣服的日均需求计算库存可维持天数、储备目标和本轮缺口；`/admin/bots` 读取最后提交的机器人工单快照；`/admin/bots/history` 每页显示至多 30 个有记录的游戏日。城市概况不新增持久化字段，仍由现有世界状态和持仓派生。每次成功推进世界时，把推进前的工单和空闲状态计入刚结束的 `[hour, hour + 1)`，在同一次提交中增量更新 `trading_bot_work_days` 的该日记录。未推进、失败回滚或重启不追加工时。旧库启动时创建空历史表，不回填旧数据；显式清档同时清除此表。
+
+`GET /admin/city/history?page=1` 仅限管理员，每页最多显示 30 个日末快照。推进至 00:00 后取样，归入刚结束的游戏日；居民数、日末库存及当日入库、出库与世界一起提交到 `trading_city_warehouse_days`，失败回滚不留记录。日初库存和累计发放量随世界状态保存；当日出库为累计发放量之差，当日入库为 `日末库存 − 日初库存 + 当日出库`。因此买入后立即发放也计入两者。普通保存及重启不生成历史行。旧库缺表时创建空表，已有表新增可空流水列；旧行及缺少日初数据的记录不回填流水，无城市状态不采样，显式清档会清除此表。
 
 `living_recipes.ToolHours`（`/living` 中为 `toolHours`）是可空的每批工具耐久小时。设定时可合用多件未挂牌、未冻结的工具，在开工检查通过后一次扣除；最后一件部分损耗的工具锁定至完工。留空沿用单件工具覆盖全部工时的旧规则。启动时对已有关系库只新增可空列，不重写旧配方。
 

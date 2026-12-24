@@ -1,30 +1,37 @@
 using System.Net;
-using MarketEra.Api.Admin;
+using MarketEra.Api;
 using MarketEra.Api.Configuration;
 using MarketEra.Api.Data;
 using MarketEra.Api.Services;
 using MarketEra.Economy.Trading;
-using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 
 const string resetArgument = "--reset-living-world";
-const string hashArgument = "--hash-admin-password";
-const string promptArgument = "--prompt-admin-password";
 var resetWorld = args.Contains(resetArgument, StringComparer.Ordinal);
-var hashAdminPassword = args.Contains(hashArgument, StringComparer.Ordinal);
-var promptAdminPassword = args.Contains(promptArgument, StringComparer.Ordinal);
-if (new[] { resetWorld, hashAdminPassword, promptAdminPassword }.Count(value => value) > 1)
-    throw new ArgumentException("Choose only one of --reset-living-world, --hash-admin-password and --prompt-admin-password.");
-var builder = WebApplication.CreateBuilder(args.Where(arg =>
-    arg != resetArgument && arg != hashArgument && arg != promptArgument).ToArray());
-if (hashAdminPassword)
+var builder = WebApplication.CreateBuilder(args.Where(arg => arg != resetArgument).ToArray());
+if (builder.Configuration.GetValue<int?>("InternalApi:Port") is > 0 and var internalPort)
 {
-    Console.WriteLine(AdminPasswordCommand.ReadHash(builder.Configuration));
-    return;
+    var publicUrls = (builder.Configuration["urls"] ?? "http://localhost:5000")
+        .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    var internalAddress = builder.Configuration["InternalApi:BindAddress"] ?? "localhost";
+    builder.WebHost.ConfigureKestrel(options =>
+    {
+        foreach (var text in publicUrls)
+        {
+            var uri = GameListenerUrls.Parse(text);
+            if (uri.Scheme == Uri.UriSchemeHttps)
+                options.Listen(GameListenerUrls.ParseHost(uri.Host), uri.Port, listener => listener.UseHttps());
+            else
+                options.Listen(GameListenerUrls.ParseHost(uri.Host), uri.Port);
+        }
+        if (string.Equals(internalAddress, "localhost", StringComparison.OrdinalIgnoreCase))
+            options.ListenLocalhost(internalPort);
+        else if (IPAddress.TryParse(internalAddress, out var address))
+            options.Listen(address, internalPort);
+        else
+            throw new InvalidOperationException("Set InternalApi:BindAddress to localhost or an IP address.");
+    });
 }
-if (promptAdminPassword)
-    builder.Configuration["Admin:PasswordHash"] = AdminPasswordCommand.ReadHash(builder.Configuration);
-builder.Services.AddEconomyAdmin();
 builder.Services.AddDbContext<WorldDbContext>((services, options) => options.UseNpgsql(
     PostgresConfiguration.GetConnectionString(services.GetRequiredService<IConfiguration>(),
         services.GetRequiredService<IHostEnvironment>().ContentRootPath)));
@@ -46,20 +53,25 @@ if (resetWorld)
 await WorldDatabase.InitializeAsync(app.Services);
 await app.Services.GetRequiredService<TradingHost>().InitializeAsync();
 
-if (app.Configuration["Admin:TrustedProxy"] is { Length: > 0 } proxyAddress)
-{
-    if (!IPAddress.TryParse(proxyAddress, out var proxy))
-        throw new InvalidOperationException("Admin:TrustedProxy must be the IP address of the trusted reverse proxy.");
-    var forwarded = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedProto, ForwardLimit = 1 };
-    forwarded.KnownIPNetworks.Clear();
-    forwarded.KnownProxies.Clear();
-    forwarded.KnownProxies.Add(proxy);
-    app.UseForwardedHeaders(forwarded);
-}
 app.UseRouting();
-app.UseCors();
-app.UseAuthentication();
-app.UseAuthorization();
+app.Use(async (context, next) =>
+{
+    var internalPort = app.Configuration.GetValue<int?>("InternalApi:Port");
+    var onInternalListener = internalPort is > 0 && context.Connection.LocalPort == internalPort;
+    var requestsInternalApi = InternalAdminEndpoints.IsInternalPath(context.Request.Path);
+    if (onInternalListener != requestsInternalApi)
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        return;
+    }
+    if (onInternalListener)
+        context.Response.Headers.CacheControl = "no-store";
+    await next();
+});
+app.UseWhen(context => !InternalAdminEndpoints.IsInternalPath(context.Request.Path), game =>
+{
+    game.UseCors();
+});
 app.UseWebSockets();
 var webRoot = app.Environment.WebRootPath;
 if (Directory.Exists(webRoot))
@@ -70,7 +82,7 @@ if (Directory.Exists(webRoot))
         game.UseStaticFiles();
     });
 }
-app.MapEconomyAdmin();
+app.MapInternalAdmin();
 app.MapGet("/market/stream", TradingStream.HandleAsync);
 app.MapPost("/accounts", (Credentials input, TradingHost host) => Run(async () =>
     Results.Json(await host.RegisterAsync(input.Username, input.Password), statusCode: 201)));
@@ -102,6 +114,7 @@ app.MapPost("/living/actions", (LivingActionRequest input, HttpRequest request, 
 app.MapFallback(async context =>
 {
     if (context.Request.Path.StartsWithSegments("/admin", StringComparison.OrdinalIgnoreCase) ||
+        InternalAdminEndpoints.IsInternalPath(context.Request.Path) ||
         (context.Request.Method != HttpMethods.Get && context.Request.Method != HttpMethods.Head))
     {
         context.Response.StatusCode = StatusCodes.Status404NotFound;

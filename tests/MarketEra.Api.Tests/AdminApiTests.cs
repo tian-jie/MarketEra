@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using MarketEra.Api.Admin;
+using MarketEra.Admin.Api;
 using MarketEra.Api.Data;
 using MarketEra.Api.Services;
 using MarketEra.Economy.Trading;
@@ -16,6 +17,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace MarketEra.Api.Tests;
 
@@ -60,8 +62,9 @@ public sealed class AdminApiTests
         await using var adminFactory = Configure(baseFactory);
         await using var factory = adminFactory.WithWebHostBuilder(builder => builder.UseWebRoot(web.FullName));
         using var client = CreateClient(factory);
-        Assert.Contains("game-home", await client.GetStringAsync("/"));
-        Assert.Equal("game asset", await client.GetStringAsync("/game.js"));
+        using var gameClient = factory.CreateGameClient(new());
+        Assert.Contains("game-home", await gameClient.GetStringAsync("/"));
+        Assert.Equal("game asset", await gameClient.GetStringAsync("/game.js"));
         using var login = await client.GetAsync("/admin/login");
         Assert.Contains("管理员登录", WebUtility.HtmlDecode(await login.Content.ReadAsStringAsync()));
         Assert.Contains("style-src 'self'", Assert.Single(login.Headers.GetValues("Content-Security-Policy")));
@@ -70,7 +73,7 @@ public sealed class AdminApiTests
         Assert.Contains("--blue:#1d4ed8", await style.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/admin/index.html")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/admin/does-not-exist")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/market")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await gameClient.GetAsync("/market")).StatusCode);
     }
 
     [PostgresFact]
@@ -98,9 +101,10 @@ public sealed class AdminApiTests
         await using var adminFactory = Configure(baseFactory);
         await using var factory = adminFactory.WithWebHostBuilder(builder => builder.UseWebRoot(missingWebRoot));
         using var client = CreateClient(factory);
-        using var home = await client.GetAsync("/");
+        using var gameClient = factory.CreateGameClient(new());
+        using var home = await gameClient.GetAsync("/");
         Assert.Equal(HttpStatusCode.NotFound, home.StatusCode);
-        using var market = await client.GetAsync("/market");
+        using var market = await gameClient.GetAsync("/market");
         Assert.Equal(HttpStatusCode.OK, market.StatusCode);
         using var admin = await client.GetAsync("/admin");
         AssertRedirect(admin, "/admin/login");
@@ -163,6 +167,93 @@ public sealed class AdminApiTests
             Assert.Contains($"<rect class=\"bot-chart-{category}\"", history);
     }
 
+    [PostgresFact]
+    public async Task CityPageIsAdminOnlyAndShowsResidentsAndWarehouseStock()
+    {
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
+        var seed = TradingWorld.CreateCityWorld().Capture();
+        var buyer = Assert.Single(seed.Players);
+        await environment.SaveWorldAsync(new TradingSave(seed with
+        {
+            Hour = 71,
+            Players = [buyer with { Portfolio = buyer.Portfolio with
+            {
+                Holdings = [new("ration", 3_200), new("clothes", 240)],
+            } }],
+            Living = seed.Living! with
+            {
+                City = seed.Living.City! with { RationsNeeded = 40, ClothesNeeded = 120 },
+            },
+        }, []));
+        await using var baseFactory = environment.CreateFactory();
+        await using var factory = Configure(baseFactory);
+        using var client = CreateClient(factory);
+        using var denied = await client.GetAsync("/admin/city");
+        AssertRedirect(denied, "/admin/login");
+        using var historyDenied = await client.GetAsync("/admin/city/history");
+        AssertRedirect(historyDenied, "/admin/login");
+
+        await SignInAsync(client);
+        var page = WebUtility.HtmlDecode(await client.GetStringAsync("/admin/city"));
+        Assert.Contains("160 人", page);
+        Assert.Contains("第 3 天 23:00", page);
+        Assert.Contains("基础口粮", page);
+        Assert.Contains(">3200</td>", page);
+        Assert.Contains(">20.0 天</td>", page);
+        Assert.Contains(">4800</td>", page);
+        Assert.Contains("普通衣服", page);
+        Assert.Contains(">240</td>", page);
+        Assert.Contains(">15.0 天</td>", page);
+        Assert.Contains(">480</td>", page);
+        Assert.Contains(">补货中</td>", page);
+        Assert.Contains("本轮未满足需求不会滚入下一轮", page);
+        Assert.Contains("""href="/admin/city/history">查看城市历史""", page);
+        using var empty = await client.GetAsync("/admin/city/history");
+        Assert.True(empty.Headers.CacheControl?.NoStore);
+        Assert.Contains("暂无城市历史记录", WebUtility.HtmlDecode(await empty.Content.ReadAsStringAsync()));
+        using var invalid = await client.GetAsync("/admin/city/history?page=0");
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+
+        await factory.Services.GetRequiredService<TradingHost>().AdvanceHourAsync();
+        var history = WebUtility.HtmlDecode(await client.GetStringAsync("/admin/city/history"));
+        Assert.Matches("""<th scope="row">第 3 天</th><td>160</td>\s*<td>—</td><td>—</td><td>3200</td>\s*<td>—</td><td>—</td><td>240</td>""", history);
+    }
+
+    [Fact]
+    public void CityHistoryRendersEachGoodsFlowsAndClosingStock()
+    {
+        var tokens = new AntiforgeryTokenSet("token", "cookie", "name", "header");
+        var page = Assert.IsType<ContentHttpResult>(EconomyAdminPages.CityHistory(tokens, LivingRules.Default,
+            [new(0, 160, 40, 0, 200, 160, 0, 3)], 1));
+        var history = WebUtility.HtmlDecode(page.ResponseContent);
+        Assert.Contains("当日入库", history);
+        Assert.Contains("当日出库", history);
+        Assert.Contains("日末结余", history);
+        Assert.Matches("""<td>200</td><td>160</td><td>40</td>\s*<td>0</td><td>3</td><td>0</td>""", history);
+    }
+
+    [Fact]
+    public void CityPageRendersStockAndUnavailableState()
+    {
+        var tokens = new AntiforgeryTokenSet("token", "cookie", "name", "header");
+        var overview = new TradingCityOverview(49, 160,
+        [
+            new("ration", 3_200, 160, 40, 4_800),
+            new("clothes", 0, 16, 160, 480),
+        ]);
+        var page = Assert.IsType<ContentHttpResult>(EconomyAdminPages.City(tokens, LivingRules.Default, overview));
+        var content = WebUtility.HtmlDecode(page.ResponseContent);
+        Assert.Contains("基础口粮", content);
+        Assert.Contains(">3200</td>", content);
+        Assert.Contains(">4800</td>", content);
+        Assert.Contains(">补货中</td>", content);
+        Assert.Contains("普通衣服", content);
+        Assert.Contains(">库存告急</td>", content);
+
+        var unavailable = Assert.IsType<ContentHttpResult>(EconomyAdminPages.City(tokens, LivingRules.Default, null));
+        Assert.Contains("当前世界未启用城市", WebUtility.HtmlDecode(unavailable.ResponseContent));
+    }
+
     [Fact]
     public void BotChartUsesEachDaysObservedPopulationForFullDayCapacity()
     {
@@ -187,12 +278,14 @@ public sealed class AdminApiTests
         await using var baseFactory = environment.CreateFactory();
         await using var factory = Configure(baseFactory);
         using var client = CreateClient(factory);
-        using var account = await client.PostAsJsonAsync("/accounts", new { username = AdminName, password = PlayerPassword });
+        using var gameClient = factory.CreateGameClient(new());
+        using var account = await gameClient.PostAsJsonAsync("/accounts", new { username = AdminName, password = PlayerPassword });
         Assert.Equal(HttpStatusCode.Created, account.StatusCode);
         var playerToken = (await account.Content.ReadFromJsonAsync<JsonObject>())!["token"]!.GetValue<string>();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", playerToken);
-        using var playerSession = await client.GetAsync("/session");
+        gameClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", playerToken);
+        using var playerSession = await gameClient.GetAsync("/session");
         Assert.Equal(HttpStatusCode.OK, playerSession.StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", playerToken);
         using var denied = await client.GetAsync("/admin");
         AssertRedirect(denied, "/admin/login");
 
@@ -204,14 +297,15 @@ public sealed class AdminApiTests
         AssertRedirect(login, "/admin");
         var cookie = AssertSecureCookie(login, "__Secure-MarketEra.Admin");
         client.DefaultRequestHeaders.Authorization = null;
+        gameClient.DefaultRequestHeaders.Authorization = null;
         using var gameRequest = new HttpRequestMessage(HttpMethod.Get, "/session");
         gameRequest.Headers.TryAddWithoutValidation("Cookie", cookie.Split(';')[0]);
-        using var notAPlayer = await client.SendAsync(gameRequest);
+        using var notAPlayer = await gameClient.SendAsync(gameRequest);
         Assert.Equal(HttpStatusCode.Unauthorized, notAPlayer.StatusCode);
 
         using var admin = await client.GetAsync("/admin");
         Assert.Equal(HttpStatusCode.OK, admin.StatusCode);
-        var configuration = factory.Services.GetRequiredService<IConfiguration>();
+        var configuration = factory.AdminServices.GetRequiredService<IConfiguration>();
         configuration["Admin:PasswordHash"] = new PasswordHasher<string>().HashPassword(AdminName, "rotated-test-password");
         using var revoked = await client.GetAsync("/admin");
         AssertRedirect(revoked, "/admin/login");
@@ -533,18 +627,13 @@ public sealed class AdminApiTests
         Assert.Equal(new LivingIngredient("wood", 2), Assert.Single(Assert.Single(restartedRules.Recipes, r => r.Item == "display-case").Inputs));
     }
 
-    private static WebApplicationFactory<Program> Configure(WebApplicationFactory<Program> factory,
-        string? username, string? hash) => factory.WithWebHostBuilder(builder =>
-        builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["Admin:Username"] = username,
-            ["Admin:PasswordHash"] = hash,
-        })));
+    private static SplitAdminFactory Configure(WebApplicationFactory<Program> factory,
+        string? username, string? hash) => new(factory, username, hash);
 
-    private static WebApplicationFactory<Program> Configure(WebApplicationFactory<Program> factory) =>
+    private static SplitAdminFactory Configure(WebApplicationFactory<Program> factory) =>
         Configure(factory, AdminName, PasswordHash);
 
-    private static HttpClient CreateClient(WebApplicationFactory<Program> factory) => factory.CreateClient(new()
+    private static HttpClient CreateClient(SplitAdminFactory factory) => factory.Admin.CreateClient(new()
     {
         BaseAddress = new Uri("https://localhost"),
         AllowAutoRedirect = false,
@@ -555,6 +644,57 @@ public sealed class AdminApiTests
         using var response = await PostAsync(client, "/admin/login", await GetLoginTokenAsync(client),
             ("username", AdminName), ("password", AdminPassword));
         AssertRedirect(response, "/admin");
+    }
+
+    private sealed class SplitAdminFactory(WebApplicationFactory<Program> game, string? username, string? hash) : IAsyncDisposable
+    {
+        public WebApplicationFactory<Program> Game { get; } = game;
+        public WebApplicationFactory<AdminProgram> Admin { get; } = new WebApplicationFactory<AdminProgram>()
+            .WithWebHostBuilder(builder =>
+            {
+                builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Admin:Username"] = username,
+                    ["Admin:PasswordHash"] = hash,
+                    ["InternalApi:BaseUrl"] = "http://127.0.0.1:5101",
+                }));
+                builder.ConfigureServices(services =>
+                {
+                    services.RemoveAll<IAdminGameClient>();
+                    services.AddSingleton<IAdminGameClient>(new DirectGameClient(game));
+                });
+            });
+        public IServiceProvider Services => Game.Services;
+        public IServiceProvider AdminServices => Admin.Services;
+        public SplitAdminFactory WithWebHostBuilder(Action<IWebHostBuilder> configure) =>
+            new(Game.WithWebHostBuilder(configure), username, hash);
+        public HttpClient CreateClient(WebApplicationFactoryClientOptions options) => Admin.CreateClient(options);
+        public HttpClient CreateGameClient(WebApplicationFactoryClientOptions options) => Game.CreateClient(options);
+        public async ValueTask DisposeAsync()
+        {
+            await Admin.DisposeAsync();
+            await Game.DisposeAsync();
+        }
+    }
+
+    private sealed class DirectGameClient(WebApplicationFactory<Program> game) : IAdminGameClient
+    {
+        private TradingHost Host => game.Services.GetRequiredService<TradingHost>();
+        public Task<LivingRules> GetRulesAsync(CancellationToken cancellationToken = default) => Host.GetLivingRulesAsync();
+        public Task<TradingCityOverview?> GetCityAsync(CancellationToken cancellationToken = default) => Host.GetCityOverviewAsync();
+        public async Task<AdminHistory<CityWarehouseDay>> GetCityHistoryAsync(int page, CancellationToken cancellationToken = default)
+        {
+            var (rules, days) = await Host.GetCityHistoryAsync(page);
+            return new(rules, days);
+        }
+        public Task<BotWorkNow> GetBotsAsync(CancellationToken cancellationToken = default) => Host.GetBotWorkNowAsync();
+        public async Task<AdminHistory<BotWorkDay>> GetBotHistoryAsync(int page, CancellationToken cancellationToken = default)
+        {
+            var (rules, days) = await Host.GetBotWorkHistoryAsync(page);
+            return new(rules, days);
+        }
+        public Task<LivingRules> ApplyRuleAsync(AdminRuleCommand command, CancellationToken cancellationToken = default) =>
+            Host.ApplyAdminCommandAsync(command);
     }
 
     private static async Task<string> GetLoginTokenAsync(HttpClient client)

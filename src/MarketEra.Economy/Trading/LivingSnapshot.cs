@@ -31,5 +31,10 @@ public sealed record BotQuoteStreak(string Item, int Hours);
 public sealed record LivingPlayerSnapshot(Guid PlayerId, LivingAccountSnapshot State);
 public sealed record CityConsumptionSnapshot(int Population, int RationsNeeded, int ClothesNeeded,
     long RationsConsumed, long ClothesConsumed, long? ClothesCycleAnchorHour = null);
+public sealed record TradingCityOverview(long Hour, int Population, CityWarehouseStock[] Warehouse);
+public sealed record CityWarehouseStock(string Item, int Quantity, int DailyDemand, int PendingDemand, int ReserveTarget);
+public sealed record CityWarehouseOpening(int Rations, int Clothes, long RationsConsumed, long ClothesConsumed);
+public sealed record CityWarehouseFlows(long RationsReceived, long RationsIssued, long ClothesReceived, long ClothesIssued);
 public sealed record LivingSnapshot(LivingRules Rules, LivingPlayerSnapshot[] Players, LivingAccountSnapshot[] Bots,
-    long LastBatchId, long LastAssetId, HousingSnapshot? Housing = null, CityConsumptionSnapshot? City = null);
+    long LastBatchId, long LastAssetId, HousingSnapshot? Housing = null, CityConsumptionSnapshot? City = null,
+    CityWarehouseOpening? CityOpening = null);

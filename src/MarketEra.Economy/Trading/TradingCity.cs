@@ -10,8 +10,22 @@ public sealed partial class TradingWorld
     private const int CityEmergencyDays = 10;
     private const int CityNeutralDays = (CityEmergencyDays + CityReserveDays) / 2;
     private CityConsumptionSnapshot? _city;
+    private CityWarehouseOpening? _cityOpening;
 
     private static bool IsCityBuyer(Account account) => account.PlayerId == CityBuyerId;
+
+    public TradingCityOverview? CityOverview()
+    {
+        if (_city is not { } city || !_players.TryGetValue(CityBuyerId, out var buyer)) return null;
+        var warehouse = CityNeeds.Select(need =>
+        {
+            var dailyDemand = checked(city.Population * 24 / need.Interval);
+            var pending = need.Item == "ration" ? city.RationsNeeded : city.ClothesNeeded;
+            return new CityWarehouseStock(need.Item, AvailableUnits(buyer, need.Item), dailyDemand, pending,
+                checked(dailyDemand * CityReserveDays));
+        }).ToArray();
+        return new(Hour, city.Population, warehouse);
+    }
 
     public static TradingWorld CreateCityWorld()
     {
@@ -21,6 +35,26 @@ public sealed partial class TradingWorld
         world._players.Add(CityBuyerId, buyer);
         world._city = new(CityPopulation, 0, 0, 0, 0, ClothesCycleAnchorHour: 1);
         return world;
+    }
+
+    private CityWarehouseOpening? ReadCityWarehouseTotals()
+    {
+        if (_city is not { } city) return null;
+        var buyer = _players[CityBuyerId];
+        return new(AvailableUnits(buyer, "ration"), AvailableUnits(buyer, "clothes"),
+            city.RationsConsumed, city.ClothesConsumed);
+    }
+
+    public CityWarehouseFlows? CompletedCityWarehouseFlows()
+    {
+        if (Hour == 0 || Hour % 24 != 0 || _cityOpening is not { } opening ||
+            ReadCityWarehouseTotals() is not { } closing) return null;
+
+        var rationsIssued = closing.RationsConsumed - opening.RationsConsumed;
+        var clothesIssued = closing.ClothesConsumed - opening.ClothesConsumed;
+        // Include purchases issued immediately, even when they never increase closing stock.
+        return new(closing.Rations - opening.Rations + rationsIssued, rationsIssued,
+            closing.Clothes - opening.Clothes + clothesIssued, clothesIssued);
     }
 
     private void UpgradeCityClothingRules()

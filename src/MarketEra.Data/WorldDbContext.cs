@@ -21,6 +21,7 @@ public sealed class WorldDbContext(DbContextOptions<WorldDbContext> options) : D
         TradingParticipantRows.Configure(modelBuilder);
         LivingRuleRows.Configure(modelBuilder);
         BotWorkDays.Configure(modelBuilder);
+        CityWarehouseDays.Configure(modelBuilder);
     }
 
     // The host supplies exactly the last committed state. Attach only changed rows, not the entire world.
@@ -43,7 +44,7 @@ public sealed class WorldDbContext(DbContextOptions<WorldDbContext> options) : D
         value => BigInteger.CreateChecked(value), value => Int128.CreateChecked(value));
 }
 
-internal sealed record TradingWorldRow(int Id, long Hour, long LastOrderId, bool HasOrders, string? LivingState = null)
+public sealed record TradingWorldRow(int Id, long Hour, long LastOrderId, bool HasOrders, string? LivingState = null)
 {
-    internal const int SingletonId = 1;
+    public const int SingletonId = 1;
 }
