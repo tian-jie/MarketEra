@@ -50,7 +50,7 @@ The scene editor does not show the layout before running. Preview starts on the 
 
 Set **Api Base Url** on `PlayScreen` explicitly for a separate local or WeChat API origin. For Docker Web deployment, packaging adds a marker to the image's `index.html` that makes `PlayScreen` use `location.origin` for HTTP and `/market/stream` regardless of the saved scene value. Local preview and WeChat do not receive this marker. Local Creator preview can set `http://127.0.0.1:5000`; WeChat builds must set their allowed HTTPS API domain. Check that `GET /market` succeeds. The browser uses `fetch` and `WebSocket`; WeChat uses `wx.request` and `wx.connectSocket`. The stream URL uses `ws://` for local HTTP or `wss://` for HTTPS and ends in `/market/stream`.
 
-For local economy administration, open `https://localhost:5443/admin` on the API host after [enabling its HTTPS listener and admin credentials](../../src/MarketEra.Api/Admin/README.md#local-cocos-preview-and-admin-on-one-api-process). The local setup can prompt for the password at startup. Do not append `/admin` to the Creator Preview origin. The dashboard edits individual table records; use PostgreSQL mode for relational storage, or file-snapshot mode for local compatibility testing.
+For local economy administration, start the independent game and admin processes with [`scripts/dev-admin.mjs`](../../src/MarketEra.Admin.Api/Admin/README.md) and open the development proxy's `/admin` route. Do not append `/admin` to the Creator Preview or game API origin. The existing C# dashboard sends single-record commands through the loopback game service boundary; the game remains the sole PostgreSQL writer.
 
 ## Account and trading screen
 

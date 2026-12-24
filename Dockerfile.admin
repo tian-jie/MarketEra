@@ -1,0 +1,22 @@
+FROM node:22 AS admin-ui
+WORKDIR /src/client/adminui
+COPY ["client/adminui/package.json", "client/adminui/package-lock.json", "./"]
+RUN npm ci
+COPY ["client/adminui/", "./"]
+RUN npm run build
+
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY ["MarketEra.sln", "./"]
+COPY ["src/", "src/"]
+COPY ["tests/", "tests/"]
+RUN dotnet restore MarketEra.sln && dotnet publish src/MarketEra.Admin.Api/MarketEra.Admin.Api.csproj \
+    --configuration Release --no-restore --output /app/publish
+COPY --from=admin-ui /src/client/adminui/dist/ /app/publish/wwwroot/
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
+WORKDIR /app
+COPY --from=build /app/publish ./
+ENV ASPNETCORE_URLS=http://+:8081 ASPNETCORE_ENVIRONMENT=Production
+EXPOSE 8081
+ENTRYPOINT ["dotnet", "MarketEra.Admin.Api.dll"]

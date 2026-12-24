@@ -1,6 +1,9 @@
 *
 
 !Dockerfile
+!Dockerfile.admin
+!client/adminui/
+!client/adminui/**
 !MarketEra.sln
 !src/
 !src/**
@@ -12,6 +15,8 @@
 **/bin
 **/obj
 **/TestResults
+client/adminui/node_modules
+client/adminui/dist
 **/.env
 **/.env.*
 **/appsettings.Local.json

@@ -7,6 +7,69 @@ namespace MarketEra.Economy.Tests;
 public sealed class LivingEconomyTests
 {
     [Fact]
+    public void CityWarehouseFlowsCountImmediateDistributionAndResetAtMidnight()
+    {
+        var seed = TradingWorld.CreateCityWorld().Capture();
+        var seller = Guid.NewGuid();
+        var living = seed.Living!;
+        var world = new TradingWorld(seed with
+        {
+            Players = [.. seed.Players, new(seller, new(0, [new("ration", 200), new("clothes", 200)]))],
+            Bots = [],
+            Living = living with
+            {
+                Bots = [],
+                Players = [.. living.Players, new(seller, new(
+                    [new(living.LastBatchId + 1, "ration", 200, 0, seller, null, "startup", []),
+                     new(living.LastBatchId + 2, "clothes", 200, 0, seller, null, "startup", [])], null, []))],
+                LastBatchId = living.LastBatchId + 2,
+            },
+        });
+        AdvanceTo(world, 7);
+        foreach (var item in new[] { "ration", "clothes" })
+        {
+            var bid = world.Quotes().Single(quote => quote.Category == item).Bid!.Value;
+            Assert.Equal(0, world.PlaceOrder(seller, item, "sell", 200, bid).Remaining);
+        }
+
+        world = new TradingWorld(world.Capture());
+        AdvanceTo(world, 24);
+        Assert.Equal(new CityWarehouseFlows(200, 160, 200, 160), world.CompletedCityWarehouseFlows());
+        Assert.All(world.CityOverview()!.Warehouse, stock => Assert.Equal(40, stock.Quantity));
+
+        AdvanceTo(world, 48);
+        Assert.Equal(new CityWarehouseFlows(0, 40, 0, 0), world.CompletedCityWarehouseFlows());
+    }
+
+    [Fact]
+    public void CityOverviewReportsResidentsAndWarehouseDemand()
+    {
+        var seed = TradingWorld.CreateCityWorld().Capture();
+        var buyer = Assert.Single(seed.Players);
+        var world = new TradingWorld(seed with
+        {
+            Players = [buyer with { Portfolio = buyer.Portfolio with
+            {
+                Holdings = [new("ration", 3_200), new("clothes", 240)],
+            } }],
+            Living = seed.Living! with
+            {
+                City = seed.Living.City! with { RationsNeeded = 40, ClothesNeeded = 120 },
+            },
+        });
+
+        var overview = Assert.IsType<TradingCityOverview>(world.CityOverview());
+        Assert.Equal((0, 160), (overview.Hour, overview.Population));
+        Assert.Equal(
+            [
+                new CityWarehouseStock("ration", 3_200, 160, 40, 4_800),
+                new CityWarehouseStock("clothes", 240, 16, 120, 480),
+            ],
+            overview.Warehouse);
+        Assert.Null(new TradingWorld(LivingRules.Default).CityOverview());
+    }
+
+    [Fact]
     public void ExpandingAnExistingCityPreservesJobsAndOnlySeedsNewBotsOnce()
     {
         var seed = TradingWorld.CreateCityWorld().Capture();

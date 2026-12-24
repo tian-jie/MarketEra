@@ -26,6 +26,7 @@ public sealed class TradingPersistenceTests
                      "trading_worlds", "trading_markets", "trading_price_history", "trading_intraday_points",
                      "trading_daily_candles", "trading_players", "trading_accounts", "trading_bots",
                      "trading_player_holdings", "trading_bot_holdings", "trading_fills", "trading_orders", "trading_bot_work_days",
+                     "trading_city_warehouse_days",
                      "living_settings", "living_catalog", "living_recipes", "living_recipe_inputs",
                      "living_housing_settings", "living_housing_plans",
                  })
@@ -273,6 +274,72 @@ public sealed class TradingPersistenceTests
         Assert.Equal(new long[] { 10, 9 }, (await persistence.ReadBotWorkHistoryAsync(2)).Select(day => day.Day));
         await postgres.ResetLivingAsync(settings);
         Assert.Empty(await persistence.ReadBotWorkHistoryAsync(1));
+    }
+
+    [PostgresFact]
+    public async Task CityHistoryRecordsOnlyCommittedDayEndsAndSurvivesRestartUntilReset()
+    {
+        await using var postgres = await PostgresSchema.CreateAsync();
+        var persistence = postgres.CreatePersistence();
+        await persistence.LoadAsync();
+        var seed = TradingWorld.CreateCityWorld().Capture();
+        var buyer = Assert.Single(seed.Players);
+        seed.Players[0] = buyer with { Portfolio = new(0, [new("ration", 17), new("clothes", 3)]) };
+        var living = seed.Living!;
+        living.Players[0] = new(buyer.Id, new(
+            [new(living.LastBatchId + 1, "ration", 17, 0, null, null, "startup", []),
+             new(living.LastBatchId + 2, "clothes", 3, 0, null, null, "startup", [])], null, []));
+        await persistence.SaveAsync(new(seed with
+        {
+            Hour = 46,
+            Living = living with
+            {
+                LastBatchId = living.LastBatchId + 2,
+                City = living.City! with { RationsConsumed = 9, ClothesConsumed = 6 },
+                CityOpening = new(12, 3, 5, 6),
+            },
+        }, []), null);
+        await postgres.ExecuteAsync("""
+            ALTER TABLE trading_city_warehouse_days DROP COLUMN "RationsReceived", DROP COLUMN "RationsIssued",
+                DROP COLUMN "ClothesReceived", DROP COLUMN "ClothesIssued";
+            INSERT INTO trading_city_warehouse_days VALUES (0, 160, 12, 3);
+            """);
+        var settings = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Living:ResetConfirmation"] = "DELETE-MARKETERA-DATA",
+        }).Build();
+        var host = new TradingHost(persistence, TimeProvider.System, settings);
+        await host.InitializeAsync();
+        var legacy = new CityWarehouseDay(0, 160, 12, 3);
+        Assert.Equal(legacy, Assert.Single(await persistence.ReadCityHistoryAsync(1)));
+        await host.AdvanceHourAsync();
+        Assert.Equal(legacy, Assert.Single(await persistence.ReadCityHistoryAsync(1)));
+
+        await postgres.ExecuteAsync("ALTER TABLE trading_city_warehouse_days ADD CONSTRAINT test_reject_first_day CHECK (\"Day\" = 0)");
+        await Assert.ThrowsAsync<DbUpdateException>(() => host.AdvanceHourAsync());
+        Assert.Equal(47, (await host.GetMarketAsync()).Hour);
+        Assert.Equal(47, (await persistence.LoadAsync())!.World.Hour);
+        Assert.Equal(legacy, Assert.Single(await persistence.ReadCityHistoryAsync(1)));
+        await postgres.ExecuteAsync("ALTER TABLE trading_city_warehouse_days DROP CONSTRAINT test_reject_first_day");
+        await host.AdvanceHourAsync();
+
+        var restarted = new TradingHost(postgres.CreatePersistence(), TimeProvider.System, settings);
+        await restarted.InitializeAsync();
+        await restarted.RegisterAsync("CityHistoryObserver", "test-password");
+        await restarted.AdvanceHourAsync();
+        Assert.Equal(0, (await restarted.GetCityOverviewAsync())!.Warehouse.Single(stock => stock.Item == "ration").Quantity);
+        Assert.Equal([new CityWarehouseDay(1, 160, 17, 3, 9, 4, 0, 0), legacy],
+            (await restarted.GetCityHistoryAsync(1)).Days);
+
+        await postgres.ExecuteAsync("""
+            INSERT INTO trading_city_warehouse_days ("Day", "Population", "Rations", "Clothes")
+            SELECT day, 160, 0, 0 FROM generate_series(2, 30) AS day;
+            """);
+        Assert.Equal(Enumerable.Range(1, 30).Reverse().Select(day => (long)day).Append(0),
+            (await persistence.ReadCityHistoryAsync(1)).Select(day => day.Day));
+        Assert.Equal(0L, Assert.Single(await persistence.ReadCityHistoryAsync(2)).Day);
+        await postgres.ResetLivingAsync(settings);
+        Assert.Empty(await persistence.ReadCityHistoryAsync(1));
     }
 
     [PostgresFact]

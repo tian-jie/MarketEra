@@ -1,4 +1,3 @@
-using MarketEra.Api.Services;
 using MarketEra.Economy.Trading;
 using Microsoft.EntityFrameworkCore;
 

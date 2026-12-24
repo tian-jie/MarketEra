@@ -18,6 +18,7 @@ internal static partial class EconomyAdminPages
         h2{margin:0;font-size:1.45rem}p{margin:.45rem 0 1rem}.hint,.count{color:var(--muted)}.count{font-size:.88rem}.badge{color:#1e40af;background:#eaf1ff;border-radius:4rem;padding:.15rem .65rem;margin-left:.35rem;white-space:nowrap}
         .scroll{overflow:auto;border:1px solid var(--line);border-radius:.65rem}table{border-collapse:collapse;width:100%;text-align:left}th,td{padding:.65rem .85rem;border-bottom:1px solid var(--line);overflow-wrap:anywhere}th{background:#edf4ff;color:var(--deep);white-space:nowrap;font-size:.89rem}tbody tr:last-child td{border-bottom:0}tbody tr:nth-child(even){background:#f8faff}td:last-child{white-space:nowrap}.edit{font-weight:650}
         .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:1rem;margin:1.15rem 0}.login .grid{grid-template-columns:1fr}label{display:block;font-weight:650}input:not([type=checkbox]),select{display:block;width:100%;margin-top:.3rem;padding:.62rem .7rem;border:1px solid #acbfd9;border-radius:.5rem;background:white;color:#142646;font:inherit}input[readonly]{background:#eef4fc}fieldset{border:1px solid var(--line);border-radius:.65rem;margin:0 0 1rem;padding:.85rem 1rem}legend{font-weight:700;color:var(--deep)}
+        .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:1rem;margin:1rem 0 1.25rem}.metric{padding:1rem;border:1px solid var(--line);border-radius:.65rem;background:#f8faff}.metric dt{color:var(--muted);font-size:.9rem}.metric dd{margin:.15rem 0 0;font-size:1.65rem;font-weight:750;color:var(--deep)}
         button,.button{display:inline-flex;align-items:center;justify-content:center;background:var(--blue);color:white;border:1px solid transparent;border-radius:.55rem;padding:.55rem .9rem;font:inherit;font-weight:700;cursor:pointer}button:hover,.button:hover{background:#1e40af;text-decoration:none}.secondary{background:white;border-color:var(--line);color:var(--deep)}.secondary:hover{background:#eaf1ff}.hero button{background:transparent;border-color:#a7c3ff}.hero button:hover{background:#ffffff20}.actions{justify-content:flex-start}
         .notice{padding:.75rem 1rem;border-radius:.55rem;margin:0 0 .9rem;background:#e7f6ef;color:#155338}.error{background:#fff0ed;color:#962b23}
         .input-group{padding:1rem 0;border-top:1px solid var(--line)}.input-group h3{margin:.25rem 0}.input-group .scroll{margin-top:.65rem}.danger{background:#a52a2a}.danger:hover{background:#7f1d1d}
@@ -183,6 +184,7 @@ internal static partial class EconomyAdminPages
     private static string Navigation(string table, LivingRules rules) => "<nav aria-label=\"管理分类\"><ul class=\"tabs\">" +
         string.Concat(EconomyAdminTables.Sections.Where(s => s.Id != "housing" || rules.Housing is not null)
             .Select(s => NavigationTab(Url(s.Id), s.Title, s.Id == table))) +
+        NavigationTab("/admin/city", "城市概况", table is "city" or "city-history") +
         NavigationTab("/admin/bots", "机器人现况", table == "bots") +
         NavigationTab("/admin/bots/history", "机器人历史", table == "bot-history") + "</ul></nav>";
 

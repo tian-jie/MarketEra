@@ -23,11 +23,21 @@ public sealed class TradingPersistence(IServiceScopeFactory scopes)
         return save;
     }
 
-    public async Task SaveAsync(TradingSave save, TradingSave? previous)
+    public Task SaveAsync(TradingSave save, TradingSave? previous) => SaveAsync(save, previous, null);
+
+    internal async Task SaveAsync(TradingSave save, TradingSave? previous, CityWarehouseDay? cityDay)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<WorldDbContext>();
+        if (cityDay is not null) db.Add(cityDay);
         await WriteWorldAsync(db, save, previous);
+    }
+
+    internal async Task<CityWarehouseDay[]> ReadCityHistoryAsync(int page)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<WorldDbContext>();
+        return await CityWarehouseDays.ReadPageAsync(db, page);
     }
 
     internal async Task<BotWorkDay[]> ReadBotWorkHistoryAsync(int page)
@@ -50,7 +60,7 @@ public sealed class TradingPersistence(IServiceScopeFactory scopes)
         var state = JsonSerializer.Deserialize<PostgresLivingState>(payload, Json)
             ?? throw new InvalidDataException("Living economy state is empty.");
         var living = new LivingSnapshot(rules ?? throw new InvalidDataException("Living rules are missing."),
-            state.Players, state.Bots, state.LastBatchId, state.LastAssetId, state.Housing, state.City);
+            state.Players, state.Bots, state.LastBatchId, state.LastAssetId, state.Housing, state.City, state.CityOpening);
         return save with { World = save.World with { Living = living } };
     }
 
@@ -68,8 +78,9 @@ public sealed class TradingPersistence(IServiceScopeFactory scopes)
     private static TradingWorldRow ToWorldRow(TradingSnapshot world) => new(TradingWorldRow.SingletonId,
         world.Hour, world.LastOrderId, world.Orders is not null,
         world.Living is not { } living ? null : JsonSerializer.Serialize(new PostgresLivingState(
-            living.Players, living.Bots, living.LastBatchId, living.LastAssetId, living.Housing, living.City), Json));
+            living.Players, living.Bots, living.LastBatchId, living.LastAssetId, living.Housing, living.City, living.CityOpening), Json));
 
     private sealed record PostgresLivingState(LivingPlayerSnapshot[] Players, LivingAccountSnapshot[] Bots,
-        long LastBatchId, long LastAssetId, HousingSnapshot? Housing, CityConsumptionSnapshot? City = null);
+        long LastBatchId, long LastAssetId, HousingSnapshot? Housing, CityConsumptionSnapshot? City = null,
+        CityWarehouseOpening? CityOpening = null);
 }
