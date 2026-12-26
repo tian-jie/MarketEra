@@ -24,6 +24,10 @@ public static class WorldDatabase
 
         if (await TableExistsAsync(db, "trading_worlds"))
         {
+            if (!await ColumnExistsAsync(db, "trading_accounts", "LastAuthenticatedAt"))
+                await db.Database.ExecuteSqlRawAsync("""
+                    ALTER TABLE trading_accounts ADD COLUMN IF NOT EXISTS "LastAuthenticatedAt" timestamp with time zone
+                    """);
             if (!await ColumnExistsAsync(db, "living_recipes", "ToolHours"))
                 await db.Database.ExecuteSqlRawAsync("""ALTER TABLE living_recipes ADD COLUMN IF NOT EXISTS "ToolHours" integer""");
             if (!await ColumnExistsAsync(db, "trading_daily_candles", "Volume"))

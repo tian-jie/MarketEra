@@ -60,7 +60,8 @@ public sealed class TradingPersistence(IServiceScopeFactory scopes)
         var state = JsonSerializer.Deserialize<PostgresLivingState>(payload, Json)
             ?? throw new InvalidDataException("Living economy state is empty.");
         var living = new LivingSnapshot(rules ?? throw new InvalidDataException("Living rules are missing."),
-            state.Players, state.Bots, state.LastBatchId, state.LastAssetId, state.Housing, state.City, state.CityOpening);
+            state.Players, state.Bots, state.LastBatchId, state.LastAssetId, state.Housing, state.City, state.CityOpening,
+            state.BotTarget, state.ResidentRatioTenThousandths);
         return save with { World = save.World with { Living = living } };
     }
 
@@ -78,9 +79,10 @@ public sealed class TradingPersistence(IServiceScopeFactory scopes)
     private static TradingWorldRow ToWorldRow(TradingSnapshot world) => new(TradingWorldRow.SingletonId,
         world.Hour, world.LastOrderId, world.Orders is not null,
         world.Living is not { } living ? null : JsonSerializer.Serialize(new PostgresLivingState(
-            living.Players, living.Bots, living.LastBatchId, living.LastAssetId, living.Housing, living.City, living.CityOpening), Json));
+            living.Players, living.Bots, living.LastBatchId, living.LastAssetId, living.Housing, living.City, living.CityOpening,
+            living.BotTarget, living.ResidentRatioTenThousandths), Json));
 
     private sealed record PostgresLivingState(LivingPlayerSnapshot[] Players, LivingAccountSnapshot[] Bots,
         long LastBatchId, long LastAssetId, HousingSnapshot? Housing, CityConsumptionSnapshot? City = null,
-        CityWarehouseOpening? CityOpening = null);
+        CityWarehouseOpening? CityOpening = null, int BotTarget = 160, int ResidentRatioTenThousandths = 10_000);
 }

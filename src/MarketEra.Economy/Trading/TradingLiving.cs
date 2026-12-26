@@ -3,6 +3,9 @@ namespace MarketEra.Economy.Trading;
 public sealed partial class TradingWorld
 {
     private const int CityBotCount = 160;
+    private const int DefaultResidentRatioTenThousandths = 10_000;
+    private int _botTarget = CityBotCount;
+    private int _residentRatioTenThousandths = DefaultResidentRatioTenThousandths;
     private const int StandaloneBotCount = 100;
     private LivingRules _livingRules = null!;
     private long _lastBatchId;
@@ -20,13 +23,30 @@ public sealed partial class TradingWorld
             .Select(index => CreateLivingBot(index, cityLaunch)).ToArray();
     }
 
-    public bool ExpandCityBots()
+    public bool ExpandCityBots() => AlignBotsToTarget();
+
+    private bool AlignBotsToTarget()
     {
-        if (_city is null || _bots.Length >= CityBotCount) return false;
-        var recruits = Enumerable.Range(_bots.Length, CityBotCount - _bots.Length)
-            .Select(index => CreateLivingBot(index, cityLaunch: true));
-        _bots = [.. _bots, .. recruits];
-        return true;
+        if (_city is null) return false;
+        var changed = false;
+        if (_bots.Length < _botTarget)
+        {
+            var recruits = Enumerable.Range(_bots.Length, _botTarget - _bots.Length)
+                .Select(index => CreateLivingBot(index, cityLaunch: true));
+            _bots = [.. _bots, .. recruits];
+            changed = true;
+        }
+        for (var index = 0; index < _bots.Length; index++)
+        {
+            var dormant = index >= _botTarget;
+            var life = _bots[index].Living!;
+            if (life.Dormant == dormant) continue;
+            if (dormant)
+                foreach (var order in _bots[index].Orders.Values.ToArray()) Cancel(order);
+            life.Dormant = dormant;
+            changed = true;
+        }
+        return changed;
     }
 
     private Account CreateLivingBot(int index, bool cityLaunch)
@@ -171,7 +191,7 @@ public sealed partial class TradingWorld
 
     private LivingSnapshot CaptureLiving() => new(_livingRules.Copy(),
         _players.Select(player => new LivingPlayerSnapshot(player.Key, CaptureLivingAccount(player.Value.Living!))).ToArray(),
-        _bots.Select(bot => CaptureLivingAccount(bot.Living!)).ToArray(), _lastBatchId, _lastAssetId, _housing?.Capture(), _city, _cityOpening);
+        _bots.Select(bot => CaptureLivingAccount(bot.Living!)).ToArray(), _lastBatchId, _lastAssetId, _housing?.Capture(), _city, _cityOpening, _botTarget, _residentRatioTenThousandths);
 
     private void RestoreLiving(LivingSnapshot snapshot)
     {
@@ -179,6 +199,8 @@ public sealed partial class TradingWorld
         _housing = CreateHousing(_livingRules, snapshot.Housing);
         _city = snapshot.City;
         _cityOpening = snapshot.CityOpening;
+        _botTarget = snapshot.BotTarget;
+        _residentRatioTenThousandths = snapshot.ResidentRatioTenThousandths;
         _lastBatchId = snapshot.LastBatchId;
         _lastAssetId = snapshot.LastAssetId;
         foreach (var player in snapshot.Players) RestoreLivingAccount(_players[player.PlayerId], player.State);
@@ -191,7 +213,7 @@ public sealed partial class TradingWorld
         life.WorkQueue.ToArray(), life.LastWorkId, life.WorkFailures.ToArray(), life.OmittedWorkFailures,
         life.BotProductionTarget, life.BotFunding,
         life.BotQuoteStreaks.Select(entry => new BotQuoteStreak(entry.Key, entry.Value)).ToArray(),
-        life.BotFundingIdleHours, life.BotFundingStockMark);
+        life.BotFundingIdleHours, life.BotFundingStockMark, life.Dormant);
 
     private static void RestoreLivingAccount(Account account, LivingAccountSnapshot snapshot)
     {
@@ -200,7 +222,8 @@ public sealed partial class TradingWorld
             Job = CopyJob(snapshot.Job), LegacySkills = snapshot.Skills?.ToArray(), ActiveWork = snapshot.ActiveWork,
             LastWorkId = snapshot.LastWorkId, OmittedWorkFailures = snapshot.OmittedWorkFailures,
             BotProductionTarget = snapshot.BotProductionTarget, BotFunding = snapshot.BotFunding,
-            BotFundingIdleHours = snapshot.BotFundingIdleHours, BotFundingStockMark = snapshot.BotFundingStockMark
+            BotFundingIdleHours = snapshot.BotFundingIdleHours, BotFundingStockMark = snapshot.BotFundingStockMark,
+            Dormant = snapshot.Dormant
         };
         account.Living = life;
         life.WorkQueue.AddRange(snapshot.WorkQueue ?? []);
@@ -286,6 +309,7 @@ public sealed partial class TradingWorld
         public bool BotFunding { get; set; }
         public int BotFundingIdleHours { get; set; }
         public int? BotFundingStockMark { get; set; }
+        public bool Dormant { get; set; }
         public Dictionary<string, int> BotQuoteStreaks { get; } = new(StringComparer.Ordinal);
         public LivingWork? ActiveWork { get; set; }
         public List<LivingWork> WorkQueue { get; } = [];

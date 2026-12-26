@@ -12,6 +12,7 @@ internal interface IAdminGameClient
     Task<BotWorkNow> GetBotsAsync(CancellationToken cancellationToken = default);
     Task<AdminHistory<BotWorkDay>> GetBotHistoryAsync(int page, CancellationToken cancellationToken = default);
     Task<LivingRules> ApplyRuleAsync(AdminRuleCommand command, CancellationToken cancellationToken = default);
+    Task<TradingCityOverview> ApplyPopulationAsync(PopulationMixCommand command, CancellationToken cancellationToken = default);
 }
 
 internal sealed record AdminHistory<T>(LivingRules Rules, T[] Days);
@@ -40,6 +41,17 @@ internal sealed class HttpAdminGameClient(HttpClient http) : IAdminGameClient
             throw new AdminGatewayException(error?.GetValueOrDefault("message") ?? "The game API rejected the change.");
         }
         return (await response.Content.ReadFromJsonAsync<LivingRules>(cancellationToken: cancellationToken))!;
+    }
+
+    public async Task<TradingCityOverview> ApplyPopulationAsync(PopulationMixCommand command, CancellationToken cancellationToken = default)
+    {
+        using var response = await http.PostAsJsonAsync("/internal/admin/v1/population", command, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            var error = await response.Content.ReadFromJsonAsync<Dictionary<string, string>>(cancellationToken: cancellationToken);
+            throw new AdminGatewayException(error?.GetValueOrDefault("message") ?? "The game API rejected the change.");
+        }
+        return (await response.Content.ReadFromJsonAsync<TradingCityOverview>(cancellationToken: cancellationToken))!;
     }
 
     private async Task<T> ReadAsync<T>(string path, CancellationToken cancellationToken)

@@ -11,6 +11,12 @@ namespace MarketEra.Api.Tests;
 public sealed class TradingPersistenceTests
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+
+    private sealed class MutableClock(DateTimeOffset start) : TimeProvider
+    {
+        public DateTimeOffset UtcNow { get; set; } = start;
+        public override DateTimeOffset GetUtcNow() => UtcNow;
+    }
     private static readonly Int128 WideValue = (Int128)decimal.MaxValue + 12_345;
 
     [PostgresFact]
@@ -187,6 +193,47 @@ public sealed class TradingPersistenceTests
 
         await new TradingHost(persistence, TimeProvider.System, settings).InitializeAsync();
         AssertSave(upgraded, await persistence.LoadAsync());
+    }
+
+    [PostgresFact]
+    public async Task LastAuthenticatedAtUpdatesOnRegisterAndLoginButNotOnFailure()
+    {
+        await using var postgres = await PostgresSchema.CreateAsync();
+        var clock = new MutableClock(new DateTimeOffset(2026, 3, 1, 8, 0, 0, TimeSpan.Zero));
+        var first = new TradingHost(postgres.CreatePersistence(), clock, new ConfigurationBuilder().Build());
+        await first.InitializeAsync();
+        var registered = await first.RegisterAsync("OldTrader", "existing-password");
+
+        var created = Assert.Single((await postgres.CreatePersistence().LoadAsync())!.Accounts);
+        Assert.Equal(clock.UtcNow, created.LastAuthenticatedAt);
+
+        var restarted = new TradingHost(postgres.CreatePersistence(), clock, new ConfigurationBuilder().Build());
+        await restarted.InitializeAsync();
+        var unauthorized = await Assert.ThrowsAsync<TradingException>(() => restarted.GetPortfolioAsync(registered.Token));
+        Assert.Equal("unauthorized", unauthorized.Code);
+        await Assert.ThrowsAsync<TradingException>(() => restarted.LoginAsync("OldTrader", "wrong-password"));
+        Assert.Equal(clock.UtcNow, Assert.Single((await postgres.CreatePersistence().LoadAsync())!.Accounts).LastAuthenticatedAt);
+
+        clock.UtcNow = clock.UtcNow.AddHours(2);
+        await restarted.LoginAsync("OldTrader", "existing-password");
+        Assert.Equal(clock.UtcNow, Assert.Single((await postgres.CreatePersistence().LoadAsync())!.Accounts).LastAuthenticatedAt);
+    }
+
+    [PostgresFact]
+    public async Task ExistingAccountGetsNullableLastAuthenticatedAtWithoutChangingItsPassword()
+    {
+        await using var postgres = await PostgresSchema.CreateAsync();
+        var host = new TradingHost(postgres.CreatePersistence(), TimeProvider.System, new ConfigurationBuilder().Build());
+        await host.InitializeAsync();
+        await host.RegisterAsync("OldTrader", "existing-password");
+        var before = Assert.Single((await postgres.CreatePersistence().LoadAsync())!.Accounts);
+
+        await postgres.ExecuteAsync("""ALTER TABLE trading_accounts DROP COLUMN "LastAuthenticatedAt";""");
+        await WorldDatabase.InitializeAsync(postgres.Services);
+
+        var after = Assert.Single((await postgres.CreatePersistence().LoadAsync())!.Accounts);
+        Assert.Equal(before.PasswordHash, after.PasswordHash);
+        Assert.Null(after.LastAuthenticatedAt);
     }
 
     [PostgresFact]

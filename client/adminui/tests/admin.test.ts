@@ -6,6 +6,8 @@ import LoginPage from '../src/pages/LoginPage.vue'
 import RuleEditorPage from '../src/pages/RuleEditorPage.vue'
 import RuleListPage from '../src/pages/RuleListPage.vue'
 import HistoryPage from '../src/pages/HistoryPage.vue'
+import CityPage from '../src/pages/CityPage.vue'
+import BotsPage from '../src/pages/BotsPage.vue'
 import BotHistoryPage from '../src/pages/BotHistoryPage.vue'
 import { api, AdminApiError } from '../src/api'
 import { session } from '../src/session'
@@ -145,6 +147,49 @@ describe('admin authentication and rules', () => {
     expect(wrapper.text()).toContain('基础原料生产不允许耗材')
     expect(wrapper.text()).toContain('暂无生产配方')
     expect(wrapper.findAll('button').some(button => button.text().includes('新增耗材'))).toBe(true)
+  })
+})
+
+describe('population mix', () => {
+  const city = { hour: 1, population: 160, botTarget: 160, residentRatio: '1', activeBots: 160, dormantBots: 0, warehouse: [] }
+  it('submits robot count and resident ratio as strings', async () => {
+    vi.spyOn(api, 'city').mockResolvedValue(city)
+    const save = vi.spyOn(api, 'savePopulation').mockResolvedValue({ ...city, botTarget: 80, residentRatio: '1.5' })
+    const router = testRouter('/city', CityPage)
+    await router.isReady()
+    const wrapper = mount(CityPage, { global: { plugins: [router, TDesign] } })
+    await flushPromises()
+    const inputs = wrapper.findAll('input')
+    await inputs[0].setValue('80')
+    await inputs[1].setValue('1.5')
+    await wrapper.findComponent(Form).vm.$emit('submit', { validateResult: true })
+    await flushPromises()
+    expect(save).toHaveBeenCalledWith('80', '1.5')
+    expect(wrapper.text()).toContain('160 人')
+  })
+
+  it('hides the population form when the city is absent', async () => {
+    vi.spyOn(api, 'city').mockResolvedValue(null)
+    const router = testRouter('/city', CityPage)
+    await router.isReady()
+    const wrapper = mount(CityPage, { global: { plugins: [router, TDesign] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('当前世界未启用城市')
+    expect(wrapper.find('input').exists()).toBe(false)
+  })
+
+  it('shows active and dormant bots', async () => {
+    vi.spyOn(api, 'bots').mockResolvedValue({ hour: 8, rules: { catalog: [] }, bots: [
+      { index: 0, job: null, target: null, funding: false, dormant: false },
+      { index: 1, job: null, target: null, funding: false, dormant: true },
+    ] })
+    const router = testRouter('/bots', BotsPage)
+    await router.isReady()
+    const wrapper = mount(BotsPage, { global: { plugins: [router, TDesign] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('1 台在岗')
+    expect(wrapper.text()).toContain('1 台休眠')
+    expect(wrapper.text()).toContain('休眠')
   })
 })
 

@@ -27,15 +27,16 @@ public sealed record LivingAccountSnapshot(LivingBatch[] Batches, LivingJob? Job
     LivingWork? ActiveWork = null, LivingWork[]? WorkQueue = null, int LastWorkId = 0,
     LivingWorkFailure[]? WorkFailures = null, long OmittedWorkFailures = 0, string? BotProductionTarget = null,
     bool BotFunding = false, BotQuoteStreak[]? BotQuoteStreaks = null, int BotFundingIdleHours = 0,
-    int? BotFundingStockMark = null);
+    int? BotFundingStockMark = null, bool Dormant = false);
 public sealed record BotQuoteStreak(string Item, int Hours);
 public sealed record LivingPlayerSnapshot(Guid PlayerId, LivingAccountSnapshot State);
 public sealed record CityConsumptionSnapshot(int Population, int RationsNeeded, int ClothesNeeded,
     long RationsConsumed, long ClothesConsumed, long? ClothesCycleAnchorHour = null);
-public sealed record TradingCityOverview(long Hour, int Population, CityWarehouseStock[] Warehouse);
+public sealed record TradingCityOverview(long Hour, int Population, CityWarehouseStock[] Warehouse,
+    int BotTarget = 160, string ResidentRatio = "1", int ActiveBots = 0, int DormantBots = 0);
 public sealed record CityWarehouseStock(string Item, int Quantity, int DailyDemand, int PendingDemand, int ReserveTarget);
 public sealed record CityWarehouseOpening(int Rations, int Clothes, long RationsConsumed, long ClothesConsumed);
 public sealed record CityWarehouseFlows(long RationsReceived, long RationsIssued, long ClothesReceived, long ClothesIssued);
 public sealed record LivingSnapshot(LivingRules Rules, LivingPlayerSnapshot[] Players, LivingAccountSnapshot[] Bots,
     long LastBatchId, long LastAssetId, HousingSnapshot? Housing = null, CityConsumptionSnapshot? City = null,
-    CityWarehouseOpening? CityOpening = null);
+    CityWarehouseOpening? CityOpening = null, int BotTarget = 160, int ResidentRatioTenThousandths = 10_000);

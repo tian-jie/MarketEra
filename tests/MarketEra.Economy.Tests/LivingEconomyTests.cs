@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using MarketEra.Economy.Trading;
 
 namespace MarketEra.Economy.Tests;
@@ -78,6 +79,59 @@ public sealed class LivingEconomyTests
     }
 
     [Fact]
+    public void ResidentCountLocksFromActivePlayersAndBotTargetAtEachRationHour()
+    {
+        var now = new DateTimeOffset(2026, 3, 1, 0, 0, 0, TimeSpan.Zero);
+        var world = TradingWorld.CreateCityWorld();
+        world.SetPopulationParameters(80, 10_000);
+        world.NoteActivePlayers(now, [now.AddHours(-1), now.AddHours(-20)]);
+        world.AdvanceHour();
+        Assert.Equal(82, world.CityOverview()!.Population);
+
+        world.NoteActivePlayers(now, [now.AddHours(-1), now.AddHours(-20), now]);
+        world.AdvanceHour();
+        Assert.Equal(82, world.CityOverview()!.Population);
+
+        var half = TradingWorld.CreateCityWorld();
+        half.SetPopulationParameters(0, 5_000);
+        half.NoteActivePlayers(now, [now.AddHours(-1)]);
+        half.AdvanceHour();
+        Assert.Equal(1, half.CityOverview()!.Population);
+
+        var defaults = TradingWorld.CreateCityWorld();
+        defaults.AdvanceHour();
+        Assert.Equal(160, defaults.CityOverview()!.Population);
+
+        var stale = TradingWorld.CreateCityWorld();
+        stale.SetPopulationParameters(80, 10_000);
+        stale.NoteActivePlayers(now, [now.AddHours(-169)]);
+        stale.AdvanceHour();
+        Assert.Equal(80, stale.CityOverview()!.Population);
+    }
+
+    [Fact]
+    public void ClothingAndRationBidsScaleWithLockedPopulation()
+    {
+        Assert.Equal(TradingWorld.CityDailyClothingDemand(1), TradingWorld.CityDailyClothingDemand(1, 160));
+        Assert.Equal(TradingWorld.CityDailyClothingDemand(25), TradingWorld.CityDailyClothingDemand(25, 160));
+        long scaledHour = 1;
+        while (TradingWorld.CityDailyClothingDemand(scaledHour) != 16) scaledHour += 24;
+        Assert.Equal(8, TradingWorld.CityDailyClothingDemand(scaledHour, 80));
+
+        var seeded = TradingWorld.CreateCityWorld();
+        seeded.SetPopulationParameters(80, 10_000);
+        var seed = seeded.Capture();
+        var world = new TradingWorld(seed with { Bots = [], Living = seed.Living! with { Bots = [] } });
+        AdvanceTo(world, 7);
+        var overview = world.CityOverview()!;
+        Assert.Equal(80, overview.Population);
+        Assert.Equal((8, 240), (
+            overview.Warehouse.Single(stock => stock.Item == "clothes").DailyDemand,
+            overview.Warehouse.Single(stock => stock.Item == "clothes").ReserveTarget));
+        Assert.Equal(160, world.Capture().Orders!.Single(order => order.Order.Category == "ration").Order.Quantity);
+    }
+
+    [Fact]
     public void ExpandingAnExistingCityPreservesJobsAndOnlySeedsNewBotsOnce()
     {
         var seed = TradingWorld.CreateCityWorld().Capture();
@@ -97,6 +151,42 @@ public sealed class LivingEconomyTests
         Assert.Equal(before.Living.Bots.Select(bot => bot.Job?.Item), after.Living.Bots[..100].Select(bot => bot.Job?.Item));
         Assert.All(after.Bots[100..], bot => Assert.Equal(300_000, bot.Cash));
         Assert.False(new TradingWorld(after).ExpandCityBots());
+    }
+
+    [Fact]
+    public void LoweringTheBotTargetSleepsBotsAndWakingThemKeepsTheirCash()
+    {
+        var world = TradingWorld.CreateCityWorld();
+        AdvanceTo(world, 8);
+        var before = world.Capture();
+        var working = Array.FindIndex(before.Living!.Bots, bot => bot.Job is not null);
+        Assert.InRange(working, 0, 159);
+        var completes = before.Living.Bots[working].Job!.CompletesHour;
+        var cash = before.Bots[90].Cash;
+        var holdings = before.Bots[90].Holdings;
+
+        world.SetPopulationParameters(80, 10_000);
+        var sleeping = world.Capture();
+        Assert.Equal(160, sleeping.Bots.Length);
+        Assert.All(sleeping.Living!.Bots.Take(80), bot => Assert.False(bot.Dormant));
+        Assert.All(sleeping.Living.Bots.Skip(80), bot => Assert.True(bot.Dormant));
+        Assert.DoesNotContain(sleeping.Orders ?? [], order => order.BotIndex >= 80);
+        Assert.Equal(cash, sleeping.Bots[90].Cash);
+        Assert.Equal(holdings, sleeping.Bots[90].Holdings);
+
+        world.SetPopulationParameters(100, 10_000);
+        var woken = world.Capture();
+        Assert.Equal(160, woken.Bots.Length);
+        Assert.All(woken.Living!.Bots.Take(100), bot => Assert.False(bot.Dormant));
+        Assert.All(woken.Living.Bots.Skip(100), bot => Assert.True(bot.Dormant));
+        Assert.Equal(cash, woken.Bots[90].Cash);
+
+        world.SetPopulationParameters(0, 10_000);
+        AdvanceTo(world, completes);
+        var finished = world.Capture().Living!.Bots[working];
+        Assert.True(finished.Dormant);
+        Assert.Null(finished.Job);
+        Assert.Empty(finished.WorkQueue ?? []);
     }
 
     [Fact]
@@ -345,6 +435,35 @@ public sealed class LivingEconomyTests
         Assert.Equal(alreadyConsumed + demand, saved.Living!.City!.ClothesConsumed);
         Assert.Equal(0, saved.Living.City.ClothesNeeded);
         Assert.NotEqual(TradingWorld.CityDailyClothingDemand(1), TradingWorld.CityDailyClothingDemand(25));
+    }
+
+    [Fact]
+    public void LegacyCityKeepsItsPopulationUntilTheNextDemandHour()
+    {
+        var seed = TradingWorld.CreateCityWorld().Capture();
+        var world = new TradingWorld(seed with
+        {
+            Hour = 155,
+            Bots = [],
+            Living = seed.Living! with
+            {
+                Bots = [],
+                City = new(160, 12, 30, 4, 7),
+                BotTarget = 80,
+            },
+        });
+
+        AdvanceTo(world, 168);
+        var before = world.Capture().Living!.City!;
+        Assert.Equal((160, 12, 30, 4L, 7L), (before.Population, before.RationsNeeded, before.ClothesNeeded,
+            before.RationsConsumed, before.ClothesConsumed));
+
+        world.AdvanceHour();
+        var after = world.Capture().Living!.City!;
+        var clothes = TradingWorld.CityDailyClothingDemand(169, 80);
+        Assert.Equal((80, 80, clothes), (after.Population, after.RationsNeeded, after.ClothesNeeded));
+        Assert.NotEqual(160, clothes);
+        Assert.Equal((4L, 7L), (after.RationsConsumed, after.ClothesConsumed));
     }
 
     [Fact]
@@ -957,6 +1076,18 @@ public sealed class LivingEconomyTests
         Assert.Null(bot.BotFundingStockMark);
         Assert.True(bot.BotFunding);
         Assert.Equal("ration", bot.BotProductionTarget);
+        Assert.False(bot.Dormant);
+
+        var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var olderLiving = JsonNode.Parse(JsonSerializer.Serialize(seed.Living, web))!.AsObject();
+        olderLiving.Remove("botTarget");
+        olderLiving.Remove("residentRatioTenThousandths");
+        olderLiving["bots"]![0]!.AsObject().Remove("dormant");
+        var living = JsonSerializer.Deserialize<LivingSnapshot>(olderLiving.ToJsonString(), web)!;
+        Assert.Equal((160, 10_000, false), (living.BotTarget, living.ResidentRatioTenThousandths, living.Bots[0].Dormant));
+        var roundTrip = new TradingWorld(seed with { Living = living }).Capture().Living!;
+        Assert.Equal((160, 10_000), (roundTrip.BotTarget, roundTrip.ResidentRatioTenThousandths));
+        Assert.All(roundTrip.Bots, item => Assert.False(item.Dormant));
 
         var (world, player) = QuietWorld();
         var snapshot = world.Capture();

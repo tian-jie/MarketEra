@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace MarketEra.Economy.Trading;
 
 public sealed partial class TradingWorld
@@ -8,13 +10,19 @@ public sealed partial class TradingWorld
     private const int MaxDailyClothingDemand = 24;
     private static readonly (string Item, int Interval)[] CityNeeds = [("ration", 24), ("clothes", 240)];
 
-    public static int CityDailyClothingDemand(long hour)
+    public static int CityDailyClothingDemand(long hour) => CityDailyClothingDemand(hour, CityPopulation);
+
+    public static int CityDailyClothingDemand(long hour, int population)
     {
+        if (population <= 0) return 0;
         // Same hour seed as the living simulation, but a private stream so bot actions cannot shift it.
         var random = new Random(unchecked(1001 + (int)(hour ^ (hour >> 32))));
-        return random.Next(MinDailyClothingDemand, MaxDailyClothingDemand + 1);
+        var baseline = random.Next(MinDailyClothingDemand, MaxDailyClothingDemand + 1);
+        if (population == CityPopulation) return baseline;
+        return (int)decimal.Round(baseline * population / (decimal)CityPopulation, 0, MidpointRounding.AwayFromZero);
     }
     private const int CityPopulation = 160;
+    private int _activePlayers;
     private const int CityReserveDays = 30;
     private const int CityEmergencyDays = 10;
     private const int CityNeutralDays = (CityEmergencyDays + CityReserveDays) / 2;
@@ -22,6 +30,19 @@ public sealed partial class TradingWorld
     private CityWarehouseOpening? _cityOpening;
 
     private static bool IsCityBuyer(Account account) => account.PlayerId == CityBuyerId;
+
+    public void NoteActivePlayers(DateTimeOffset now, IReadOnlyList<DateTimeOffset?> authenticatedAt)
+    {
+        var earliest = now.AddHours(-168);
+        _activePlayers = authenticatedAt.Count(stamp => stamp is { } at && at >= earliest && at <= now);
+    }
+
+    public void SetPopulationParameters(int botTarget, int residentRatioTenThousandths)
+    {
+        _botTarget = botTarget;
+        _residentRatioTenThousandths = residentRatioTenThousandths;
+        AlignBotsToTarget();
+    }
 
     public TradingCityOverview? CityOverview()
     {
@@ -33,7 +54,10 @@ public sealed partial class TradingWorld
             return new CityWarehouseStock(need.Item, AvailableUnits(buyer, need.Item), dailyDemand, pending,
                 checked(dailyDemand * CityReserveDays));
         }).ToArray();
-        return new(Hour, city.Population, warehouse);
+        var active = _bots.Count(bot => !bot.Living!.Dormant);
+        return new(Hour, city.Population, warehouse, _botTarget,
+            (_residentRatioTenThousandths / 10_000m).ToString("0.####", CultureInfo.InvariantCulture),
+            active, _bots.Length - active);
     }
 
     public static TradingWorld CreateCityWorld()
@@ -95,10 +119,11 @@ public sealed partial class TradingWorld
             var food = item == "ration";
             if ((Hour - 1) % (food ? interval : 24) == 0)
             {
+                if (food) LockCityPopulation();
                 if (order is not null) Cancel(order);
                 order = null;
                 _city = food ? _city with { RationsNeeded = _city.Population } :
-                    _city with { ClothesNeeded = CityDailyClothingDemand(Hour) };
+                    _city with { ClothesNeeded = CityDailyClothingDemand(Hour, _city.Population) };
                 SatisfyCityDemand(buyer, item, AvailableUnits(buyer, item));
             }
             if (Phase is not ("auction" or "continuous")) continue;
@@ -113,6 +138,14 @@ public sealed partial class TradingWorld
             while (quantity > 0 && Rejection(buyer, market, true, quantity, limit) is not null) quantity--;
             if (quantity > 0) Submit(buyer, market, true, quantity, limit);
         }
+    }
+
+    private void LockCityPopulation()
+    {
+        if (_city is null) return;
+        var residents = decimal.Round((_activePlayers + _botTarget) * (_residentRatioTenThousandths / 10_000m),
+            0, MidpointRounding.AwayFromZero);
+        _city = _city with { Population = (int)residents };
     }
 
     private int CityBidQuantity(bool food, int stock)
