@@ -2,7 +2,7 @@ schema: spec-driven
 
 context: |
   现行行为只写在 openspec/specs。叙述使用中文，保留 Requirement、Scenario、WHEN、THEN 和 MUST / MUST NOT。
-  不要新增或恢复 docs/、README 或客户端指南里的产品、架构、部署说明。openspec/specs 是唯一需求来源。
+  不要新增或恢复 docs/ 或各客户端详细指南里的产品、架构、部署说明。根目录 README 只允许功能概览、目录说明与本地开发/部署入口，不得替代规格。openspec/specs 是唯一需求来源。
   Purpose 标明「尚未启用」的规格不是现行行为，不得提前实现。
   已退役的店铺规格、旧参数试算，以及未按现行机器人与城市规则重跑的模拟数字，不得写成验收阈值。
   待确认事项单独标明，不得写成已确认需求。已确认的行为变更必须在同一次交付中更新对应规格和自动化测试。
