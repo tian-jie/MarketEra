@@ -190,7 +190,8 @@ public sealed partial class TradingWorld
         life.Assets.Values.ToArray(), life.LegacySkills?.ToArray(), life.ActiveWork,
         life.WorkQueue.ToArray(), life.LastWorkId, life.WorkFailures.ToArray(), life.OmittedWorkFailures,
         life.BotProductionTarget, life.BotFunding,
-        life.BotQuoteStreaks.Select(entry => new BotQuoteStreak(entry.Key, entry.Value)).ToArray());
+        life.BotQuoteStreaks.Select(entry => new BotQuoteStreak(entry.Key, entry.Value)).ToArray(),
+        life.BotFundingIdleHours, life.BotFundingStockMark);
 
     private static void RestoreLivingAccount(Account account, LivingAccountSnapshot snapshot)
     {
@@ -198,7 +199,8 @@ public sealed partial class TradingWorld
         {
             Job = CopyJob(snapshot.Job), LegacySkills = snapshot.Skills?.ToArray(), ActiveWork = snapshot.ActiveWork,
             LastWorkId = snapshot.LastWorkId, OmittedWorkFailures = snapshot.OmittedWorkFailures,
-            BotProductionTarget = snapshot.BotProductionTarget, BotFunding = snapshot.BotFunding
+            BotProductionTarget = snapshot.BotProductionTarget, BotFunding = snapshot.BotFunding,
+            BotFundingIdleHours = snapshot.BotFundingIdleHours, BotFundingStockMark = snapshot.BotFundingStockMark
         };
         account.Living = life;
         life.WorkQueue.AddRange(snapshot.WorkQueue ?? []);
@@ -282,6 +284,8 @@ public sealed partial class TradingWorld
         public LivingJob? Job { get; set; }
         public string? BotProductionTarget { get; set; }
         public bool BotFunding { get; set; }
+        public int BotFundingIdleHours { get; set; }
+        public int? BotFundingStockMark { get; set; }
         public Dictionary<string, int> BotQuoteStreaks { get; } = new(StringComparer.Ordinal);
         public LivingWork? ActiveWork { get; set; }
         public List<LivingWork> WorkQueue { get; } = [];

@@ -20,3 +20,4 @@ appsettings.Development.json
 /client/webui/dist/
 /client/adminui/dist/
 /.playwright-cli/
+/cocos/

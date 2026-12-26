@@ -93,11 +93,10 @@ public sealed partial class TradingWorld
                     _city with { ClothesNeeded = _city.Population };
                 SatisfyCityDemand(buyer, item, AvailableUnits(buyer, item));
             }
-            if (Phase != "continuous") continue;
+            if (Phase is not ("auction" or "continuous")) continue;
             var stock = AvailableUnits(buyer, item);
             var dailyDemand = _city.Population * 24m / interval;
-            var target = (int)decimal.Ceiling(CityReserveDays * dailyDemand);
-            var needed = (food ? _city.RationsNeeded : _city.ClothesNeeded) + Math.Max(0, target - stock);
+            var needed = CityBidQuantity(food, stock);
             var price = CityBidPrice(market, stock / dailyDemand);
             if (order is not null && order.LimitPrice == price && order.Remaining <= needed) continue;
             if (order is not null) Cancel(order);
@@ -106,6 +105,15 @@ public sealed partial class TradingWorld
             while (quantity > 0 && Rejection(buyer, market, true, quantity, limit) is not null) quantity--;
             if (quantity > 0) Submit(buyer, market, true, quantity, limit);
         }
+    }
+
+    private int CityBidQuantity(bool food, int stock)
+    {
+        var interval = food ? CityNeeds[0].Interval : CityNeeds[1].Interval;
+        var dailyDemand = (int)(_city!.Population * 24m / interval);
+        var target = (int)decimal.Ceiling(CityReserveDays * (decimal)dailyDemand);
+        var unmet = food ? _city.RationsNeeded : _city.ClothesNeeded;
+        return unmet + Math.Min(Math.Max(0, target - stock), dailyDemand);
     }
 
     private long? CityBidPrice(Market market, decimal stockDays)

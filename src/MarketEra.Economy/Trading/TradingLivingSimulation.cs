@@ -2,7 +2,7 @@ namespace MarketEra.Economy.Trading;
 
 public sealed partial class TradingWorld
 {
-    private const int BotRawInventoryLimit = 999;
+    private sealed record BotOrderIntent(string Category, bool Buy, int Quantity, long Price);
 
     private void AdvanceLiving(Random random)
     {
@@ -37,13 +37,6 @@ public sealed partial class TradingWorld
                 if (batches.Count == 0) life.Batches.Remove(item);
             }
         }
-    }
-
-    private void CollectBotInputs(string item, HashSet<string> inputs)
-    {
-        if (!inputs.Add(item) || !_livingRecipes.TryGetValue(item, out var recipe)) return;
-        foreach (var input in recipe.Inputs) CollectBotInputs(input.Item, inputs);
-        if (recipe.Tool is { } tool) CollectBotInputs(tool, inputs);
     }
 
     private LivingRecipe? NextBotBatch(Account bot, string item, out bool needsCash)
@@ -82,8 +75,14 @@ public sealed partial class TradingWorld
     {
         bot.Living!.BotProductionTarget = batch.Item == target ? null : target;
         bot.Living.BotFunding = false;
+        bot.Living.BotFundingIdleHours = 0;
+        bot.Living.BotFundingStockMark = null;
         StartLivingJob(bot, batch, 1);
     }
+
+    private long BotReferencePrice(Market market) => market.PreviousClose > 0
+        ? market.PreviousClose
+        : _livingItems[market.Category].InitialPrice;
 
     private void ObserveBotQuotes(Account bot)
     {
@@ -91,7 +90,7 @@ public sealed partial class TradingWorld
         var streaks = bot.Living!.BotQuoteStreaks;
         foreach (var market in _markets)
         {
-            var value = (Int128)_livingItems[market.Category].InitialPrice;
+            var value = (Int128)BotReferencePrice(market);
             var bid = market.Bids.FirstOrDefault(order => order.Owner != bot);
             var ask = market.Asks.FirstOrDefault(order => order.Owner != bot);
             var signal = bid is not null && (Int128)bid.LimitPrice * 100 >= value * (100 + percent)
@@ -113,183 +112,259 @@ public sealed partial class TradingWorld
         return Math.Abs(streak) >= BotResponse(bot).Hours ? Math.Sign(streak) : 0;
     }
 
-    private void StartFundingBatch(Account bot, HashSet<string> inputs)
+    private Dictionary<string, int> BotBatchNeeds(Account bot, string? target)
     {
+        var needs = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (target is null || !_livingRecipes.TryGetValue(target, out var recipe)) return needs;
+        ExpandBatchNeeds(bot, recipe, 1, needs);
+        return needs;
+    }
+
+    private void ExpandBatchNeeds(Account bot, LivingRecipe recipe, int batches, Dictionary<string, int> needs)
+    {
+        foreach (var input in recipe.Inputs)
+        {
+            var required = input.Quantity * batches;
+            var have = AvailableUnits(bot, input.Item) + PendingOutput(bot, input.Item);
+            var shortfall = Math.Max(0, required - have);
+            if (shortfall <= 0) continue;
+            needs[input.Item] = needs.GetValueOrDefault(input.Item) + shortfall;
+            if (_livingRecipes.TryGetValue(input.Item, out var child))
+            {
+                var childBatches = (int)Math.Ceiling((double)shortfall / child.Quantity);
+                ExpandBatchNeeds(bot, child, childBatches, needs);
+            }
+        }
+        if (recipe.Tool is { } tool && !HasRecipeTool(bot, recipe, tool, batches) &&
+            _livingRecipes.TryGetValue(tool, out var toolRecipe))
+            ExpandBatchNeeds(bot, toolRecipe, 1, needs);
+    }
+
+    private static int BotSellableSurplus(Account bot, string item, Dictionary<string, int> needs) =>
+        Math.Max(0, AvailableUnits(bot, item) - needs.GetValueOrDefault(item));
+
+    private int RecipeBatchOutput(string item) =>
+        _livingRecipes.TryGetValue(item, out var recipe) ? recipe.Quantity : 1;
+
+    private void StartFundingBatch(Account bot, string? target)
+    {
+        var needs = BotBatchNeeds(bot, target);
         var recipe = _livingRecipes.Values.Where(recipe => _livingItems[recipe.Item].Kind == LivingItemKind.Raw &&
-                FundingSurplus(bot, recipe.Item, inputs) < BotRawInventoryLimit &&
+                BotSellableSurplus(bot, recipe.Item, needs) < 24 * recipe.Quantity &&
                 JobRejection(bot, recipe, 1) is null)
-            .MaxBy(recipe => (GetMarket(recipe.Item).Bids.Min is not null, !inputs.Contains(recipe.Item),
-                (Int128)(GetMarket(recipe.Item).Bids.Min?.LimitPrice ?? _livingItems[recipe.Item].InitialPrice) *
-                    recipe.Quantity / recipe.Hours));
+            .MaxBy(recipe => (GetMarket(recipe.Item).Bids.FirstOrDefault(order => order.Owner != bot) is not null,
+                (Int128)BotReferencePrice(GetMarket(recipe.Item)) * recipe.Quantity / recipe.Hours));
         if (recipe is not null) StartLivingJob(bot, recipe, 1);
     }
 
-    private long BotInputQuantity(string item, HashSet<string> inputs) =>
-        inputs.Where(_livingRecipes.ContainsKey).SelectMany(id => _livingRecipes[id].Inputs)
-            .Where(input => input.Item == item).Sum(input => (long)input.Quantity);
-
-    private long FundingSurplus(Account bot, string item, HashSet<string> inputs) =>
-        AvailableUnits(bot, item) - BotInputQuantity(item, inputs);
-
-    private bool TryProcureBotInput(Account bot, HashSet<string> inputs, bool discountOnly)
+    private BotOrderIntent? DesiredBotSell(Account bot)
     {
+        var needs = BotBatchNeeds(bot, bot.Living!.BotProductionTarget);
+        var candidates = new List<(string Item, int Surplus, Market Market, long BidPrice, int BidRemaining)>();
         foreach (var market in _markets)
         {
             var item = market.Category;
-            if (!inputs.Contains(item)) continue;
-            var ask = market.Asks.FirstOrDefault(order => order.Owner != bot);
-            if (discountOnly && (ask is null || BotSignal(bot, item) >= 0)) continue;
-            if (!discountOnly && ask is not null) continue;
-            var required = BotInputQuantity(item, inputs);
-            foreach (var recipe in _livingRecipes.Values.Where(recipe => inputs.Contains(recipe.Item) && recipe.Tool == item))
-            {
-                if (!HasRecipeTool(bot, recipe, item, 1))
-                    required = Math.Max(required, (long)AvailableUnits(bot, item) + 1);
-            }
-            var quantity = (int)Math.Min(ask?.Remaining ?? 4, required - AvailableUnits(bot, item) - PendingOutput(bot, item));
-            var price = ask?.LimitPrice ?? Math.Clamp(_livingItems[item].InitialPrice, market.LowerLimit, market.UpperLimit);
-            if (quantity <= 0 || Rejection(bot, market, true, quantity, price) is not null) continue;
-            Submit(bot, market, true, quantity, price);
-            return true;
+            if (_livingItems[item].Kind == LivingItemKind.Housing) continue;
+            var surplus = BotSellableSurplus(bot, item, needs);
+            if (surplus <= 0) continue;
+            var externalBid = market.Bids.FirstOrDefault(order => order.Owner != bot);
+            candidates.Add((item, surplus, market, externalBid?.LimitPrice ?? 0, externalBid?.Remaining ?? 0));
         }
-        return false;
+        if (candidates.Count == 0) return null;
+
+        var withBids = candidates.Where(candidate => candidate.BidPrice > 0)
+            .Select(candidate =>
+            {
+                var batch = RecipeBatchOutput(candidate.Item);
+                var cap = candidate.BidRemaining > 0 ? candidate.BidRemaining : batch;
+                var quantity = (int)Math.Min(candidate.Surplus, Math.Min(batch, cap));
+                return (candidate, quantity);
+            })
+            .Where(entry => entry.quantity > 0)
+            .OrderByDescending(entry => (Int128)entry.candidate.BidPrice * entry.quantity)
+            .ToArray();
+        if (withBids.Length > 0)
+        {
+            var (pick, quantity) = withBids[0];
+            return new(pick.Item, false, quantity, pick.BidPrice);
+        }
+
+        var largest = candidates.MaxBy(candidate => candidate.Surplus)!;
+        var price = Math.Clamp(BotReferencePrice(largest.Market), largest.Market.LowerLimit, largest.Market.UpperLimit);
+        var listed = (int)Math.Min(largest.Surplus, RecipeBatchOutput(largest.Item));
+        return listed > 0 ? new(largest.Item, false, listed, price) : null;
     }
 
-    private bool TrySellBotInventory(Account bot, HashSet<string> inputs)
+    private BotOrderIntent? DesiredBotBuy(Account bot)
     {
-        var funding = bot.Living!.BotFunding;
-        foreach (var market in _markets.OrderByDescending(market => market.Bids.FirstOrDefault(order => order.Owner != bot) is not null)
-            .ThenByDescending(market => BotSignal(bot, market.Category)))
+        var target = bot.Living!.BotProductionTarget;
+        if (target is null) return null;
+        var needs = BotBatchNeeds(bot, target);
+        foreach (var (item, shortage) in needs.OrderByDescending(entry => entry.Value))
         {
-            var kind = _livingItems[market.Category].Kind;
-            if (kind == LivingItemKind.Housing ||
-                (funding ? kind != LivingItemKind.Raw : inputs.Contains(market.Category) || BotSignal(bot, market.Category) < 0))
-                continue;
-            var available = funding ? FundingSurplus(bot, market.Category, inputs) : AvailableUnits(bot, market.Category);
-            if (available <= 0) continue;
-            var externalBid = market.Bids.FirstOrDefault(order => order.Owner != bot);
-            var reference = _livingItems[market.Category].InitialPrice;
-            var price = externalBid is not null && (funding || externalBid.LimitPrice >= reference)
-                ? externalBid.LimitPrice : Math.Clamp(reference, market.LowerLimit, market.UpperLimit);
-            var quantity = (int)Math.Min(available, externalBid?.Remaining ?? 4);
-            if (Rejection(bot, market, false, quantity, price) is not null) continue;
-            Submit(bot, market, false, quantity, price);
-            return true;
+            if (shortage <= 0) continue;
+            var market = GetMarket(item);
+            var reference = BotReferencePrice(market);
+            var (percent, _) = BotResponse(bot);
+            var willing = (long)Int128.Min((Int128)reference * (100 + percent) / 100, long.MaxValue);
+            willing = Math.Clamp(willing, market.LowerLimit, market.UpperLimit);
+            var ask = market.Asks.FirstOrDefault(order => order.Owner != bot);
+            if (ask is not null)
+            {
+                if (ask.LimitPrice > willing) continue;
+                var quantity = (int)Math.Min(shortage, ask.Remaining);
+                return quantity > 0 ? new(item, true, quantity, ask.LimitPrice) : null;
+            }
+            var bidQuantity = (int)Math.Min(shortage, RecipeBatchOutput(item));
+            var bidPrice = Math.Clamp(reference, market.LowerLimit, market.UpperLimit);
+            return bidQuantity > 0 ? new(item, true, bidQuantity, bidPrice) : null;
         }
-        return false;
+        return null;
+    }
+
+    private void ReconcileBotOrders(Account bot, BotOrderIntent? buy, BotOrderIntent? sell)
+    {
+        foreach (var order in bot.Orders.Values.ToArray())
+        {
+            var intent = order.Buy ? buy : sell;
+            var keep = intent is not null && order.Market.Category == intent.Category && order.Buy == intent.Buy &&
+                       order.LimitPrice == intent.Price && order.Remaining <= intent.Quantity;
+            if (!keep) Cancel(order);
+        }
+        PlaceBotIntent(bot, sell);
+        PlaceBotIntent(bot, buy);
+    }
+
+    private void PlaceBotIntent(Account bot, BotOrderIntent? intent)
+    {
+        if (intent is null) return;
+        var market = GetMarket(intent.Category);
+        if (bot.Orders.Values.Any(order => order.Market == market && order.Buy == intent.Buy &&
+                order.LimitPrice == intent.Price && order.Remaining <= intent.Quantity))
+            return;
+        var quantity = intent.Quantity;
+        while (quantity > 0 && Rejection(bot, market, intent.Buy, quantity, intent.Price) is not null) quantity--;
+        if (quantity > 0) Submit(bot, market, intent.Buy, quantity, intent.Price);
+    }
+
+    private static int TotalHoldings(Account bot) => bot.Holdings.Values.Sum(holding => holding.Quantity);
+
+    private int BotJobConsumptionThisHour(Account bot) => bot.Living?.Job is { StartedHour: var started } job && started == Hour
+        ? job.Inputs.Sum(input => input.Quantity) : 0;
+
+    private void AdvanceFundingIdle(Account bot)
+    {
+        var life = bot.Living!;
+        if (!life.BotFunding) return;
+        var total = TotalHoldings(bot);
+        var consumption = BotJobConsumptionThisHour(bot);
+        if (life.BotFundingStockMark is not { } mark)
+        {
+            life.BotFundingStockMark = total;
+            return;
+        }
+        var baseline = mark + consumption;
+        if (total < baseline) life.BotFundingIdleHours = 0;
+        else
+        {
+            life.BotFundingIdleHours++;
+            if (life.BotFundingIdleHours >= 6)
+            {
+                life.BotProductionTarget = null;
+                life.BotFunding = false;
+                life.BotFundingIdleHours = 0;
+                life.BotFundingStockMark = null;
+                return;
+            }
+        }
+        life.BotFundingStockMark = total;
+    }
+
+    private void TrySelectBotTarget(Account bot, Random random)
+    {
+        var life = bot.Living!;
+        if (life.Job is not null || life.BotFunding) return;
+        if (_city is null) return;
+        string? chosenTarget = null;
+        LivingRecipe? chosen = null;
+        var fundChosenTarget = false;
+        var best = double.NegativeInfinity;
+        foreach (var recipe in _livingRecipes.Values)
+        {
+            if (_livingItems[recipe.Item].Kind == LivingItemKind.Housing) continue;
+            if (GetMarket(recipe.Item).Bids.FirstOrDefault(order => order.Owner != bot) is null) continue;
+            var held = AvailableUnits(bot, recipe.Item);
+            var raw = _livingItems[recipe.Item].Kind == LivingItemKind.Raw;
+            if (held >= (raw ? 24 : 2) * recipe.Quantity) continue;
+            var signal = BotSignal(bot, recipe.Item);
+            if (signal < 0) continue;
+            var score = random.NextDouble() * 0.01 + signal;
+            if (score <= best) continue;
+            var batch = NextBotBatch(bot, recipe.Item, out var needsCash);
+            if (batch is null && !needsCash) continue;
+            (best, chosenTarget, chosen, fundChosenTarget) = (score, recipe.Item, batch, needsCash);
+        }
+        if (chosenTarget is not null && chosen is not null) StartBotBatch(bot, chosenTarget, chosen);
+        else if (chosenTarget is not null && fundChosenTarget)
+        {
+            life.BotProductionTarget = chosenTarget;
+            life.BotFunding = true;
+        }
+    }
+
+    private void ContinueFundedBotWork(Account bot)
+    {
+        var life = bot.Living!;
+        if (life.Job is not null || life.BotProductionTarget is not { } goal) return;
+        if (NextBotBatch(bot, goal, out var needsCash) is { } next)
+        {
+            if (life.BotFunding && bot.AvailableCash >= next.Fee)
+            {
+                StartBotBatch(bot, goal, next);
+                return;
+            }
+            if (!life.BotFunding) StartBotBatch(bot, goal, next);
+            return;
+        }
+        if (needsCash) life.BotFunding = true;
+        else if (life.BotFunding)
+        {
+            life.BotProductionTarget = null;
+            life.BotFunding = false;
+            life.BotFundingIdleHours = 0;
+            life.BotFundingStockMark = null;
+        }
+        else life.BotProductionTarget = null;
+
+        if (life.Job is null && life.BotFunding)
+            StartFundingBatch(bot, goal);
     }
 
     private void ActLivingBot(Account bot, Random random)
     {
-        foreach (var order in bot.Orders.Values.ToArray()) Cancel(order);
         var life = bot.Living!;
-        var wealthy = bot.AvailableCash >= 15_000;
-        var inputs = new HashSet<string>(StringComparer.Ordinal);
-        var target = life.BotProductionTarget;
-        if (target is not null) CollectBotInputs(target, inputs);
-        var procured = _city is not null && Phase == "continuous" && !life.BotFunding &&
-            TryProcureBotInput(bot, inputs, discountOnly: true);
-
-        if (life.Job is null && life.BotProductionTarget is { } goal)
+        if (life.Job is null && life.BotProductionTarget is { } goal && !life.BotFunding)
         {
             if (NextBotBatch(bot, goal, out var needsCash) is { } next) StartBotBatch(bot, goal, next);
-            else if (needsCash)
-            {
-                life.BotFunding = true;
-                StartFundingBatch(bot, inputs);
-            }
-            else
-            {
-                life.BotProductionTarget = null;
-                life.BotFunding = false;
-            }
+            else if (needsCash) life.BotFunding = true;
+            else life.BotProductionTarget = null;
         }
 
-        if (life.Job is null && !life.BotFunding)
-        {
-            string? chosenTarget = null;
-            LivingRecipe? chosen = null;
-            var fundChosenTarget = false;
-            var best = double.NegativeInfinity;
-            foreach (var recipe in _livingRecipes.Values)
-            {
-                if (_livingItems[recipe.Item].Kind == LivingItemKind.Housing) continue;
-                var held = AvailableUnits(bot, recipe.Item);
-                var raw = _livingItems[recipe.Item].Kind == LivingItemKind.Raw;
-                if (held >= (raw ? BotRawInventoryLimit : recipe.Item == "ration" ? 8 : 3)) continue;
-                var score = random.NextDouble() + (raw ? wealthy ? 0 : 0.8 : wealthy ? 0.75 : 0) - held * 0.025;
-                if (_city is not null)
-                {
-                    var signal = BotSignal(bot, recipe.Item);
-                    if (signal < 0) continue;
-                    var bid = GetMarket(recipe.Item).Bids.Min;
-                    if (bid is not null) score += held == 0 ? 1 : 0.25;
-                    score += signal;
-                }
-                if (recipe.Item == "ration" && held <= 1) score += 0.55;
-                else if (recipe.Item == "farm-tool" && FindTool(life, "farm-tool", 1) is null && held == 0) score += 0.45;
-                if (score <= best) continue;
-                var batch = NextBotBatch(bot, recipe.Item, out var needsCash);
-                if (batch is null && (_city is null || !needsCash)) continue;
-                (best, chosenTarget, chosen, fundChosenTarget) = (score, recipe.Item, batch, needsCash);
-            }
-            if (chosenTarget is not null && chosen is not null) StartBotBatch(bot, chosenTarget, chosen);
-            else if (chosenTarget is not null && fundChosenTarget)
-            {
-                life.BotProductionTarget = chosenTarget;
-                life.BotFunding = true;
-                inputs.Clear();
-                CollectBotInputs(chosenTarget, inputs);
-                StartFundingBatch(bot, inputs);
-            }
-        }
+        if (life.Job is null && !life.BotFunding && life.BotProductionTarget is null)
+            TrySelectBotTarget(bot, random);
 
         if (Phase == "closed") return;
-        if (life.BotProductionTarget != target)
+
+        if (_city is not null)
         {
-            inputs.Clear();
-            if (life.BotProductionTarget is { } pending) CollectBotInputs(pending, inputs);
+            var sell = DesiredBotSell(bot);
+            var buy = life.BotFunding ? null : DesiredBotBuy(bot);
+            ReconcileBotOrders(bot, buy, sell);
+            AdvanceFundingIdle(bot);
+            ContinueFundedBotWork(bot);
         }
-        if (_city is not null || life.BotFunding)
-        {
-            if (!procured && !TrySellBotInventory(bot, inputs) && !life.BotFunding)
-                TryProcureBotInput(bot, inputs, discountOnly: false);
-            return;
-        }
-        if (wealthy && random.Next(3) == 0)
-        {
-            var wanted = random.Next(10) switch
-            {
-                2 => "fine-ration",
-                3 => FindTool(life, "farm-tool", 1) is null ? "farm-tool" : null,
-                4 => "ration",
-                _ => _markets[random.Next(_markets.Length)].Category
-            };
-            if (wanted is not null && _livingItems[wanted].Kind != LivingItemKind.Housing &&
-                AvailableUnits(bot, wanted) < (_livingItems[wanted].Kind == LivingItemKind.Raw ? 5 : 1))
-            {
-                var market = GetMarket(wanted);
-                var price = market.Asks.Min?.LimitPrice ?? market.Price;
-                var quantity = _livingItems[wanted].Kind == LivingItemKind.Raw ? 2 : 1;
-                if (Rejection(bot, market, true, quantity, price) is null) Submit(bot, market, true, quantity, price);
-                return;
-            }
-        }
-        var start = random.Next(_markets.Length);
-        for (var i = 0; i < _markets.Length; i++)
-        {
-            var market = _markets[(start + i) % _markets.Length];
-            if (_livingItems[market.Category].Kind == LivingItemKind.Housing || inputs.Contains(market.Category)) continue;
-            var retained = market.Category == "ration" ? 1 : wealthy && _livingItems[market.Category].Kind == LivingItemKind.Raw ? 4 : 0;
-            var quantity = Math.Min(4, AvailableUnits(bot, market.Category) - retained);
-            if (quantity <= 0) continue;
-            var price = (long)Int128.Clamp((Int128)market.Price + random.NextInt64(-market.Price / 50, market.Price / 50 + 1),
-                market.LowerLimit, market.UpperLimit);
-            if (Rejection(bot, market, false, quantity, price) is null)
-            {
-                Submit(bot, market, false, quantity, price);
-                return;
-            }
-        }
+
+        if (life.Job is null && !life.BotFunding && life.BotProductionTarget is null)
+            TrySelectBotTarget(bot, random);
     }
 }

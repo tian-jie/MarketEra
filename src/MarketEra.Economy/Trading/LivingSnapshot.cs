@@ -26,7 +26,8 @@ public sealed record LivingAccountSnapshot(LivingBatch[] Batches, LivingJob? Job
     LivingSkill[]? Skills = null,
     LivingWork? ActiveWork = null, LivingWork[]? WorkQueue = null, int LastWorkId = 0,
     LivingWorkFailure[]? WorkFailures = null, long OmittedWorkFailures = 0, string? BotProductionTarget = null,
-    bool BotFunding = false, BotQuoteStreak[]? BotQuoteStreaks = null);
+    bool BotFunding = false, BotQuoteStreak[]? BotQuoteStreaks = null, int BotFundingIdleHours = 0,
+    int? BotFundingStockMark = null);
 public sealed record BotQuoteStreak(string Item, int Hours);
 public sealed record LivingPlayerSnapshot(Guid PlayerId, LivingAccountSnapshot State);
 public sealed record CityConsumptionSnapshot(int Population, int RationsNeeded, int ClothesNeeded,
