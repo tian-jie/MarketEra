@@ -1,0 +1,84 @@
+# admin-console Specification
+
+## Purpose
+
+独立管理进程查看并逐条修改经济参数，同时只读展示城市和机器人。游戏 API 是唯一写入者，玩家凭据不能进入管理会话。
+
+## Requirements
+
+### Requirement: Admin process does not own the world
+`MarketEra.Admin.Api` MUST 是独立 ASP.NET 进程，MUST NOT 注册数据库、`TradingHost` 或世界推进任务。游戏 API MUST 保持唯一的世界和数据库写入者。浏览器 MUST 通过同源 `/admin` 与 `/admin/api/v1` 访问管理端。公开游戏路径、`/market/stream` 和游戏网页 MUST 保持不变。反向代理 MUST 按路径分流。公开游戏 Bearer MUST 正常转到游戏 API。浏览器 MUST NOT 直达 `/internal/admin/*`，管理 Cookie MUST NOT 发给游戏上游。管理端 MUST NOT 提供游戏 SPA 回退。未知后台路径 MUST 返回 404。缺少管理员凭据时 MUST 隐藏管理入口。
+
+#### Scenario: Player token cannot open admin
+- **WHEN** 请求只携带游戏账号 Bearer，没有管理员会话
+- **THEN** 管理 JSON 返回 401，且不暴露管理数据
+
+### Requirement: Admin session is a separate cookie
+只有管理员 MUST 能使用 HTTPS 专用 Cookie。Cookie MUST 为 `HttpOnly`、`Secure`、`SameSite=Strict`，路径限定 `/admin`，有效期两小时，密码哈希变化后 MUST 立即失效。普通玩家凭据 MUST NOT 登录管理端。本地密码 CLI MUST 只在管理进程输入哈希，密码至少 12 个字符。无人值守部署 MUST 使用 `Admin__PasswordHash`，MUST NOT 把明文或生产哈希提交到仓库。`GET /admin/api/v1/csrf` MUST 允许取得 `{requestToken}`。登录、登出和写操作 MUST 校验防伪令牌，登录后写之前 MUST 刷新令牌。未认证 JSON MUST 返回 401；旧 HTML 未登录 MUST 跳转 `/admin/login`。所有管理响应 MUST 使用 `Cache-Control: no-store`。
+
+#### Scenario: Write without a fresh token is rejected
+- **WHEN** 管理员提交规则命令，但没有当前防伪令牌
+- **THEN** 命令不生效
+
+### Requirement: Rule edits are single typed commands
+管理端 MUST 允许查看、调整并保存已开放商品目录、初始参考价、原料产量和工时、制造配方及耐久。本期 MUST NOT 启用住房或添加其他唯一实例商品。修改初始参考价 MUST NOT 改写已运行市场的最新价或历史成交。后台 MUST 使用蓝色主题，按商品、配方、耗材展示关系表格，MUST NOT 要求编辑整份 JSON。
+
+#### Scenario: Reference price does not rewrite trades
+- **WHEN** 管理员修改某商品的初始参考价
+- **THEN** 该商品已有最新价和历史成交保持不变
+
+### Requirement: Catalog edits stay within one recipe
+管理员 MUST 可以逐条修改，并新增开放类别的商品和配方。每个商品最多一份生产配方。基础原料 MUST NOT 有耗材。奢侈品配方 MUST 至少保留一项耗材。不符合规则的变更 MUST NOT 生效。已发布商品的 ID、类别和等级 MUST 保持不变。
+
+#### Scenario: Bad ingredient change does not save
+- **WHEN** 管理员删除奢侈品配方的最后一项耗材
+- **THEN** 该变更不生效，已保存配方仍保留至少一项耗材
+
+### Requirement: Game host applies one command
+编辑 MUST 先验证管理员会话，再经配置的游戏内部 HTTP 地址单向调用，MUST NOT 使用服务间令牌或管理端数据库连接。命令 MUST 是封闭、强类型的单条 `AdminRuleCommand`，MUST NOT 发送整份规则快照。游戏 `TradingHost` MUST 在现有锁内读取当前状态、校验、落库并生效。无效配置 MUST NOT 部分生效。现货交易历史、已开工作业和已有实例 MUST NOT 被静默重置。列表和编辑器的字段、表头、选项、锁定和可空状态 MUST 由后端 DTO 提供，选项为 `{value,label}`。Vue MUST NOT 复制领域校验。数字字段从输入到请求 MUST 保留精确字符串，MUST NOT 经过 JavaScript Number。
+
+#### Scenario: Invalid command does not partially apply
+- **WHEN** 一条规则命令含有无效字段
+- **THEN** 当前规则、在制作业和已有实例都保持原状
+
+### Requirement: Internal listener stays private
+游戏内部端口默认 MUST 为 5101，本机绑定 `localhost`，Docker 内可以绑定所有接口但 MUST NOT 映射或公开代理该端口。管理端默认调用 `http://127.0.0.1:5101`，Compose MUST 使用 `http://game-api:5101`。公开监听 MUST 拒绝内部路径，内部监听 MUST 拒绝公开路径和 SPA 回退。调用 MUST NOT 携带浏览器 Cookie 或 Authorization。生产反向代理若终止 TLS，只 MAY 从明确配置的可信代理转发 `X-Forwarded-Proto`。
+
+#### Scenario: Public port hides the internal API
+- **WHEN** 客户端访问游戏公开端口上的 `/internal/admin/`
+- **THEN** 响应为 404，内部命令没有执行
+
+### Requirement: City views are read only
+「城市概况」MUST 只读展示当前居民数，以及基础口粮和普通衣服的城市仓库库存、日均需求、可维持天数、本轮未满足需求和 30 天储备目标。库存 MUST 只计已入库数量。没有城市状态时 MUST 显示明确空态。「城市历史」MUST 按游戏日从新到旧分页，每页最多 30 条；未知入库或出库 MUST 保持 JSON `null` 并显示为 `—`。
+
+#### Scenario: Missing city state is empty
+- **WHEN** 当前世界没有城市状态
+- **THEN** 城市概况显示明确空态，而不是零库存假数据
+
+### Requirement: Bot history uses recorded hours
+「机器人现况」MUST 只读展示每台机器人的编号、当前工单、目标、筹款状态和剩余工时，以及忙碌和空闲台数。「机器人历史」MUST 按游戏日分页，展示各商品工时、忙碌率和空闲工时。堆叠柱状图 MUST 比较采粮、做口粮、做衣服、其他生产和空闲的工时占比，纵轴固定 0%–100%。分母 MUST 是该日已记录时段的平均机器人数量乘 24 小时，MUST NOT 使用固定台数或当前台数。未记录满 24 小时的日期 MUST 用星号标注，未记录时段 MUST 留白，MUST NOT 计为空闲。
+
+#### Scenario: Partial day is not treated as idle
+- **WHEN** 某游戏日只记录了部分小时
+- **THEN** 未记录时段在图上留白，不计入空闲工时，该日带有未满 24 小时标记
+
+### Requirement: Bot chart tooltip matches the bars
+明细表忙碌率 MUST 以已记录的全部机器人工时为分母。一台机器人执行工单或空闲满一游戏小时各计一个工时。统计 MUST 从新版启动后的首个推进小时起算，MUST NOT 回填旧档。图表按钮 MUST 可用键盘聚焦；悬停或聚焦时 MUST 显示该日五类占比、含零的原始工时、已记录小时数和全天容量，并与柱状图使用同一分母。
+
+#### Scenario: Tooltip uses the chart denominator
+- **WHEN** 管理员聚焦某一游戏日的工时柱
+- **THEN** 提示中的占比与柱状图使用同一个分母，并包含零工时类别
+
+### Requirement: Admin UI routes and packaging
+管理站 MUST 位于 `client/adminui`，使用 Vue 3、TDesign 和 `/admin/` History 路由。至少 MUST 提供会话、防伪、登录登出、规则读取与单记录编辑、城市和机器人现况及历史。开发命令 `node scripts/dev-admin.mjs` MUST 同时启动游戏 API、管理 API、管理 Vite 和 `127.0.0.1:5173` 同源代理。管理 Vite 默认使用 5174，且只代理 `/admin/api`。打开地址 MUST 为 `http://127.0.0.1:5173/admin`。该命令 MUST NOT 与 `npm run dev:all` 同时占用同一个游戏 API。
+
+#### Scenario: Dev proxy opens the admin origin
+- **WHEN** 从仓库根目录运行 `node scripts/dev-admin.mjs`
+- **THEN** `http://127.0.0.1:5173/admin` 提供管理站，游戏 API 与管理 API 同时在运行
+
+### Requirement: Admin packaging hides missing routes
+默认打包 MUST 使用 Vue。`--api-only` 没有静态资产时 MUST 保留原 C# HTML 兼容页。已知深链接 MUST 返回管理 SPA 入口；未知 `/admin` 路由、API 和资产 MUST 返回 404。图标 MUST 使用本地 SVG 组件，生产构建 MUST 拒绝含 `tdesign.gtimg.com` 的发布资源。
+
+#### Scenario: Unknown admin route is not the game
+- **WHEN** 浏览器访问一个不存在的 `/admin` 路径
+- **THEN** 管理进程返回 404，而不是游戏首页
