@@ -4,7 +4,16 @@ public sealed partial class TradingWorld
 {
     private static readonly Guid CityBuyerId = new("00000000-0000-0000-0000-000000000001");
     private const int LegacyClothesInterval = 100;
+    private const int MinDailyClothingDemand = 8;
+    private const int MaxDailyClothingDemand = 24;
     private static readonly (string Item, int Interval)[] CityNeeds = [("ration", 24), ("clothes", 240)];
+
+    public static int CityDailyClothingDemand(long hour)
+    {
+        // Same hour seed as the living simulation, but a private stream so bot actions cannot shift it.
+        var random = new Random(unchecked(1001 + (int)(hour ^ (hour >> 32))));
+        return random.Next(MinDailyClothingDemand, MaxDailyClothingDemand + 1);
+    }
     private const int CityPopulation = 160;
     private const int CityReserveDays = 30;
     private const int CityEmergencyDays = 10;
@@ -84,13 +93,12 @@ public sealed partial class TradingWorld
             var market = GetMarket(item);
             var order = buyer.Orders.Values.SingleOrDefault(order => order.Market == market);
             var food = item == "ration";
-            var anchor = food ? 1 : _city.ClothesCycleAnchorHour!.Value;
-            if ((Hour - anchor) % interval == 0)
+            if ((Hour - 1) % (food ? interval : 24) == 0)
             {
                 if (order is not null) Cancel(order);
                 order = null;
                 _city = food ? _city with { RationsNeeded = _city.Population } :
-                    _city with { ClothesNeeded = _city.Population };
+                    _city with { ClothesNeeded = CityDailyClothingDemand(Hour) };
                 SatisfyCityDemand(buyer, item, AvailableUnits(buyer, item));
             }
             if (Phase is not ("auction" or "continuous")) continue;

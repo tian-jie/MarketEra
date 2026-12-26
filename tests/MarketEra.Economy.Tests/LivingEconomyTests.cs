@@ -38,13 +38,15 @@ public sealed class LivingEconomyTests
         }
 
         world = new TradingWorld(world.Capture());
+        var firstClothes = TradingWorld.CityDailyClothingDemand(1);
         AdvanceTo(world, 24);
-        Assert.Equal(new CityWarehouseFlows(bought["ration"], 160, bought["clothes"], 160), world.CompletedCityWarehouseFlows());
+        Assert.Equal(new CityWarehouseFlows(bought["ration"], 160, bought["clothes"], firstClothes), world.CompletedCityWarehouseFlows());
         Assert.Equal(40, world.CityOverview()!.Warehouse.Single(stock => stock.Item == "ration").Quantity);
         Assert.Equal(16, world.CityOverview()!.Warehouse.Single(stock => stock.Item == "clothes").Quantity);
 
+        var secondClothes = TradingWorld.CityDailyClothingDemand(25);
         AdvanceTo(world, 48);
-        Assert.Equal(new CityWarehouseFlows(0, 40, 0, 0), world.CompletedCityWarehouseFlows());
+        Assert.Equal(new CityWarehouseFlows(0, 40, 0, Math.Min(16, secondClothes)), world.CompletedCityWarehouseFlows());
     }
 
     [Fact]
@@ -149,9 +151,9 @@ public sealed class LivingEconomyTests
         world = new TradingWorld(JsonSerializer.Deserialize<TradingSnapshot>(JsonSerializer.Serialize(saved))!);
         Assert.Equal(0, world.PlaceOrder(seller, "ration", "sell", 1, 3_410).Remaining);
         AdvanceTo(world, 24);
-        Assert.Equal(new CityConsumptionSnapshot(160, 157, 160, 3, 0, 1), world.Capture().Living!.City);
+        Assert.Equal(new CityConsumptionSnapshot(160, 157, TradingWorld.CityDailyClothingDemand(1), 3, 0, 1), world.Capture().Living!.City);
         AdvanceTo(world, 25);
-        Assert.Equal(new CityConsumptionSnapshot(160, 160, 160, 3, 0, 1), world.Capture().Living!.City);
+        Assert.Equal(new CityConsumptionSnapshot(160, 160, TradingWorld.CityDailyClothingDemand(25), 3, 0, 1), world.Capture().Living!.City);
         Assert.Equal(0, world.Capture().Players.Single(player => player.Id == buyer.Id).Portfolio.Cash);
     }
 
@@ -301,9 +303,9 @@ public sealed class LivingEconomyTests
     }
 
     [Theory]
-    [InlineData(false, 241)]
-    [InlineData(true, 341)]
-    public void CityClothesRefreshAfter240HoursAndPreserveTheLegacyCycleAndBatches(bool legacy, int nextRefresh)
+    [InlineData(false, 1, 0)]
+    [InlineData(true, 169, 97)]
+    public void CityClothesDemandIsDailyAndDoesNotRefillOnUpgrade(bool legacy, int nextRefresh, int alreadyConsumed)
     {
         var seed = TradingWorld.CreateCityWorld().Capture();
         var buyer = Assert.Single(seed.Players);
@@ -323,23 +325,26 @@ public sealed class LivingEconomyTests
                 Rules = rules,
                 Players = [city with { State = city.State with { Batches = [stock] } }],
                 Bots = [],
-                City = legacy ? new(160, 0, 0, 0, 97) : seed.Living.City
+                City = legacy ? new(160, 0, 30, 0, alreadyConsumed) : seed.Living.City
             }
         });
 
         Assert.Equal(stock.DurabilityHours, Assert.Single(world.Capture().Living!.Players[0].State.Batches).DurabilityHours);
         Assert.All(world.LivingRules.Catalog.Where(item => item.Kind == LivingItemKind.Clothing),
             item => Assert.Equal(240, item.DurabilityHours));
-        if (!legacy) AdvanceTo(world, 1);
-        var alreadyConsumed = legacy ? 97 : 160;
+        if (legacy) Assert.Equal(30, world.Capture().Living!.City!.ClothesNeeded);
         world = new TradingWorld(JsonSerializer.Deserialize<TradingSnapshot>(JsonSerializer.Serialize(world.Capture()))!);
         AdvanceTo(world, nextRefresh - 1);
         Assert.Equal(alreadyConsumed, world.Capture().Living!.City!.ClothesConsumed);
+        if (legacy) Assert.Equal(30, world.Capture().Living!.City!.ClothesNeeded);
 
         world.AdvanceHour();
+        var demand = TradingWorld.CityDailyClothingDemand(nextRefresh);
+        Assert.InRange(demand, 8, 24);
         var saved = world.Capture();
-        Assert.Equal(alreadyConsumed + (legacy ? 160 : 30), saved.Living!.City!.ClothesConsumed);
-        Assert.Equal(legacy ? 0 : 130, saved.Living.City.ClothesNeeded);
+        Assert.Equal(alreadyConsumed + demand, saved.Living!.City!.ClothesConsumed);
+        Assert.Equal(0, saved.Living.City.ClothesNeeded);
+        Assert.NotEqual(TradingWorld.CityDailyClothingDemand(1), TradingWorld.CityDailyClothingDemand(25));
     }
 
     [Fact]
