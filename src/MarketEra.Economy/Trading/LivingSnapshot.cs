@@ -30,13 +30,21 @@ public sealed record LivingAccountSnapshot(LivingBatch[] Batches, LivingJob? Job
     int? BotFundingStockMark = null, bool Dormant = false);
 public sealed record BotQuoteStreak(string Item, int Hours);
 public sealed record LivingPlayerSnapshot(Guid PlayerId, LivingAccountSnapshot State);
+public sealed record CityFloatingDemandState(string Item, int Needed, long Consumed, int RemainderMilli);
 public sealed record CityConsumptionSnapshot(int Population, int RationsNeeded, int ClothesNeeded,
-    long RationsConsumed, long ClothesConsumed, long? ClothesCycleAnchorHour = null);
+    long RationsConsumed, long ClothesConsumed, long? ClothesCycleAnchorHour = null,
+    long? FloatingDemandAnchorHour = null, CityFloatingDemandState[]? FloatingGoods = null);
 public sealed record TradingCityOverview(long Hour, int Population, CityWarehouseStock[] Warehouse,
     int BotTarget = 160, string ResidentRatio = "1", int ActiveBots = 0, int DormantBots = 0);
-public sealed record CityWarehouseStock(string Item, int Quantity, int DailyDemand, int PendingDemand, int ReserveTarget);
-public sealed record CityWarehouseOpening(int Rations, int Clothes, long RationsConsumed, long ClothesConsumed);
-public sealed record CityWarehouseFlows(long RationsReceived, long RationsIssued, long ClothesReceived, long ClothesIssued);
+public sealed record CityWarehouseStock(string Item, int Quantity, decimal DailyDemand, int PendingDemand, int ReserveTarget);
+public sealed record CityWarehouseOpening(int Rations, int Clothes, long RationsConsumed, long ClothesConsumed,
+    int FineRation = 0, int FineClothes = 0, int Jewelry = 0, int Decoration = 0, int FineFurnishing = 0,
+    long FineRationConsumed = 0, long FineClothesConsumed = 0, long JewelryConsumed = 0,
+    long DecorationConsumed = 0, long FineFurnishingConsumed = 0);
+public sealed record CityWarehouseFlows(long RationsReceived, long RationsIssued, long ClothesReceived, long ClothesIssued,
+    long? FineRationReceived = null, long? FineRationIssued = null, long? FineClothesReceived = null, long? FineClothesIssued = null,
+    long? JewelryReceived = null, long? JewelryIssued = null, long? DecorationReceived = null, long? DecorationIssued = null,
+    long? FineFurnishingReceived = null, long? FineFurnishingIssued = null);
 public sealed record LivingSnapshot(LivingRules Rules, LivingPlayerSnapshot[] Players, LivingAccountSnapshot[] Bots,
     long LastBatchId, long LastAssetId, HousingSnapshot? Housing = null, CityConsumptionSnapshot? City = null,
     CityWarehouseOpening? CityOpening = null, int BotTarget = 160, int ResidentRatioTenThousandths = 10_000);

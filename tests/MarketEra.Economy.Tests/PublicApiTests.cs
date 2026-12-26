@@ -20,7 +20,8 @@ public class PublicApiTests
             {
                 switch (member)
                 {
-                    case PropertyInfo p when disallowed.Contains(p.PropertyType.Name):
+                    case PropertyInfo p when disallowed.Contains(p.PropertyType.Name)
+                        && !(type == typeof(CityWarehouseStock) && p.Name == nameof(CityWarehouseStock.DailyDemand)):
                         Assert.Fail($"Public property {type.Name}.{p.Name} uses floating currency type {p.PropertyType.Name}");
                         break;
                     case MethodInfo m when m.ReturnType.Name is nameof(Single) or nameof(Double):

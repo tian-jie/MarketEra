@@ -22,4 +22,9 @@ public static class CityWarehouseDays
 }
 
 public sealed record CityWarehouseDay(long Day, int Population, int Rations, int Clothes,
-    long? RationsReceived = null, long? RationsIssued = null, long? ClothesReceived = null, long? ClothesIssued = null);
+    long? RationsReceived = null, long? RationsIssued = null, long? ClothesReceived = null, long? ClothesIssued = null,
+    int? FineRation = null, long? FineRationReceived = null, long? FineRationIssued = null,
+    int? FineClothes = null, long? FineClothesReceived = null, long? FineClothesIssued = null,
+    int? Jewelry = null, long? JewelryReceived = null, long? JewelryIssued = null,
+    int? Decoration = null, long? DecorationReceived = null, long? DecorationIssued = null,
+    int? FineFurnishing = null, long? FineFurnishingReceived = null, long? FineFurnishingIssued = null);

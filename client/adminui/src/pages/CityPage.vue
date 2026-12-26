@@ -27,11 +27,17 @@ const router = useRouter(); const city = ref<CityOverview | null>(null); const l
 const botCount = ref(''); const ratio = ref(''); const saving = ref(false); const saveError = ref('')
 const remember = (value: CityOverview) => { botCount.value = String(value.botTarget); ratio.value = value.residentRatio }
 const time = (hour: number) => `第 ${Math.floor(hour / 24) + 1} 天 ${String(hour % 24).padStart(2, '0')}:00`
-const itemName = (id: string) => id === 'ration' ? '基础口粮' : id === 'clothes' ? '普通衣服' : id
+const itemNames: Record<string, string> = {
+  ration: '基础口粮', 'fine-ration': '高级口粮', clothes: '普通衣服', 'fine-clothes': '华丽衣服',
+  jewelry: '首饰', decoration: '装饰品', 'fine-furnishing': '精致家具',
+}
+const itemName = (id: string) => itemNames[id] ?? id
+const formatDemand = (value: number) => Number.isInteger(value) ? String(value) : value.toFixed(2)
 const coverage = (row: CityStock) => row.dailyDemand ? `${(row.quantity / row.dailyDemand).toFixed(1)} 天` : '—'
 const columns = [
   { colKey: 'item', title: '物资', cell: (_h: unknown, { row }: { row: CityStock }) => itemName(row.item) },
-  { colKey: 'quantity', title: '当前库存' }, { colKey: 'dailyDemand', title: '日均需求' },
+  { colKey: 'dailyDemand', title: '日均需求', cell: (_h: unknown, { row }: { row: CityStock }) => formatDemand(row.dailyDemand) },
+  { colKey: 'quantity', title: '当前库存' },
   { colKey: 'coverage', title: '可维持', cell: (_h: unknown, { row }: { row: CityStock }) => coverage(row) },
   { colKey: 'pendingDemand', title: '本轮未满足' }, { colKey: 'reserveTarget', title: '30 天目标' },
 ]
