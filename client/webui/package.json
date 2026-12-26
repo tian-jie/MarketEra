@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "vite",
     "dev:all": "node ../../scripts/dev-all.mjs",
+    "dev:all:stop": "node ../../scripts/dev-all-stop.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",

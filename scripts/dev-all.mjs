@@ -1,49 +1,18 @@
 #!/usr/bin/env node
 
 import { spawn } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
-import path from 'node:path'
+import { commands, signalChildTree, stopDevAllListeners } from './dev-all-lib.mjs'
 
-const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const webRoot = path.join(repositoryRoot, 'client', 'webui')
-const apiUrl = process.env.MARKETERA_API_URL ?? 'http://127.0.0.1:5000'
-const webUrl = process.env.MARKETERA_WEB_URL ?? 'http://127.0.0.1:5173'
-const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm'
 const args = process.argv.slice(2)
-
-function portFrom(url, name) {
-  try {
-    const parsed = new URL(url)
-    return parsed.port || (parsed.protocol === 'https:' ? '443' : '80')
-  } catch {
-    throw new Error(`${name} must be a valid URL, received "${url}".`)
-  }
-}
-
-function commands() {
-  const web = new URL(webUrl)
-  return [
-    {
-      name: 'api',
-      command: 'dotnet',
-      args: ['run', '--project', 'src/MarketEra.Api', '--no-launch-profile', '--urls', apiUrl],
-      cwd: repositoryRoot,
-    },
-    {
-      name: 'web',
-      command: npmCommand,
-      args: ['run', 'dev', '--', '--host', web.hostname.replace(/^\[|\]$/g, ''), '--port', portFrom(webUrl, 'MARKETERA_WEB_URL')],
-      cwd: webRoot,
-    },
-  ]
-}
+const plan = commands()
 
 if (args.includes('--dry-run')) {
-  console.log(JSON.stringify({ apiUrl, webUrl, commands: commands() }, null, 2))
+  console.log(JSON.stringify(plan, null, 2))
 } else if (args.includes('--help') || args.includes('-h')) {
   console.log(`Usage: node scripts/dev-all.mjs
 
 Starts the .NET API and Vue/Vite development server together. Press Ctrl+C to stop both.
+Press Ctrl+C twice to force kill. Or run: npm run dev:all:stop
 
 Environment:
   MARKETERA_API_URL  API listen URL (default: http://127.0.0.1:5000)
@@ -56,22 +25,42 @@ Options:
   console.error(`Unknown argument: ${args[0]}`)
   process.exitCode = 2
 } else {
+  const { apiUrl, webUrl, commands: specs } = plan
   const running = new Set()
   let stopping = false
   let exitCode = 0
+  let forceTimer
+  let interruptCount = 0
 
   console.log(`[dev-all] API: ${apiUrl}`)
   console.log(`[dev-all] Vue: ${webUrl}`)
-  console.log('[dev-all] Starting both processes; press Ctrl+C to stop.')
+  console.log('[dev-all] Starting both processes; press Ctrl+C to stop (twice to force).')
 
-  function stop(child, signal) {
-    if (child.exitCode !== null || child.signalCode !== null) return
-    try {
-      if (process.platform === 'win32') child.kill(signal)
-      else process.kill(-child.pid, signal)
-    } catch (error) {
-      if (error?.code !== 'ESRCH') console.error(`[dev-all] Failed to stop ${child.spawnargs[0]}:`, error)
+  function clearForceTimer() {
+    if (forceTimer !== undefined) {
+      clearTimeout(forceTimer)
+      forceTimer = undefined
     }
+  }
+
+  function finish(code) {
+    clearForceTimer()
+    stopDevAllListeners(apiUrl, webUrl, 'SIGKILL')
+    process.exit(code)
+  }
+
+  function stopChildren(signal) {
+    for (const child of running) signalChildTree(child, signal)
+  }
+
+  function scheduleForceKill() {
+    clearForceTimer()
+    forceTimer = setTimeout(() => {
+      console.log('[dev-all] Grace period ended; sending SIGKILL.')
+      stopChildren('SIGKILL')
+      stopDevAllListeners(apiUrl, webUrl, 'SIGKILL')
+    }, 3000)
+    forceTimer.unref?.()
   }
 
   function stopAll(code, source) {
@@ -79,15 +68,16 @@ Options:
     stopping = true
     exitCode = code
     if (source) console.log(`[dev-all] Stopping both processes after ${source}.`)
-    for (const child of running) stop(child, 'SIGTERM')
+    stopChildren('SIGTERM')
+    scheduleForceKill()
   }
 
   function childEnded(child) {
     running.delete(child)
-    if (stopping && running.size === 0) process.exitCode = exitCode
+    if (stopping && running.size === 0) finish(exitCode)
   }
 
-  for (const spec of commands()) {
+  for (const spec of specs) {
     const child = spawn(spec.command, spec.args, {
       cwd: spec.cwd,
       env: process.env,
@@ -106,6 +96,17 @@ Options:
     })
   }
 
-  process.once('SIGINT', () => stopAll(130, 'SIGINT'))
-  process.once('SIGTERM', () => stopAll(143, 'SIGTERM'))
+  function onInterrupt() {
+    interruptCount += 1
+    if (interruptCount >= 2) {
+      console.log('[dev-all] Force stop (SIGKILL).')
+      stopChildren('SIGKILL')
+      finish(130)
+      return
+    }
+    stopAll(130, 'SIGINT')
+  }
+
+  process.on('SIGINT', onInterrupt)
+  process.on('SIGTERM', () => stopAll(143, 'SIGTERM'))
 }

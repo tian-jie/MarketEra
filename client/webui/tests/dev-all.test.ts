@@ -34,4 +34,17 @@ describe('combined development launcher', () => {
       cwd: path.join(repositoryRoot, 'client', 'webui'),
     })
   })
+
+  it('stop script dry-run reports default dev ports', () => {
+    const output = execFileSync(process.execPath, ['scripts/dev-all-stop.mjs', '--dry-run'], {
+      cwd: repositoryRoot,
+      encoding: 'utf8',
+    })
+    const report = JSON.parse(output)
+    expect(report.apiPort).toBe('5000')
+    expect(report.webPort).toBe('5173')
+    expect(report.apiUrl).toBe('http://127.0.0.1:5000')
+    expect(report.webUrl).toBe('http://127.0.0.1:5173')
+    expect(Array.isArray(report.listenerPids)).toBe(true)
+  })
 })
