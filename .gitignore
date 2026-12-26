@@ -21,3 +21,4 @@ appsettings.Development.json
 /client/adminui/dist/
 /.playwright-cli/
 /cocos/
+**/~$*
