@@ -33,9 +33,9 @@ public sealed record LivingRules(LivingItem[] Catalog, LivingRecipe[] Recipes, H
          new("work-tool", 1, 4, 1_000, [new("wood", 6), new("iron", 5)]),
          new("clothes", 1, 12, 10_000, [new("cloth", 36), new("iron", 10), new("ration", 2)], "work-tool", ToolHours: 2),
          new("fine-clothes", 1, 24, 50_000, [new("wood", 10), new("cloth", 70), new("iron", 30), new("ration", 4)], "work-tool", ToolHours: 4),
-         new("jewelry", 1, 24, 50_000, [new("wood", 30), new("cloth", 10), new("iron", 30), new("ration", 4)], "work-tool", ToolHours: 4),
-         new("decoration", 1, 24, 70_000, [new("wood", 30), new("cloth", 30), new("iron", 40), new("ration", 4)], "work-tool", ToolHours: 4),
-         new("fine-furnishing", 1, 72, 100_000, [new("wood", 120), new("cloth", 100), new("iron", 50), new("ration", 12)], "work-tool", ToolHours: 12)]);
+         new("jewelry", 1, 24, 50_000, [new("wood", 30), new("cloth", 10), new("iron", 30), new("ration", 4), new("clothes", 24)], "work-tool", ToolHours: 4),
+         new("decoration", 1, 24, 70_000, [new("wood", 30), new("cloth", 30), new("iron", 40), new("ration", 4), new("clothes", 24)], "work-tool", ToolHours: 4),
+         new("fine-furnishing", 1, 72, 100_000, [new("wood", 120), new("cloth", 100), new("iron", 50), new("ration", 12), new("clothes", 72), new("decoration", 2)], "work-tool", ToolHours: 12)]);
 
     public static LivingRules DefaultWithHousing
     {

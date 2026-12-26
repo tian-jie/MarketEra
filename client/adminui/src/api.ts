@@ -7,7 +7,15 @@ export interface EditorDto { table: string; key: string | null; parent: string |
 export interface RuleCommand { table: string; key: string | null; parent: string | null; adding: boolean; deleting: boolean; fields: Record<string, string | null> }
 export interface CityStock { item: string; quantity: number; dailyDemand: number; pendingDemand: number; reserveTarget: number }
 export interface CityOverview { hour: number; population: number; warehouse: CityStock[]; botTarget: number; residentRatio: string; activeBots: number; dormantBots: number }
-export interface CityDay { day: number; population: number; rations: number; clothes: number; rationsReceived: number | null; rationsIssued: number | null; clothesReceived: number | null; clothesIssued: number | null }
+export interface CityDay {
+  day: number; population: number; rations: number; clothes: number
+  rationsReceived: number | null; rationsIssued: number | null; clothesReceived: number | null; clothesIssued: number | null
+  fineRation?: number | null; fineRationReceived?: number | null; fineRationIssued?: number | null
+  fineClothes?: number | null; fineClothesReceived?: number | null; fineClothesIssued?: number | null
+  jewelry?: number | null; jewelryReceived?: number | null; jewelryIssued?: number | null
+  decoration?: number | null; decorationReceived?: number | null; decorationIssued?: number | null
+  fineFurnishing?: number | null; fineFurnishingReceived?: number | null; fineFurnishingIssued?: number | null
+}
 export interface RulesSummary { catalog: { id: string; name: string }[] }
 export interface LivingJob { item: string; quantity: number; startedHour: number; completesHour: number }
 export interface BotStatus { index: number; job: LivingJob | null; target: string | null; funding: boolean; dormant: boolean }

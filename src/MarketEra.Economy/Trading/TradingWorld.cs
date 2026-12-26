@@ -43,6 +43,7 @@ public sealed partial class TradingWorld
             _lastOrderId = Math.Max(_lastOrderId, order.Id);
         }
         UpgradeCityClothingRules();
+        UpgradeCityFloatingDemands();
         ExpireLuxuries();
     }
 

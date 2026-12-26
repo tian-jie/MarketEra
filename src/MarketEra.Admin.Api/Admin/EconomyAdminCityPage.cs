@@ -7,6 +7,9 @@ namespace MarketEra.Api.Admin;
 
 internal static partial class EconomyAdminPages
 {
+    private static readonly string[] CityDemandItems =
+        ["ration", "fine-ration", "clothes", "fine-clothes", "jewelry", "decoration", "fine-furnishing"];
+
     internal static IResult City(AntiforgeryTokenSet tokens, LivingRules rules, TradingCityOverview? city)
     {
         if (city is null)
@@ -26,9 +29,12 @@ internal static partial class EconomyAdminPages
                 : coverage > 10 ? "补货中"
                 : coverage > 0 ? "库存偏低"
                 : "库存告急";
+            var demand = stock.DailyDemand.ToString(
+                stock.DailyDemand == decimal.Truncate(stock.DailyDemand) ? "0" : "0.##",
+                CultureInfo.InvariantCulture);
             return $"""
                 <tr><th scope="row">{ItemLabel(names, stock.Item)}</th><td>{stock.Quantity}</td>
-                <td>{stock.DailyDemand}</td><td>{coverage.ToString("0.0", CultureInfo.InvariantCulture)} 天</td>
+                <td>{demand}</td><td>{coverage.ToString("0.0", CultureInfo.InvariantCulture)} 天</td>
                 <td>{stock.PendingDemand}</td><td>{stock.ReserveTarget}</td><td>{status}</td></tr>
                 """;
         }));
@@ -57,27 +63,39 @@ internal static partial class EconomyAdminPages
     {
         var names = rules.Catalog.ToDictionary(item => item.Id, item => item.Name);
         static string Units(long? value) => value?.ToString(CultureInfo.InvariantCulture) ?? "—";
+        static string Stock(int? value) => value?.ToString(CultureInfo.InvariantCulture) ?? "—";
+        var headers = string.Concat(CityDemandItems.Select(item =>
+            $"""<th scope="colgroup" colspan="3">{ItemLabel(names, item)}</th>"""));
+        var subheaders = string.Concat(Enumerable.Repeat(
+            """<th scope="col">当日入库</th><th scope="col">当日出库</th><th scope="col">日末结余</th>""", CityDemandItems.Length));
         var rows = string.Concat(days.Take(CityWarehouseDays.PageSize).Select(day =>
-            $"""
-            <tr><th scope="row">第 {day.Day + 1} 天</th><td>{day.Population}</td>
-            <td>{Units(day.RationsReceived)}</td><td>{Units(day.RationsIssued)}</td><td>{day.Rations}</td>
-            <td>{Units(day.ClothesReceived)}</td><td>{Units(day.ClothesIssued)}</td><td>{day.Clothes}</td></tr>
-            """));
+        {
+            static string Flows(long? received, long? issued, int? closing) =>
+                $"<td>{Units(received)}</td><td>{Units(issued)}</td><td>{Stock(closing)}</td>";
+            return $"""
+                <tr><th scope="row">第 {day.Day + 1} 天</th><td>{day.Population}</td>
+                {Flows(day.RationsReceived, day.RationsIssued, day.Rations)}
+                {Flows(day.FineRationReceived, day.FineRationIssued, day.FineRation)}
+                {Flows(day.ClothesReceived, day.ClothesIssued, day.Clothes)}
+                {Flows(day.FineClothesReceived, day.FineClothesIssued, day.FineClothes)}
+                {Flows(day.JewelryReceived, day.JewelryIssued, day.Jewelry)}
+                {Flows(day.DecorationReceived, day.DecorationIssued, day.Decoration)}
+                {Flows(day.FineFurnishingReceived, day.FineFurnishingIssued, day.FineFurnishing)}</tr>
+                """;
+        }));
         var newer = page > 1 ? $"<a class=\"button secondary\" href=\"/admin/city/history?page={page - 1}\">较新记录</a>" : "";
         var older = days.Length > CityWarehouseDays.PageSize
             ? $"<a class=\"button secondary\" href=\"/admin/city/history?page={page + 1}\">较早记录</a>" : "";
+        var colspan = 2 + CityDemandItems.Length * 3;
         return AdminPage(tokens, $"""
             {Navigation("city-history", rules)}
             <section class="card">
               <div class="section-top"><h2>城市历史</h2><a class="button secondary" href="/admin/city">返回城市概况</a></div>
               <p class="hint">入库按实际买入量，出库按实际发放量；买入后立即发放的数量也计入两者。缺少完整日流水时显示「—」。</p>
               <div class="scroll" tabindex="0" role="region" aria-label="城市日末历史">
-                <table><thead><tr><th scope="col" rowspan="2">游戏日</th><th scope="col" rowspan="2">居民数（人）</th>
-                <th scope="colgroup" colspan="3">{ItemLabel(names, "ration")}（份）</th>
-                <th scope="colgroup" colspan="3">{ItemLabel(names, "clothes")}（件）</th></tr>
-                <tr><th scope="col">当日入库</th><th scope="col">当日出库</th><th scope="col">日末结余</th>
-                <th scope="col">当日入库</th><th scope="col">当日出库</th><th scope="col">日末结余</th></tr></thead>
-                <tbody>{(days.Length == 0 ? """<tr><td colspan="8">此页暂无城市历史记录。</td></tr>""" : rows)}</tbody></table>
+                <table><thead><tr><th scope="col" rowspan="2">游戏日</th><th scope="col" rowspan="2">居民数（人）</th>{headers}</tr>
+                <tr>{subheaders}</tr></thead>
+                <tbody>{(days.Length == 0 ? $"<tr><td colspan=\"{colspan}\">此页暂无城市历史记录。</td></tr>" : rows)}</tbody></table>
               </div>
               {(newer.Length + older.Length == 0 ? "" : $"<p class=\"actions\">{newer}{older}</p>")}
             </section>

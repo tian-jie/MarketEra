@@ -209,7 +209,17 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
                 cityDay = new CityWarehouseDay(city.Hour / 24 - 1, city.Population,
                     city.Warehouse.Single(stock => stock.Item == "ration").Quantity,
                     city.Warehouse.Single(stock => stock.Item == "clothes").Quantity,
-                    flows?.RationsReceived, flows?.RationsIssued, flows?.ClothesReceived, flows?.ClothesIssued);
+                    flows?.RationsReceived, flows?.RationsIssued, flows?.ClothesReceived, flows?.ClothesIssued,
+                    city.Warehouse.Single(stock => stock.Item == "fine-ration").Quantity,
+                    flows?.FineRationReceived, flows?.FineRationIssued,
+                    city.Warehouse.Single(stock => stock.Item == "fine-clothes").Quantity,
+                    flows?.FineClothesReceived, flows?.FineClothesIssued,
+                    city.Warehouse.Single(stock => stock.Item == "jewelry").Quantity,
+                    flows?.JewelryReceived, flows?.JewelryIssued,
+                    city.Warehouse.Single(stock => stock.Item == "decoration").Quantity,
+                    flows?.DecorationReceived, flows?.DecorationIssued,
+                    city.Warehouse.Single(stock => stock.Item == "fine-furnishing").Quantity,
+                    flows?.FineFurnishingReceived, flows?.FineFurnishingIssued);
             }
             await persistence.SaveAsync(next, _saved, cityDay);
         }

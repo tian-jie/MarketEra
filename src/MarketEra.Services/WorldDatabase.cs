@@ -62,6 +62,25 @@ public static class WorldDatabase
                         ADD COLUMN IF NOT EXISTS "ClothesReceived" bigint,
                         ADD COLUMN IF NOT EXISTS "ClothesIssued" bigint
                     """);
+            if (!await ColumnExistsAsync(db, "trading_city_warehouse_days", "FineRation"))
+                await db.Database.ExecuteSqlRawAsync("""
+                    ALTER TABLE trading_city_warehouse_days
+                        ADD COLUMN IF NOT EXISTS "FineRation" integer,
+                        ADD COLUMN IF NOT EXISTS "FineRationReceived" bigint,
+                        ADD COLUMN IF NOT EXISTS "FineRationIssued" bigint,
+                        ADD COLUMN IF NOT EXISTS "FineClothes" integer,
+                        ADD COLUMN IF NOT EXISTS "FineClothesReceived" bigint,
+                        ADD COLUMN IF NOT EXISTS "FineClothesIssued" bigint,
+                        ADD COLUMN IF NOT EXISTS "Jewelry" integer,
+                        ADD COLUMN IF NOT EXISTS "JewelryReceived" bigint,
+                        ADD COLUMN IF NOT EXISTS "JewelryIssued" bigint,
+                        ADD COLUMN IF NOT EXISTS "Decoration" integer,
+                        ADD COLUMN IF NOT EXISTS "DecorationReceived" bigint,
+                        ADD COLUMN IF NOT EXISTS "DecorationIssued" bigint,
+                        ADD COLUMN IF NOT EXISTS "FineFurnishing" integer,
+                        ADD COLUMN IF NOT EXISTS "FineFurnishingReceived" bigint,
+                        ADD COLUMN IF NOT EXISTS "FineFurnishingIssued" bigint
+                    """);
             return;
         }
         if (!await db.Database.CanConnectAsync())

@@ -256,7 +256,9 @@ public sealed class AdminApiTests
         Assert.Contains("当日入库", history);
         Assert.Contains("当日出库", history);
         Assert.Contains("日末结余", history);
-        Assert.Matches("""<td>200</td><td>160</td><td>40</td>\s*<td>0</td><td>3</td><td>0</td>""", history);
+        Assert.Contains("高级口粮", history);
+        Assert.Contains("精致家具", history);
+        Assert.Matches("""<td>200</td><td>160</td><td>40</td>\s*<td>—</td><td>—</td><td>—</td>\s*<td>0</td><td>3</td><td>0</td>""", history);
     }
 
     [Fact]
@@ -265,8 +267,13 @@ public sealed class AdminApiTests
         var tokens = new AntiforgeryTokenSet("token", "cookie", "name", "header");
         var overview = new TradingCityOverview(49, 160,
         [
-            new("ration", 3_200, 160, 40, 4_800),
-            new("clothes", 0, 16, 160, 480),
+            new("ration", 3_200, 160m, 40, 4_800),
+            new("fine-ration", 0, 16m, 0, 480),
+            new("clothes", 0, 16m, 160, 480),
+            new("fine-clothes", 0, 1.6m, 0, 48),
+            new("jewelry", 0, 1.6m, 0, 48),
+            new("decoration", 0, 0.16m, 0, 5),
+            new("fine-furnishing", 0, 0.16m, 0, 5),
         ]);
         var page = Assert.IsType<ContentHttpResult>(EconomyAdminPages.City(tokens, LivingRules.Default, overview));
         var content = WebUtility.HtmlDecode(page.ResponseContent);

@@ -108,7 +108,10 @@ public sealed class TradingPersistenceTests
              loaded.World.Living.Rules.Catalog.Single(item => item.Id == "ration").InitialPrice,
              loaded.World.Living.Rules.Catalog.Single(item => item.Id == "farm-tool").InitialPrice));
         Assert.Equal(160, loaded.World.Bots.Length);
-        Assert.Equal(new CityConsumptionSnapshot(160, 0, 0, 0, 0, 1), loaded.World.Living.City);
+        var city = loaded.World.Living.City!;
+        Assert.Equal((160, 0, 0, 0L, 0L, 1L), (city.Population, city.RationsNeeded, city.ClothesNeeded,
+            city.RationsConsumed, city.ClothesConsumed, city.ClothesCycleAnchorHour));
+        Assert.NotNull(city.FloatingGoods);
         var buyer = Assert.Single(loaded.World.Players);
         Assert.Empty(loaded.Accounts);
         Assert.Equal(0, buyer.Portfolio.Cash);

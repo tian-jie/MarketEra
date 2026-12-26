@@ -168,6 +168,28 @@ describe('population mix', () => {
     expect(wrapper.text()).toContain('160 人')
   })
 
+  it('lists seven demand goods and formats fractional daily demand', async () => {
+    vi.spyOn(api, 'city').mockResolvedValue({
+      hour: 25, population: 160, botTarget: 160, residentRatio: '1', activeBots: 160, dormantBots: 0,
+      warehouse: [
+        { item: 'ration', quantity: 0, dailyDemand: 160, pendingDemand: 160, reserveTarget: 4800 },
+        { item: 'fine-ration', quantity: 0, dailyDemand: 16, pendingDemand: 0, reserveTarget: 480 },
+        { item: 'clothes', quantity: 0, dailyDemand: 16, pendingDemand: 0, reserveTarget: 480 },
+        { item: 'fine-clothes', quantity: 0, dailyDemand: 1.6, pendingDemand: 0, reserveTarget: 48 },
+        { item: 'jewelry', quantity: 0, dailyDemand: 1.6, pendingDemand: 0, reserveTarget: 48 },
+        { item: 'decoration', quantity: 0, dailyDemand: 0.16, pendingDemand: 0, reserveTarget: 5 },
+        { item: 'fine-furnishing', quantity: 0, dailyDemand: 0.16, pendingDemand: 0, reserveTarget: 5 },
+      ],
+    })
+    const router = testRouter('/city', CityPage)
+    await router.isReady()
+    const wrapper = mount(CityPage, { global: { plugins: [router, TDesign] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('装饰品')
+    expect(wrapper.text()).toContain('0.16')
+    expect(wrapper.findAll('tbody tr').length).toBe(7)
+  })
+
   it('hides the population form when the city is absent', async () => {
     vi.spyOn(api, 'city').mockResolvedValue(null)
     const router = testRouter('/city', CityPage)
