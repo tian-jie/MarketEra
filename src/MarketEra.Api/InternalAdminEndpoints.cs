@@ -23,6 +23,11 @@ internal static class InternalAdminEndpoints
             var (rules, days) = await host.GetBotWorkHistoryAsync(page);
             return Results.Ok(new { rules, days });
         });
+        group.MapPost("/population", async (PopulationMixCommand command, TradingHost host) =>
+        {
+            try { return Results.Ok(await host.ApplyPopulationMixAsync(command)); }
+            catch (TradingException error) { return Results.BadRequest(new { error = error.Code, message = error.Message }); }
+        });
         group.MapPost("/rules/command", async (AdminRuleCommand command, TradingHost host) =>
         {
             try { return Results.Ok(await host.ApplyAdminCommandAsync(command)); }

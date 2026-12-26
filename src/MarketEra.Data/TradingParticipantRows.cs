@@ -80,7 +80,8 @@ internal static class TradingParticipantRows
     {
         var markets = await TradingMarketRows.ReadAsync(db);
         var accountRows = await db.Set<AccountRow>().AsNoTracking().OrderBy(row => row.Position).ToArrayAsync();
-        var accounts = accountRows.Select(row => new TradingAccount(row.PlayerId, row.Username, row.PasswordHash)).ToArray();
+        var accounts = accountRows.Select(row => new TradingAccount(row.PlayerId, row.Username, row.PasswordHash,
+            row.LastAuthenticatedAt)).ToArray();
         var playerHoldings = (await db.Set<PlayerHoldingRow>().AsNoTracking().OrderBy(row => row.Position).ToArrayAsync())
             .ToLookup(row => row.PlayerId, row => new TradingHolding(row.Category, row.Quantity, row.CostBasis));
         var botHoldings = (await db.Set<BotHoldingRow>().AsNoTracking().OrderBy(row => row.Position).ToArrayAsync())
@@ -107,7 +108,7 @@ internal static class TradingParticipantRows
         new(player.Id, position, player.Portfolio.Cash, player.Trades is not null, TradingWorldRow.SingletonId);
 
     private static AccountRow ToAccount(TradingAccount account, int position) =>
-        new(account.PlayerId, account.Username, account.PasswordHash, position);
+        new(account.PlayerId, account.Username, account.PasswordHash, position, account.LastAuthenticatedAt);
 
     private static BotRow ToBot(TradingPortfolio bot, int index) => new(index, bot.Cash, TradingWorldRow.SingletonId);
 
@@ -128,7 +129,8 @@ internal static class TradingParticipantRows
         saved.Order.Hour, saved.PlayerId, saved.BotIndex, saved.FilledNotional);
 
     private sealed record PlayerRow(Guid Id, int Position, long Cash, bool HasTrades, int WorldId);
-    private sealed record AccountRow(Guid PlayerId, string Username, string PasswordHash, int Position);
+    private sealed record AccountRow(Guid PlayerId, string Username, string PasswordHash, int Position,
+        DateTimeOffset? LastAuthenticatedAt = null);
     private sealed record BotRow(int Index, long Cash, int WorldId);
     private sealed record PlayerHoldingRow(Guid PlayerId, string Category, int Quantity, decimal? CostBasis, int Position);
     private sealed record BotHoldingRow(int BotIndex, string Category, int Quantity, decimal? CostBasis, int Position);

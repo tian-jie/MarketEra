@@ -162,6 +162,7 @@ public static class EconomyAdminExtensions
             }
         });
         admin.MapPost("/api/v1/rules/command", JsonSaveRuleAsync);
+        admin.MapPost("/api/v1/population", JsonSavePopulationAsync);
         admin.MapGet("/api/v1/city", (IAdminGameClient game) => game.GetCityAsync());
         admin.MapGet("/api/v1/city/history", (IAdminGameClient game, int page = 1) => game.GetCityHistoryAsync(page));
         admin.MapGet("/api/v1/bots", (IAdminGameClient game) => game.GetBotsAsync());
@@ -297,6 +298,15 @@ public static class EconomyAdminExtensions
         try { await antiforgery.ValidateRequestAsync(context); }
         catch (AntiforgeryValidationException) { return Results.BadRequest(new { error = "invalid_antiforgery_token" }); }
         try { return Results.Ok(await game.ApplyRuleAsync(command, context.RequestAborted)); }
+        catch (AdminGatewayException error) { return Results.BadRequest(new { error = error.Message }); }
+    }
+
+    private static async Task<IResult> JsonSavePopulationAsync(HttpContext context, IAntiforgery antiforgery,
+        PopulationMixCommand command, IAdminGameClient game)
+    {
+        try { await antiforgery.ValidateRequestAsync(context); }
+        catch (AntiforgeryValidationException) { return Results.BadRequest(new { error = "invalid_antiforgery_token" }); }
+        try { return Results.Ok(await game.ApplyPopulationAsync(command, context.RequestAborted)); }
         catch (AdminGatewayException error) { return Results.BadRequest(new { error = error.Message }); }
     }
 

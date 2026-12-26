@@ -120,6 +120,7 @@ public sealed partial class TradingWorld
         if (job.HousingItem is { } housingItem && job.HousingRecipe is { } housingRecipe)
             RequireHousing().AddCompleted(account.PlayerId!.Value, housingItem, housingRecipe);
         else CreditBatch(account, job.Item, job.Quantity, "production", job.Inputs, job.DurabilityHours);
+        if (life.Dormant) return;
         StartNextWork(account);
     }
 

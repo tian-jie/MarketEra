@@ -6,11 +6,11 @@ export interface TableDto { id: string; title: string; description: string; head
 export interface EditorDto { table: string; key: string | null; parent: string | null; adding: boolean; fields: FieldDto[] }
 export interface RuleCommand { table: string; key: string | null; parent: string | null; adding: boolean; deleting: boolean; fields: Record<string, string | null> }
 export interface CityStock { item: string; quantity: number; dailyDemand: number; pendingDemand: number; reserveTarget: number }
-export interface CityOverview { hour: number; population: number; warehouse: CityStock[] }
+export interface CityOverview { hour: number; population: number; warehouse: CityStock[]; botTarget: number; residentRatio: string; activeBots: number; dormantBots: number }
 export interface CityDay { day: number; population: number; rations: number; clothes: number; rationsReceived: number | null; rationsIssued: number | null; clothesReceived: number | null; clothesIssued: number | null }
 export interface RulesSummary { catalog: { id: string; name: string }[] }
 export interface LivingJob { item: string; quantity: number; startedHour: number; completesHour: number }
-export interface BotStatus { index: number; job: LivingJob | null; target: string | null; funding: boolean }
+export interface BotStatus { index: number; job: LivingJob | null; target: string | null; funding: boolean; dormant: boolean }
 export interface BotNow { hour: number; rules: RulesSummary; bots: BotStatus[] }
 export interface BotDay { day: number; hoursObserved: number; idleHours: number; workHours: Record<string, number> }
 export interface History<T> { rules: RulesSummary; days: T[] }
@@ -69,6 +69,9 @@ export const api = {
     method: 'POST', csrf: true, body: JSON.stringify(command),
   }),
   city: () => request<CityOverview | null>('/admin/api/v1/city'),
+  savePopulation: (botCount: string, residentRatio: string) => request<CityOverview>('/admin/api/v1/population', {
+    method: 'POST', csrf: true, body: JSON.stringify({ botCount, residentRatio }),
+  }),
   cityHistory: (page = 1) => request<History<CityDay>>(`/admin/api/v1/city/history?page=${page}`),
   bots: () => request<BotNow>('/admin/api/v1/bots'),
   botHistory: (page = 1) => request<History<BotDay>>(`/admin/api/v1/bots/history?page=${page}`),

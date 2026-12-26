@@ -31,6 +31,7 @@ public static class BotWorkDays
         var work = ReadWorkHours(row);
         foreach (var bot in bots)
         {
+            if (bot.Dormant) continue;
             if (bot.Job is { } job) work[job.Item] = work.GetValueOrDefault(job.Item) + 1;
             else row.IdleHours++;
         }

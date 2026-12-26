@@ -168,6 +168,33 @@ public sealed class AdminApiTests
     }
 
     [PostgresFact]
+    public async Task PopulationMixRejectsABadRatioAndLeavesTheCurrentCycleAlone()
+    {
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
+        var seed = TradingWorld.CreateCityWorld().Capture();
+        seed = seed with { Living = seed.Living! with { City = seed.Living.City! with { RationsNeeded = 40, ClothesNeeded = 12 } } };
+        await environment.SaveWorldAsync(new TradingSave(seed, []));
+        await using var factory = environment.CreateFactory();
+        var host = factory.Services.GetRequiredService<TradingHost>();
+        await host.InitializeAsync();
+        var before = (await host.GetCityOverviewAsync())!;
+        await Assert.ThrowsAsync<TradingException>(() => host.ApplyPopulationMixAsync(new PopulationMixCommand("80", "1.23456")));
+        var rejected = (await host.GetCityOverviewAsync())!;
+        Assert.Equal((before.Population, before.BotTarget, 40), (rejected.Population, rejected.BotTarget,
+            rejected.Warehouse.Single(stock => stock.Item == "ration").PendingDemand));
+        Assert.Equal(160, (await host.GetBotWorkNowAsync()).Bots.Count(bot => !bot.Dormant));
+
+        var saved = await host.ApplyPopulationMixAsync(new PopulationMixCommand("80", "1"));
+        Assert.Equal((160, 80, "1", 80, 80, 40), (saved.Population, saved.BotTarget, saved.ResidentRatio,
+            saved.ActiveBots, saved.DormantBots, saved.Warehouse.Single(stock => stock.Item == "ration").PendingDemand));
+
+        await host.AdvanceHourAsync();
+        var (_, days) = await host.GetBotWorkHistoryAsync(1);
+        var day = Assert.Single(days, item => item.HoursObserved > 0);
+        Assert.Equal(80, day.IdleHours + day.WorkHours.Values.Sum());
+    }
+
+    [PostgresFact]
     public async Task CityPageIsAdminOnlyAndShowsResidentsAndWarehouseStock()
     {
         await using var environment = await TradingApiTestEnvironment.CreateAsync();
@@ -695,6 +722,8 @@ public sealed class AdminApiTests
         }
         public Task<LivingRules> ApplyRuleAsync(AdminRuleCommand command, CancellationToken cancellationToken = default) =>
             Host.ApplyAdminCommandAsync(command);
+        public Task<TradingCityOverview> ApplyPopulationAsync(PopulationMixCommand command, CancellationToken cancellationToken = default) =>
+            Host.ApplyPopulationMixAsync(command);
     }
 
     private static async Task<string> GetLoginTokenAsync(HttpClient client)

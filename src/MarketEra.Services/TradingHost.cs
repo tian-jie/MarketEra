@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using MarketEra.Api.Data;
 using MarketEra.Economy.Trading;
@@ -44,13 +45,40 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
         var snapshot = _saved?.World ?? throw new InvalidOperationException("The trading world is not initialized.");
         var living = snapshot.Living ?? throw new InvalidOperationException("The living economy is not initialized.");
         return new BotWorkNow(snapshot.Hour, living.Rules, living.Bots.Select((bot, index) =>
-            new BotWorkStatus(index, bot.Job, bot.BotProductionTarget, bot.BotFunding)).ToArray());
+            new BotWorkStatus(index, bot.Job, bot.BotProductionTarget, bot.BotFunding, bot.Dormant)).ToArray());
     });
 
     public Task<(LivingRules Rules, BotWorkDay[] Days)> GetBotWorkHistoryAsync(int page) => Locked(async () =>
         (_world.LivingRules, await persistence.ReadBotWorkHistoryAsync(page)));
 
     public Task<LivingRules> UpdateLivingRulesAsync(LivingRules rules) => UpdateLivingRulesAsync(_ => rules);
+
+    public Task<TradingCityOverview> ApplyPopulationMixAsync(PopulationMixCommand command) => Locked(async () =>
+    {
+        if (_world.CityOverview() is null) throw Error("invalid_input");
+        if (!int.TryParse(command.BotCount?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var botTarget) ||
+            botTarget is < 0 or > 10_000 || !TryParseResidentRatio(command.ResidentRatio, out var ratio))
+            throw Error("invalid_input");
+        _world.SetPopulationParameters(botTarget, ratio);
+        await SaveAsync();
+        return _world.CityOverview()!;
+    });
+
+    private static bool TryParseResidentRatio(string? text, out int tenThousandths)
+    {
+        tenThousandths = 0;
+        text = text?.Trim() ?? "";
+        if (text.Length == 0 || text.Contains('+') || text.Contains('-') || text.Contains('e') || text.Contains('E'))
+            return false;
+        var dot = text.IndexOf('.');
+        if (dot == 0 || (dot >= 0 && (text.Length - dot - 1 is < 1 or > 4 || text.IndexOf('.', dot + 1) >= 0)))
+            return false;
+        if (!decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value) ||
+            value < 0 || value > 100)
+            return false;
+        tenThousandths = (int)decimal.Round(value * 10_000m, 0, MidpointRounding.AwayFromZero);
+        return true;
+    }
 
     public Task<LivingRules> ApplyAdminCommandAsync(AdminRuleCommand command) =>
         UpdateLivingRulesAsync(rules => AdminRuleCommands.Apply(rules, command));
@@ -92,18 +120,21 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
         if (_accounts.ContainsKey(name)) throw Error("username_taken");
 
         var hash = _passwords.HashPassword(name, password!);
-        var account = new TradingAccount(_world.AddPlayer(), name, hash);
+        var account = new TradingAccount(_world.AddPlayer(), name, hash, time.GetUtcNow());
         _accounts.Add(name, account);
         await SaveAsync();
         return IssueSession(account);
     });
 
-    public Task<TradingSession> LoginAsync(string? username, string? password) => Read(() =>
+    public Task<TradingSession> LoginAsync(string? username, string? password) => Locked(async () =>
     {
         var name = username?.Trim() ?? "";
         if (!ValidCredentials(name, password) || !_accounts.TryGetValue(name, out var account) ||
             _passwords.VerifyHashedPassword(account.Username, account.PasswordHash, password!) == PasswordVerificationResult.Failed)
             throw Error("invalid_credentials");
+        account = account with { LastAuthenticatedAt = time.GetUtcNow() };
+        _accounts[account.Username] = account;
+        await SaveAsync();
         return IssueSession(account);
     });
 
@@ -153,6 +184,7 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
 
     internal Task AdvanceHourAsync() => Locked(async () =>
     {
+        _world.NoteActivePlayers(time.GetUtcNow(), _accounts.Values.Select(account => account.LastAuthenticatedAt).ToArray());
         _world.AdvanceHour();
         await SaveAndPublishAsync(recordCityDay: _world.Hour % 24 == 0);
         return true;
@@ -234,4 +266,5 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
 public sealed record TradingSession(string Username, string Token);
 public sealed record TradingMarket(long Hour, IReadOnlyList<TradingQuote> Quotes, long ServerTime, string Phase, long Revision);
 public sealed record BotWorkNow(long Hour, LivingRules Rules, BotWorkStatus[] Bots);
-public sealed record BotWorkStatus(int Index, LivingJob? Job, string? Target, bool Funding);
+public sealed record BotWorkStatus(int Index, LivingJob? Job, string? Target, bool Funding, bool Dormant = false);
+public sealed record PopulationMixCommand(string? BotCount, string? ResidentRatio);

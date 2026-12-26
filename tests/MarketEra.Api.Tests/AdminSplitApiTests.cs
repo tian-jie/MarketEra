@@ -251,6 +251,8 @@ public sealed class AdminSplitApiTests
             Rules = AdminRuleCommands.Apply(Rules, command);
             return Task.FromResult(Rules);
         }
+        public Task<TradingCityOverview> ApplyPopulationAsync(PopulationMixCommand command, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new TradingCityOverview(0, 160, []));
     }
 
     private sealed record CsrfResponse(string RequestToken);

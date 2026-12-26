@@ -10,8 +10,10 @@ public sealed partial class TradingWorld
         foreach (var account in LivingAccounts()) CompleteLivingJob(account);
         AdvanceCity();
         if (_city is not null)
-            foreach (var bot in _bots) ObserveBotQuotes(bot);
-        foreach (var bot in _bots) ActLivingBot(bot, random);
+            foreach (var bot in _bots)
+                if (!bot.Living!.Dormant) ObserveBotQuotes(bot);
+        foreach (var bot in _bots)
+            if (!bot.Living!.Dormant) ActLivingBot(bot, random);
     }
 
     partial void AdvanceHousingHour();
