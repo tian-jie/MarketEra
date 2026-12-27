@@ -42,7 +42,7 @@
 - **THEN** 该小时没有新增机器人历史或城市日末流水
 
 ### Requirement: Reset is an explicit maintenance command
-清档 MUST 只通过显式一次性维护操作执行，且必须先停止使用该存储的服务。普通启动或重启 MUST NOT 清档。命令 MUST 要求 `Living__ResetConfirmation=DELETE-MARKETERA-DATA`，并执行 `dotnet run --project src/MarketEra.Api --no-launch-profile -- --reset-living-world`。命令 MUST 只清档、不启动 API。PostgreSQL 清档 MUST 在事务内清空本项目 19 张表，并删除旧 `world_snapshots` 中 `Id=1` 和 `Id=2`，MUST NOT 使用 `CASCADE`，也 MUST NOT 清除其他应用的表或行。外部表依赖导致失败时 MUST 保持失败。带旧 EF 迁移历史的 schema MUST NOT 支持清档。成功后 MUST 移除确认变量；之后的正常启动只建立或恢复经营世界。
+清档 MUST 只通过显式一次性维护操作执行，且必须先停止使用该存储的服务。普通启动或重启 MUST NOT 清档。命令 MUST 要求 `Living__ResetConfirmation=DELETE-MARKETERA-DATA`，并执行 `dotnet run --project src/MarketEra.Api --no-launch-profile -- --reset-living-world`。命令 MUST 只清档、不启动 API。PostgreSQL 清档 MUST 在事务内清空本项目 21 张表，并删除旧 `world_snapshots` 中 `Id=1` 和 `Id=2`，MUST NOT 使用 `CASCADE`，也 MUST NOT 清除其他应用的表或行。外部表依赖导致失败时 MUST 保持失败。带旧 EF 迁移历史的 schema MUST NOT 支持清档。成功后 MUST 移除确认变量；之后的正常启动只建立或恢复经营世界。
 
 #### Scenario: Startup does not delete the save
 - **WHEN** 操作者重启 API，且没有执行带确认变量的清档命令
@@ -65,3 +65,10 @@
 #### Scenario: An old account has no login time
 - **WHEN** 升级前已存在的账号没有认证时间，且 API 启动
 - **THEN** 该账号不计入活跃玩家，密码哈希保持不变
+
+### Requirement: City stock adjustments commit with the world
+成功的城市库存命令 MUST 把每件商品的留痕插入 `trading_city_stock_adjustments`，并与该次世界保存使用同一次提交。失败、回滚和普通重启 MUST NOT 追加留痕。已有库 MUST 只创建空的留痕表，MUST NOT 回填旧的库存修改。
+
+#### Scenario: A rejected save writes no adjustment
+- **WHEN** 一次带留痕的世界保存在提交前回滚
+- **THEN** 库存修改记录没有新增，已提交的世界状态保持不变

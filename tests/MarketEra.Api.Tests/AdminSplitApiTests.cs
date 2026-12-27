@@ -253,6 +253,10 @@ public sealed class AdminSplitApiTests
         }
         public Task<TradingCityOverview> ApplyPopulationAsync(PopulationMixCommand command, CancellationToken cancellationToken = default) =>
             Task.FromResult(new TradingCityOverview(0, 160, []));
+        public Task<TradingCityOverview> ApplyCityStockAsync(CityStockCommand command, string? operatorName, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new TradingCityOverview(0, 160, []));
+        public Task<CityStockAdjustment[]> GetCityStockAdjustmentsAsync(int page, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Array.Empty<CityStockAdjustment>());
     }
 
     private sealed record CsrfResponse(string RequestToken);

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text.Json;
 using MarketEra.Api.Data;
 using MarketEra.Economy.Trading;
 using Microsoft.AspNetCore.Identity;
@@ -64,6 +65,50 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
         await SaveAsync();
         return _world.CityOverview()!;
     });
+
+    public Task<TradingCityOverview> ApplyCityStockAsync(CityStockCommand command, string? operatorName) => Locked(async () =>
+    {
+        if (string.IsNullOrWhiteSpace(operatorName)) throw Error("invalid_input");
+        if (command.CityId is null || !Guid.TryParse(command.CityId, out var cityId)) throw Error("invalid_input");
+        if (command.Items is not { Length: > 0 } items) throw Error("invalid_input");
+        var lines = new (string Item, int Quantity)[items.Length];
+        for (var i = 0; i < items.Length; i++)
+        {
+            if (!TryParseAbsoluteQuantity(items[i].Quantity, out var quantity)) throw Error("invalid_input");
+            lines[i] = (items[i].Item!, quantity);
+        }
+        var changes = _world.SetCityStock(cityId, lines);
+        var at = time.GetUtcNow();
+        var adjustments = changes.Select(change => new CityStockAdjustmentRow
+        {
+            Operator = operatorName,
+            CityId = cityId,
+            Item = change.Item,
+            BeforeQuantity = change.BeforeQuantity,
+            AfterQuantity = change.AfterQuantity,
+            At = at,
+        }).ToArray();
+        await SaveAsync(adjustments: adjustments);
+        return _world.CityOverview()!;
+    });
+
+    public Task<CityStockAdjustment[]> GetCityStockAdjustmentsAsync(int page) => Locked(async () =>
+    {
+        if (page < 1 || page > int.MaxValue / CityStockAdjustments.PageSize) throw Error("invalid_input");
+        var rows = await persistence.ReadCityStockAdjustmentsAsync(page);
+        return rows.Select(row => new CityStockAdjustment(row.Operator, row.CityId.ToString("D"), row.Item,
+            row.BeforeQuantity, row.AfterQuantity, row.At)).ToArray();
+    });
+
+    private static bool TryParseAbsoluteQuantity(JsonElement quantity, out int value)
+    {
+        value = 0;
+        if (quantity.ValueKind != JsonValueKind.Number) return false;
+        var text = quantity.GetRawText();
+        if (text.Length == 0 || text.Contains('-') || text.Contains('.') || text.Contains('e') || text.Contains('E'))
+            return false;
+        return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value);
+    }
 
     private static bool TryParseResidentRatio(string? text, out int tenThousandths)
     {
@@ -198,7 +243,7 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
         MarketChanged?.Invoke(MarketSnapshot());
     }
 
-    private async Task SaveAsync(bool recordCityDay = false)
+    private async Task SaveAsync(bool recordCityDay = false, IReadOnlyList<CityStockAdjustmentRow>? adjustments = null)
     {
         var next = new TradingSave(_world.Capture(), _accounts.Values.ToArray());
         try
@@ -222,7 +267,7 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
                     city.Warehouse.Single(stock => stock.Item == "fine-furnishing").Quantity,
                     flows?.FineFurnishingReceived, flows?.FineFurnishingIssued);
             }
-            await persistence.SaveAsync(next, _saved, cityDay);
+            await persistence.SaveAsync(next, _saved, cityDay, adjustments);
         }
         catch
         {
@@ -279,3 +324,7 @@ public sealed record TradingMarket(long Hour, IReadOnlyList<TradingQuote> Quotes
 public sealed record BotWorkNow(long Hour, LivingRules Rules, BotWorkStatus[] Bots);
 public sealed record BotWorkStatus(int Index, LivingJob? Job, string? Target, bool Funding, bool Dormant = false);
 public sealed record PopulationMixCommand(string? BotCount, string? ResidentRatio);
+public sealed record CityStockCommand(string? CityId, CityStockItem[]? Items);
+public sealed record CityStockItem(string? Item, JsonElement Quantity);
+public sealed record CityStockAdjustment(string Operator, string CityId, string Item,
+    int BeforeQuantity, int AfterQuantity, DateTimeOffset At);

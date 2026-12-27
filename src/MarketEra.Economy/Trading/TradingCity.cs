@@ -290,7 +290,46 @@ public sealed partial class TradingWorld
         }
     }
 
-    private void ReplaceCityBuyerStock(Account buyer, string item, int quantity)
+    public readonly record struct CityStockChange(string Item, int BeforeQuantity, int AfterQuantity);
+
+    public CityStockChange[] SetCityStock(Guid cityId, IReadOnlyList<(string Item, int Quantity)> lines)
+    {
+        if (lines is null || lines.Count == 0) throw new TradingException("invalid_input", "invalid_input");
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (item, quantity) in lines)
+        {
+            if (item is null || !seen.Add(item)) throw new TradingException("invalid_input", "invalid_input");
+            if (!IsCityDemandItem(item) || quantity < 0) throw new TradingException("invalid_input", "invalid_input");
+        }
+        if (cityId != CityBuyerId || CityOverview() is null) throw new TradingException("invalid_input", "invalid_input");
+
+        var buyer = _players[CityBuyerId];
+        var plan = new (string Item, int Before, int Quantity, int Holding, int Current)[lines.Count];
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var (item, quantity) = lines[i];
+            var reserved = buyer.ReservedSells.GetValueOrDefault(item);
+            int holding;
+            try { holding = checked(quantity + reserved); }
+            catch (OverflowException) { throw new TradingException("invalid_input", "invalid_input"); }
+            plan[i] = (item, AvailableUnits(buyer, item), quantity, holding, buyer.Holdings.GetValueOrDefault(item).Quantity);
+        }
+        foreach (var step in plan)
+        {
+            if (step.Holding == step.Current) continue;
+            ReplaceCityBuyerStock(buyer, step.Item, step.Holding, "admin-stock");
+        }
+        return plan.Select(step => new CityStockChange(step.Item, step.Before, step.Quantity)).ToArray();
+    }
+
+    private static bool IsCityDemandItem(string item)
+    {
+        foreach (var candidate in CityDemandItems)
+            if (string.Equals(candidate, item, StringComparison.Ordinal)) return true;
+        return false;
+    }
+
+    private void ReplaceCityBuyerStock(Account buyer, string item, int quantity, string origin = "population-rescale")
     {
         var life = buyer.Living!;
         if (quantity <= 0)
@@ -302,7 +341,7 @@ public sealed partial class TradingWorld
         buyer.Holdings[item] = (quantity, null);
         life.Batches[item] = new LinkedList<LivingBatch>();
         life.Batches[item].AddLast(new LivingBatch(checked(++_lastBatchId), item, quantity, Hour, null, null,
-            "population-rescale", [], 0));
+            origin, [], 0));
     }
 
     private int CityBidQuantity(string item, int stock)
