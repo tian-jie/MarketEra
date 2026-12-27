@@ -26,7 +26,25 @@ internal static class AdminPasswordCommand
             else if (!char.IsControl(key.KeyChar) && password.Length < 256) password.Append(key.KeyChar);
         }
         output.WriteLine();
-        if (password.Length < 12) throw new InvalidOperationException("Use at least 12 characters for the admin password.");
-        return new PasswordHasher<string>().HashPassword(username, password.ToString());
+        return Hash(username, password.ToString());
+    }
+
+    internal static void ApplyConfiguredPassword(IConfiguration configuration)
+    {
+        if (!string.IsNullOrWhiteSpace(configuration["Admin:PasswordHash"]))
+            return;
+        var password = configuration["Admin:Password"];
+        if (string.IsNullOrWhiteSpace(password))
+            return;
+        configuration["Admin:PasswordHash"] = Hash(configuration["Admin:Username"], password);
+    }
+
+    internal static string Hash(string? username, string password)
+    {
+        if (string.IsNullOrWhiteSpace(username))
+            throw new InvalidOperationException("Set Admin__Username before setting Admin__Password.");
+        if (password.Length < 12)
+            throw new InvalidOperationException("Use at least 12 characters for the admin password.");
+        return new PasswordHasher<string>().HashPassword(username, password);
     }
 }

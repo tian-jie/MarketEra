@@ -14,7 +14,7 @@
 - **THEN** 管理 JSON 返回 401，且不暴露管理数据
 
 ### Requirement: Admin session is a separate cookie
-只有管理员 MUST 能使用 HTTPS 专用 Cookie。Cookie MUST 为 `HttpOnly`、`Secure`、`SameSite=Strict`，路径限定 `/admin`，有效期两小时，密码哈希变化后 MUST 立即失效。普通玩家凭据 MUST NOT 登录管理端。本地密码 CLI MUST 只在管理进程输入哈希，密码至少 12 个字符。无人值守部署 MUST 使用 `Admin__PasswordHash`，MUST NOT 把明文或生产哈希提交到仓库。`GET /admin/api/v1/csrf` MUST 允许取得 `{requestToken}`。登录、登出和写操作 MUST 校验防伪令牌，登录后写之前 MUST 刷新令牌。未认证 JSON MUST 返回 401；旧 HTML 未登录 MUST 跳转 `/admin/login`。所有管理响应 MUST 使用 `Cache-Control: no-store`。
+只有管理员 MUST 能使用 HTTPS 专用 Cookie。Cookie MUST 为 `HttpOnly`、`Secure`、`SameSite=Strict`，路径限定 `/admin`，有效期两小时，密码哈希变化后 MUST 立即失效。普通玩家凭据 MUST NOT 登录管理端。本地 `npm run dev:all` MUST 从进程环境 `Admin__Password`、否则仓库根目录 `.env` 的 `Admin__Password`、否则 `.env` 的 `Admin_Password` 读取明文密码。密码 MUST 至少 12 个字符，只传给管理 API 子进程，并在该进程内哈希为 `Admin:PasswordHash`。已有 `Admin__PasswordHash` 时 MUST 保持该哈希，MUST NOT 被明文覆盖。该命令 MUST NOT 在终端提示或打印密码；密码缺失或过短时 MUST 在启动其他进程前失败。交互式 `--hash-admin-password` MUST 仍只在管理进程内生成哈希。无人值守部署 MUST 使用 `Admin__PasswordHash`，MUST NOT 把明文或生产哈希提交到仓库。`GET /admin/api/v1/csrf` MUST 允许取得 `{requestToken}`。登录、登出和写操作 MUST 校验防伪令牌，登录后写之前 MUST 刷新令牌。未认证 JSON MUST 返回 401；旧 HTML 未登录 MUST 跳转 `/admin/login`。所有管理响应 MUST 使用 `Cache-Control: no-store`。
 
 #### Scenario: Write without a fresh token is rejected
 - **WHEN** 管理员提交规则命令，但没有当前防伪令牌
@@ -94,11 +94,19 @@
 - **THEN** 提示中的占比与柱状图使用同一个分母，并包含零工时类别
 
 ### Requirement: Admin UI routes and packaging
-管理站 MUST 位于 `client/adminui`，使用 Vue 3、TDesign 和 `/admin/` History 路由。至少 MUST 提供会话、防伪、登录登出、规则读取与单记录编辑、城市和机器人现况及历史。开发命令 `node scripts/dev-admin.mjs` MUST 同时启动游戏 API、管理 API、管理 Vite 和 `127.0.0.1:5173` 同源代理。管理 Vite 默认使用 5174，且只代理 `/admin/api`。打开地址 MUST 为 `http://127.0.0.1:5173/admin`。该命令 MUST NOT 与 `npm run dev:all` 同时占用同一个游戏 API。
+管理站 MUST 位于 `client/adminui`，使用 Vue 3、TDesign 和 `/admin/` History 路由。至少 MUST 提供会话、防伪、登录登出、规则读取与单记录编辑、城市和机器人现况及历史。`npm run dev:all` MUST 同时启动游戏 API、管理 API、游戏 Vue 和管理 Vue。游戏页面默认是 `http://127.0.0.1:5173`，管理页面默认是 `http://127.0.0.1:5174/admin/`，管理 API 默认是 `http://127.0.0.1:5444`。管理 Vite MUST 只代理 `/admin/api`，并且 MUST 为该上游设置 `X-Forwarded-Proto: https`。仓库 MUST NOT 再提供单独的 `dev:admin` 命令。
 
-#### Scenario: Dev proxy opens the admin origin
-- **WHEN** 从仓库根目录运行 `node scripts/dev-admin.mjs`
-- **THEN** `http://127.0.0.1:5173/admin` 提供管理站，游戏 API 与管理 API 同时在运行
+#### Scenario: Dev-all opens the game and admin
+- **WHEN** 从仓库根目录运行 `npm run dev:all`
+- **THEN** `http://127.0.0.1:5173` 提供游戏站，`http://127.0.0.1:5174/admin/` 提供管理站，游戏 API 与管理 API 同时在运行
+
+#### Scenario: Dev admin passes operator username
+- **WHEN** 从仓库根目录运行 `npm run dev:all` 且进程环境未设置 `Admin__Username`
+- **THEN** 管理 API 子进程 MUST 收到 `Admin__Username`，取值顺序为进程环境、仓库根目录 `.env` 同名字段，否则默认为 `local-operator`
+
+#### Scenario: Dev admin reads the password from the env file
+- **WHEN** 从仓库根目录运行 `npm run dev:all`，进程环境没有 `Admin__Password`，且 `.env` 中 `Admin__Password` 或 `Admin_Password` 至少有 12 个字符
+- **THEN** 管理 API 只在本进程内使用该密码的哈希，终端不出现密码提示，也不打印明文
 
 ### Requirement: Admin packaging hides missing routes
 默认打包 MUST 使用 Vue。`--api-only` 没有静态资产时 MUST 保留原 C# HTML 兼容页。已知深链接 MUST 返回管理 SPA 入口；未知 `/admin` 路由、API 和资产 MUST 返回 404。图标 MUST 使用本地 SVG 组件，生产构建 MUST 拒绝含 `tdesign.gtimg.com` 的发布资源。

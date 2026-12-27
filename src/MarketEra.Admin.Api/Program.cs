@@ -13,6 +13,8 @@ public sealed class AdminProgram
         var builder = WebApplication.CreateBuilder(args.Where(arg => arg != promptArgument).ToArray());
         if (promptPassword)
             builder.Configuration["Admin:PasswordHash"] = AdminPasswordCommand.ReadHash(builder.Configuration);
+        else
+            AdminPasswordCommand.ApplyConfiguredPassword(builder.Configuration);
         if (args.Contains("--hash-admin-password", StringComparer.Ordinal))
         {
             Console.WriteLine(AdminPasswordCommand.ReadHash(builder.Configuration));

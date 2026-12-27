@@ -4,7 +4,6 @@
   "scripts": {
     "dev:all": "node scripts/dev-all.mjs",
     "dev:all:stop": "node scripts/dev-all-stop.mjs",
-    "dev:admin": "node scripts/dev-admin.mjs",
     "publish:backends": "sh scripts/publish-backend.sh",
     "docker:game": "sh scripts/build-docker.sh --use-web-build",
     "docker:admin": "docker build -f Dockerfile.admin -t marketera-admin:local .",

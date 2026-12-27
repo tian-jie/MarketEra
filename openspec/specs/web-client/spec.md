@@ -42,11 +42,15 @@
 - **THEN** 主导航改为底部的首页、经营、市场和生活，而不是侧栏
 
 ### Requirement: Development proxy preserves game routes
-网页开发和预览 MUST 默认通过 `/api` 访问 .NET，代理 MUST 转发 HTTP 与 WebSocket 并去掉该前缀，MUST NOT 改写后端路由。默认 UI 地址为 `http://127.0.0.1:5173`，游戏 API 为 `http://127.0.0.1:5000`，并可用 `MARKETERA_WEB_URL` 与 `MARKETERA_API_URL` 覆盖。`npm run dev:all` MUST 同时启动 Vue 和游戏 API；一次 Ctrl+C MUST 向两个子进程发送停止信号，并在宽限期后以 SIGKILL 清理仍占用默认端口的监听进程，父进程 MUST 在子进程结束后退出，MUST NOT 在终端已回到提示符后继续向同一终端输出 API 日志。若仍有残留监听，MUST 可用 `npm run dev:all:stop` 按 `MARKETERA_API_URL` / `MARKETERA_WEB_URL` 端口结束监听。单独托管 `dist/` 时 MUST 配置相同代理，或在构建前用 `VITE_MARKETERA_API_URL` 指向可访问的 API；HTTPS 页面 MUST 使用 HTTPS API。数据库凭据 MUST NOT 交给前端。
+网页开发和预览 MUST 默认通过 `/api` 访问 .NET，代理 MUST 转发 HTTP 与 WebSocket 并去掉该前缀，MUST NOT 改写后端路由。默认 UI 地址为 `http://127.0.0.1:5173`，游戏 API 为 `http://127.0.0.1:5000`，并可用 `MARKETERA_WEB_URL` 与 `MARKETERA_API_URL` 覆盖。未设置 `MARKETERA_API_URL` 且 `127.0.0.1:5000` 已被占用时，`npm run dev:all` MUST 改用 `5050`、`5051`、`5080`、`5100` 中第一个空闲端口，游戏 API 与 Vite 代理 MUST 使用同一个地址，并在启动日志中说明原端口已被占用。`--dry-run` MUST 仍打印配置中的默认地址，MUST NOT 因端口占用而改写。`npm run dev:all` MUST 同时启动游戏 API、管理 API、游戏 Vue 和管理 Vue。管理页面默认地址为 `http://127.0.0.1:5174/admin/`，管理 API 默认为 `http://127.0.0.1:5444`，并可用 `MARKETERA_ADMIN_UI_URL` 与 `MARKETERA_ADMIN_URL` 覆盖。一次 Ctrl+C MUST 向这四个子进程发送停止信号，并在宽限期后以 SIGKILL 清理仍占用这些默认端口的监听进程，父进程 MUST 在子进程结束后退出，MUST NOT 在终端已回到提示符后继续向同一终端输出 API 日志。若仍有残留监听，MUST 可用 `npm run dev:all:stop` 按 `MARKETERA_API_URL`、`MARKETERA_WEB_URL`、`MARKETERA_ADMIN_URL` 和 `MARKETERA_ADMIN_UI_URL` 端口结束监听。单独托管 `dist/` 时 MUST 配置相同代理，或在构建前用 `VITE_MARKETERA_API_URL` 指向可访问的 API；HTTPS 页面 MUST 使用 HTTPS API。数据库凭据 MUST NOT 交给前端。
+
+#### Scenario: Busy default API port
+- **WHEN** 未设置 `MARKETERA_API_URL`，`127.0.0.1:5000` 已被占用，且 `5050` 空闲，开发者运行 `npm run dev:all`
+- **THEN** 游戏 API 与 Vite 代理都使用 `http://127.0.0.1:5050`，启动日志说明 5000 已被占用
 
 #### Scenario: Dev-all interrupt does not orphan the API
 - **WHEN** 开发者在 `npm run dev:all` 运行期间按下 Ctrl+C
-- **THEN** 游戏 API 与 Vite 均停止，终端不再继续打印来自 `127.0.0.1:5000` 的 ASP.NET 请求日志
+- **THEN** 游戏 API、管理 API、游戏页面和管理页面均停止，终端不再继续打印来自这些进程的请求日志
 
 #### Scenario: Dev-all stop clears listeners by port
 - **WHEN** 开发者执行 `npm run dev:all:stop` 且默认端口上仍有 dev-all 留下的监听进程
