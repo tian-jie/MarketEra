@@ -61,7 +61,7 @@
 
 #### Scenario: Saving the mix leaves the current cycle unchanged
 - **WHEN** 管理员把机器人数量改为 80、居民比率改为 1，且保存成功
-- **THEN** 两个参数已保存，本轮居民数和本轮缺口保持保存前的值
+- **THEN** 两个参数已保存，本轮居民数和本轮缺口保持保存前的值，七种需求商品的入库库存已按推算的下一轮居民数等比缩放
 
 #### Scenario: Invalid mix shows the rejection
 - **WHEN** 管理员提交超出允许范围的机器人数量或居民比率

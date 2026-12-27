@@ -205,7 +205,12 @@ public sealed class AdminApiTests
     {
         await using var environment = await TradingApiTestEnvironment.CreateAsync();
         var seed = TradingWorld.CreateCityWorld().Capture();
-        seed = seed with { Living = seed.Living! with { City = seed.Living.City! with { RationsNeeded = 40, ClothesNeeded = 12 } } };
+        var buyer = Assert.Single(seed.Players);
+        seed = seed with
+        {
+            Players = [buyer with { Portfolio = buyer.Portfolio with { Holdings = [new("ration", 3_200)] } }],
+            Living = seed.Living! with { City = seed.Living.City! with { RationsNeeded = 40, ClothesNeeded = 12 } },
+        };
         await environment.SaveWorldAsync(new TradingSave(seed, []));
         await using var factory = environment.CreateFactory();
         var host = factory.Services.GetRequiredService<TradingHost>();
@@ -218,8 +223,9 @@ public sealed class AdminApiTests
         Assert.Equal(160, (await host.GetBotWorkNowAsync()).Bots.Count(bot => !bot.Dormant));
 
         var saved = await host.ApplyPopulationMixAsync(new PopulationMixCommand("80", "1"));
-        Assert.Equal((160, 80, "1", 80, 80, 40), (saved.Population, saved.BotTarget, saved.ResidentRatio,
-            saved.ActiveBots, saved.DormantBots, saved.Warehouse.Single(stock => stock.Item == "ration").PendingDemand));
+        Assert.Equal((160, 80, "1", 80, 80, 40, 1_600), (saved.Population, saved.BotTarget, saved.ResidentRatio,
+            saved.ActiveBots, saved.DormantBots, saved.Warehouse.Single(stock => stock.Item == "ration").PendingDemand,
+            saved.Warehouse.Single(stock => stock.Item == "ration").Quantity));
 
         await host.AdvanceHourAsync();
         var (_, days) = await host.GetBotWorkHistoryAsync(1);

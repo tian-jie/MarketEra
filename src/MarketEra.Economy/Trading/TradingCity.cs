@@ -91,6 +91,12 @@ public sealed partial class TradingWorld
 
     public void SetPopulationParameters(int botTarget, int residentRatioTenThousandths)
     {
+        var changed = _botTarget != botTarget || _residentRatioTenThousandths != residentRatioTenThousandths;
+        if (changed && _city is { Population: > 0 and var locked })
+        {
+            var projected = ProjectLockedResidents(botTarget, residentRatioTenThousandths);
+            if (projected > 0 && projected != locked) RescaleCityWarehouseStock(locked, projected);
+        }
         _botTarget = botTarget;
         _residentRatioTenThousandths = residentRatioTenThousandths;
         AlignBotsToTarget();
@@ -262,9 +268,41 @@ public sealed partial class TradingWorld
     private void LockCityPopulation()
     {
         if (_city is null) return;
-        var residents = decimal.Round((_activePlayers + _botTarget) * (_residentRatioTenThousandths / 10_000m),
+        _city = _city with { Population = ProjectLockedResidents(_botTarget, _residentRatioTenThousandths) };
+    }
+
+    private int ProjectLockedResidents(int botTarget, int residentRatioTenThousandths)
+    {
+        var residents = decimal.Round((_activePlayers + botTarget) * (residentRatioTenThousandths / 10_000m),
             0, MidpointRounding.AwayFromZero);
-        _city = _city with { Population = (int)residents };
+        return (int)residents;
+    }
+
+    private void RescaleCityWarehouseStock(int oldPopulation, int newPopulation)
+    {
+        if (!_players.TryGetValue(CityBuyerId, out var buyer)) return;
+        foreach (var item in CityDemandItems)
+        {
+            var held = AvailableUnits(buyer, item);
+            if (held == 0) continue;
+            var scaled = (int)decimal.Round(held * newPopulation / (decimal)oldPopulation, 0, MidpointRounding.AwayFromZero);
+            if (scaled != held) ReplaceCityBuyerStock(buyer, item, scaled);
+        }
+    }
+
+    private void ReplaceCityBuyerStock(Account buyer, string item, int quantity)
+    {
+        var life = buyer.Living!;
+        if (quantity <= 0)
+        {
+            buyer.Holdings.Remove(item);
+            life.Batches.Remove(item);
+            return;
+        }
+        buyer.Holdings[item] = (quantity, null);
+        life.Batches[item] = new LinkedList<LivingBatch>();
+        life.Batches[item].AddLast(new LivingBatch(checked(++_lastBatchId), item, quantity, Hour, null, null,
+            "population-rescale", [], 0));
     }
 
     private int CityBidQuantity(string item, int stock)

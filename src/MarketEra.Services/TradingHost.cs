@@ -59,6 +59,7 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
         if (!int.TryParse(command.BotCount?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var botTarget) ||
             botTarget is < 0 or > 10_000 || !TryParseResidentRatio(command.ResidentRatio, out var ratio))
             throw Error("invalid_input");
+        _world.NoteActivePlayers(time.GetUtcNow(), _accounts.Values.Select(account => account.LastAuthenticatedAt).ToArray());
         _world.SetPopulationParameters(botTarget, ratio);
         await SaveAsync();
         return _world.CityOverview()!;
