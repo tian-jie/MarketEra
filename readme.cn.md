@@ -62,7 +62,7 @@ Admin__Password=
 npm run dev:all
 ```
 
-浏览器访问 `http://127.0.0.1:5173`（游戏）和 `http://127.0.0.1:5174/admin/`（管理端）。游戏页面会把 `/api` 代理到游戏 API。管理 API 在进程内哈希 `Admin__Password`，不再在终端提示输入。若 5000 端口已被占用（macOS 隔空播放接收器经常占用该端口），启动日志会改用另一个空闲地址，并把游戏页面代理指到同一地址。
+浏览器访问 `.env` 里 `MARKETERA_WEB_URL` 与 `MARKETERA_ADMIN_UI_URL` 对应地址（见 `.env.example`）。游戏页面会把 `/api` 代理到 `MARKETERA_API_URL`。管理 API 在进程内哈希 `Admin__Password`，不再在终端提示输入。若某端口已被占用，请改 `.env` 里的 `MARKETERA_*` 地址，或先执行 `npm run dev:all:stop`（macOS 隔空播放接收器常占 5000，示例默认把游戏 API 设在 5050）。
 
 若要生成用于生产或 Compose 的密码哈希：
 
@@ -70,7 +70,7 @@ npm run dev:all
 Admin__Username=local-operator dotnet run --project src/MarketEra.Admin.Api -- --hash-admin-password
 ```
 
-可选环境变量：`MARKETERA_API_URL`、`MARKETERA_WEB_URL`、`MARKETERA_ADMIN_URL`、`MARKETERA_ADMIN_UI_URL`（可用 `node scripts/dev-all.mjs --dry-run` 查看默认值）。
+开发监听地址：在 `.env` 中设置 `MARKETERA_API_URL`、`MARKETERA_WEB_URL`、`MARKETERA_ADMIN_URL`、`MARKETERA_ADMIN_UI_URL`、`MARKETERA_INTERNAL_PORT`（模板见 `.env.example`；可用 `node scripts/dev-all.mjs --dry-run` 查看当前解析结果）。
 
 仅启动游戏 API：
 

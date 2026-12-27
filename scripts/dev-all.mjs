@@ -1,12 +1,26 @@
 #!/usr/bin/env node
 
 import { spawn } from 'node:child_process'
-import { commands, commandsAvoidingBusyApiPort, readRepoEnvFile, repositoryRoot, resolveAdminPassword, signalChildTree, stopDevAllListeners } from './dev-all-lib.mjs'
+import {
+  assertDevPortsFree,
+  commands,
+  mergeDevConfiguration,
+  readRepoEnvFile,
+  repositoryRoot,
+  resolveAdminPassword,
+  signalChildTree,
+  stopDevAllListeners,
+} from './dev-all-lib.mjs'
 
 const args = process.argv.slice(2)
-const plan = args.includes('--dry-run') || args.includes('--help') || args.includes('-h') || args.length > 0
-  ? commands()
-  : commandsAvoidingBusyApiPort()
+const mergedEnv = mergeDevConfiguration()
+let plan
+try {
+  plan = commands(mergedEnv)
+} catch (error) {
+  console.error(`[dev-all] ${error instanceof Error ? error.message : error}`)
+  process.exit(1)
+}
 
 if (args.includes('--dry-run')) {
   console.log(JSON.stringify(plan, null, 2))
@@ -16,11 +30,9 @@ if (args.includes('--dry-run')) {
 Starts the game API, admin API, game UI, and admin UI. Press Ctrl+C to stop them.
 Press Ctrl+C twice to force kill. Or run: npm run dev:all:stop
 
-Environment:
-  MARKETERA_API_URL       Game API listen URL (default: http://127.0.0.1:5000)
-  MARKETERA_WEB_URL       Game UI listen URL (default: http://127.0.0.1:5173)
-  MARKETERA_ADMIN_URL     Admin API listen URL (default: http://127.0.0.1:5444)
-  MARKETERA_ADMIN_UI_URL  Admin UI listen URL (default: http://127.0.0.1:5174)
+Listen URLs are read from the repository-root .env (see .env.example):
+  MARKETERA_API_URL, MARKETERA_WEB_URL, MARKETERA_ADMIN_URL,
+  MARKETERA_ADMIN_UI_URL, MARKETERA_INTERNAL_PORT
 
 Options:
   --dry-run          Print the resolved commands without starting them.
@@ -34,6 +46,12 @@ Options:
     console.error('[dev-all] Set Admin__Password in the repository-root .env to at least 12 characters.')
     process.exit(1)
   }
+  try {
+    assertDevPortsFree(mergedEnv)
+  } catch (error) {
+    console.error(`[dev-all] ${error instanceof Error ? error.message : error}`)
+    process.exit(1)
+  }
   const { apiUrl, webUrl, adminUrl, adminUiUrl, commands: specs } = plan
   const running = new Set()
   let stopping = false
@@ -41,7 +59,6 @@ Options:
   let forceTimer
   let interruptCount = 0
 
-  if (plan.apiPortNote) console.log(`[dev-all] ${plan.apiPortNote}`)
   console.log(`[dev-all] Game API: ${apiUrl}`)
   console.log(`[dev-all] Admin API: ${adminUrl}`)
   console.log(`[dev-all] Game: ${webUrl}`)
@@ -57,7 +74,7 @@ Options:
 
   function finish(code) {
     clearForceTimer()
-    stopDevAllListeners(plan, 'SIGKILL')
+    stopDevAllListeners(mergedEnv, 'SIGKILL')
     process.exit(code)
   }
 
@@ -70,7 +87,7 @@ Options:
     forceTimer = setTimeout(() => {
       console.log('[dev-all] Grace period ended; sending SIGKILL.')
       stopChildren('SIGKILL')
-      stopDevAllListeners(plan, 'SIGKILL')
+      stopDevAllListeners(mergedEnv, 'SIGKILL')
     }, 3000)
     forceTimer.unref?.()
   }
@@ -92,6 +109,7 @@ Options:
   function childEnv(spec) {
     const env = {
       ...process.env,
+      ...mergedEnv,
       MARKETERA_API_URL: apiUrl,
       MARKETERA_WEB_URL: webUrl,
       MARKETERA_ADMIN_URL: adminUrl,
@@ -118,7 +136,14 @@ Options:
     })
     child.on('close', (code, signal) => {
       childEnded(child)
-      if (!stopping) stopAll(code ?? (signal === 'SIGINT' ? 130 : 1), `${spec.name} exited`)
+      if (!stopping) {
+        if (spec.name === 'web' || spec.name === 'admin-ui') {
+          if (code === 1) {
+            console.error(`[dev-all] ${spec.name} exited. If Vite reports a command lock, run: npm run dev:all:stop`)
+          }
+        }
+        stopAll(code ?? (signal === 'SIGINT' ? 130 : 1), `${spec.name} exited`)
+      }
     })
   }
 
