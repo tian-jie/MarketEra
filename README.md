@@ -62,7 +62,7 @@ From the repository root, start the game API, admin API, game UI, and admin UI t
 npm run dev:all
 ```
 
-Open `http://127.0.0.1:5173` for the game and `http://127.0.0.1:5174/admin/` for the admin console. The game UI proxies `/api` to the game API. The admin API hashes `Admin__Password` in memory and does not prompt. If port 5000 is already taken (macOS AirPlay Receiver often listens there), the launcher prints the game API URL it used instead and points the game UI proxy at that same URL.
+Open the URLs from `MARKETERA_WEB_URL` and `MARKETERA_ADMIN_UI_URL` in `.env` (see `.env.example`). The game UI proxies `/api` to `MARKETERA_API_URL`. The admin API hashes `Admin__Password` in memory and does not prompt. If a port is busy, change the `MARKETERA_*` URLs in `.env` or run `npm run dev:all:stop` first (the example uses port 5050 for the game API because macOS AirPlay often takes 5000).
 
 To print a hash for production or Compose:
 
@@ -70,7 +70,7 @@ To print a hash for production or Compose:
 Admin__Username=local-operator dotnet run --project src/MarketEra.Admin.Api -- --hash-admin-password
 ```
 
-Optional overrides: `MARKETERA_API_URL`, `MARKETERA_WEB_URL`, `MARKETERA_ADMIN_URL`, `MARKETERA_ADMIN_UI_URL` (see `node scripts/dev-all.mjs --dry-run`).
+Dev listen URLs: set `MARKETERA_API_URL`, `MARKETERA_WEB_URL`, `MARKETERA_ADMIN_URL`, `MARKETERA_ADMIN_UI_URL`, and `MARKETERA_INTERNAL_PORT` in `.env` (template in `.env.example`; run `node scripts/dev-all.mjs --dry-run` to see resolved values).
 
 Game API only:
 

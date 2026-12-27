@@ -9,11 +9,18 @@ export const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.met
 export const webRoot = path.join(repositoryRoot, 'client', 'webui')
 export const adminRoot = path.join(repositoryRoot, 'client', 'adminui')
 
-export function readRepoEnvFile(root = repositoryRoot) {
-  const envPath = path.join(root, '.env')
-  if (!fs.existsSync(envPath)) return {}
+export const devUrlKeys = [
+  'MARKETERA_API_URL',
+  'MARKETERA_WEB_URL',
+  'MARKETERA_ADMIN_URL',
+  'MARKETERA_ADMIN_UI_URL',
+  'MARKETERA_INTERNAL_PORT',
+]
+
+export function readEnvFile(filePath) {
+  if (!fs.existsSync(filePath)) return {}
   const fields = {}
-  for (const line of fs.readFileSync(envPath, 'utf8').split('\n')) {
+  for (const line of fs.readFileSync(filePath, 'utf8').split('\n')) {
     const text = line.trim()
     if (!text || text.startsWith('#')) continue
     const separator = text.indexOf('=')
@@ -24,6 +31,22 @@ export function readRepoEnvFile(root = repositoryRoot) {
     fields[text.slice(0, separator).trim()] = value
   }
   return fields
+}
+
+export function readRepoEnvFile(root = repositoryRoot) {
+  return readEnvFile(path.join(root, '.env'))
+}
+
+/** process.env overrides `.env`, which overrides `.env.example`. */
+export function mergeDevConfiguration(env = process.env, root = repositoryRoot) {
+  const example = readEnvFile(path.join(root, '.env.example'))
+  const local = readEnvFile(path.join(root, '.env'))
+  const merged = { ...env }
+  for (const key of devUrlKeys) {
+    const value = env[key]?.trim() || local[key]?.trim() || example[key]?.trim()
+    if (value) merged[key] = value
+  }
+  return merged
 }
 
 export function resolveAdminUsername(env, fileFields) {
@@ -39,28 +62,40 @@ export function resolveAdminPassword(env, fileFields) {
 }
 
 export function resolveDevAllUrls(env = process.env) {
+  const requireKey = (key) => {
+    const value = env[key]?.trim()
+    if (!value) {
+      throw new Error(
+        `Missing ${key}. Copy .env.example to .env and set the dev listen URLs (see MARKETERA_* entries).`,
+      )
+    }
+    return value
+  }
   return {
-    apiUrl: env.MARKETERA_API_URL ?? 'http://127.0.0.1:5000',
-    webUrl: env.MARKETERA_WEB_URL ?? 'http://127.0.0.1:5173',
-    adminUrl: env.MARKETERA_ADMIN_URL ?? 'http://127.0.0.1:5444',
-    adminUiUrl: env.MARKETERA_ADMIN_UI_URL ?? 'http://127.0.0.1:5174',
+    apiUrl: requireKey('MARKETERA_API_URL'),
+    webUrl: requireKey('MARKETERA_WEB_URL'),
+    adminUrl: requireKey('MARKETERA_ADMIN_URL'),
+    adminUiUrl: requireKey('MARKETERA_ADMIN_UI_URL'),
+    internalPort: requireKey('MARKETERA_INTERNAL_PORT'),
   }
 }
 
-const fallbackApiPorts = [5050, 5051, 5080, 5100]
-
-export function commandsAvoidingBusyApiPort(env = process.env, isPortBusy = (port) => listenerPidsOnPort(port).length > 0) {
-  const plan = commands(env)
-  if (env.MARKETERA_API_URL) return plan
-  const preferred = Number(portFrom(plan.apiUrl, 'MARKETERA_API_URL'))
-  if (!isPortBusy(preferred)) return plan
-  const fallback = fallbackApiPorts.find(port => !isPortBusy(port))
-  if (fallback === undefined)
-    throw new Error(`Port ${preferred} is already in use, and none of ${fallbackApiPorts.join(', ')} is free. Set MARKETERA_API_URL to a free listen URL.`)
-  const apiUrl = `http://127.0.0.1:${fallback}`
-  return {
-    ...commands({ ...env, MARKETERA_API_URL: apiUrl }),
-    apiPortNote: `Port ${preferred} is already in use. Using ${apiUrl} for the game API and the Vite proxy.`,
+export function assertDevPortsFree(env = process.env, portProbe = listenerPidsOnPort) {
+  const merged = mergeDevConfiguration(env)
+  const urls = resolveDevAllUrls(merged)
+  const entries = [
+    ['MARKETERA_API_URL', urls.apiUrl],
+    ['MARKETERA_WEB_URL', urls.webUrl],
+    ['MARKETERA_ADMIN_URL', urls.adminUrl],
+    ['MARKETERA_ADMIN_UI_URL', urls.adminUiUrl],
+    ['MARKETERA_INTERNAL_PORT', `http://127.0.0.1:${urls.internalPort}`],
+  ]
+  const busy = entries.filter(([, address]) => portProbe(portFrom(address, 'dev')).length > 0)
+  if (busy.length > 0) {
+    const detail = busy.map(([key, address]) => `${key} (${address})`).join(', ')
+    throw new Error(
+      `Dev port(s) already in use: ${detail}. Change them in .env or run: npm run dev:all:stop`,
+    )
   }
 }
 
@@ -74,19 +109,20 @@ export function portFrom(url, name) {
 }
 
 export function commands(env = process.env) {
-  const urls = resolveDevAllUrls(env)
-  const { apiUrl, webUrl, adminUrl, adminUiUrl } = urls
+  const merged = mergeDevConfiguration(env)
+  const urls = resolveDevAllUrls(merged)
+  const { apiUrl, webUrl, adminUrl, adminUiUrl, internalPort } = urls
   const web = new URL(webUrl)
   const adminUi = new URL(adminUiUrl)
   const file = readRepoEnvFile()
-  const adminUsername = resolveAdminUsername(env, file)
+  const adminUsername = resolveAdminUsername(merged, file)
   const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm'
-  const internalPort = env.MARKETERA_INTERNAL_PORT ?? '5101'
   return {
     ...urls,
+    mergedEnv: merged,
     adminUsername,
     promptsForPassword: false,
-    adminPasswordConfigured: resolveAdminPassword(env, file).length >= 12,
+    adminPasswordConfigured: resolveAdminPassword(merged, file).length >= 12,
     commands: [
       {
         name: 'api',
@@ -165,15 +201,21 @@ export function signalChildTree(child, signal) {
   }
 }
 
-export function stopDevAllListeners(urls, signal = 'SIGTERM') {
-  const ports = [
-    portFrom(urls.apiUrl, 'MARKETERA_API_URL'),
-    portFrom(urls.webUrl, 'MARKETERA_WEB_URL'),
-    portFrom(urls.adminUrl, 'MARKETERA_ADMIN_URL'),
-    portFrom(urls.adminUiUrl, 'MARKETERA_ADMIN_UI_URL'),
+export function devAllListenerPorts(env = process.env) {
+  const merged = mergeDevConfiguration(env)
+  const { apiUrl, webUrl, adminUrl, adminUiUrl, internalPort } = resolveDevAllUrls(merged)
+  return [
+    portFrom(apiUrl, 'MARKETERA_API_URL'),
+    portFrom(webUrl, 'MARKETERA_WEB_URL'),
+    portFrom(adminUrl, 'MARKETERA_ADMIN_URL'),
+    portFrom(adminUiUrl, 'MARKETERA_ADMIN_UI_URL'),
+    internalPort,
   ]
+}
+
+export function stopDevAllListeners(env = process.env, signal = 'SIGTERM') {
   const seen = new Set()
-  for (const port of ports) {
+  for (const port of devAllListenerPorts(env)) {
     for (const pid of listenerPidsOnPort(port)) {
       if (seen.has(pid)) continue
       seen.add(pid)

@@ -1,17 +1,32 @@
 #!/usr/bin/env node
 
 import { setTimeout as delay } from 'node:timers/promises'
-import { listenerPidsOnPort, portFrom, resolveDevAllUrls, signalPid, stopDevAllListeners } from './dev-all-lib.mjs'
+import {
+  devAllListenerPorts,
+  listenerPidsOnPort,
+  mergeDevConfiguration,
+  resolveDevAllUrls,
+  signalPid,
+  stopDevAllListeners,
+} from './dev-all-lib.mjs'
 
 const args = process.argv.slice(2)
-const urls = resolveDevAllUrls()
+const mergedEnv = mergeDevConfiguration()
+let urls
+let ports
+try {
+  urls = resolveDevAllUrls(mergedEnv)
+  ports = devAllListenerPorts(mergedEnv)
+} catch (error) {
+  console.error(`[dev-all:stop] ${error instanceof Error ? error.message : error}`)
+  process.exit(1)
+}
 const { apiUrl, webUrl, adminUrl, adminUiUrl } = urls
 
 if (args.includes('--help') || args.includes('-h')) {
   console.log(`Usage: node scripts/dev-all-stop.mjs
 
-Stops listeners on the dev-all ports (default 5000, 5173, 5444, and 5174).
-Respects MARKETERA_API_URL, MARKETERA_WEB_URL, MARKETERA_ADMIN_URL, and MARKETERA_ADMIN_UI_URL.
+Stops listeners on the dev ports from .env (MARKETERA_* URLs and MARKETERA_INTERNAL_PORT).
 
 Options:
   --dry-run   List listener PIDs without killing them.
@@ -19,26 +34,22 @@ Options:
   process.exit(0)
 }
 
-const apiPort = portFrom(apiUrl, 'MARKETERA_API_URL')
-const webPort = portFrom(webUrl, 'MARKETERA_WEB_URL')
-const adminPort = portFrom(adminUrl, 'MARKETERA_ADMIN_URL')
-const adminUiPort = portFrom(adminUiUrl, 'MARKETERA_ADMIN_UI_URL')
-const listenerPids = () => [...new Set([apiPort, webPort, adminPort, adminUiPort].flatMap(listenerPidsOnPort))]
+const listenerPids = () => [...new Set(ports.flatMap(listenerPidsOnPort))]
 
 const before = listenerPids()
 
 if (args.includes('--dry-run')) {
-  console.log(JSON.stringify({ apiUrl, webUrl, adminUrl, adminUiUrl, apiPort, webPort, adminPort, adminUiPort, listenerPids: before }, null, 2))
+  console.log(JSON.stringify({ apiUrl, webUrl, adminUrl, adminUiUrl, ports, listenerPids: before }, null, 2))
   process.exit(0)
 }
 
 if (before.length === 0) {
-  console.log(`[dev-all:stop] No listeners on ports ${apiPort}, ${webPort}, ${adminPort}, or ${adminUiPort}.`)
+  console.log(`[dev-all:stop] No listeners on dev-all ports (${ports.join(', ')}).`)
   process.exit(0)
 }
 
-console.log(`[dev-all:stop] Stopping PIDs: ${before.join(', ')} (ports ${apiPort}, ${webPort}, ${adminPort}, ${adminUiPort})`)
-stopDevAllListeners(urls, 'SIGTERM')
+console.log(`[dev-all:stop] Stopping PIDs: ${before.join(', ')} (ports ${ports.join(', ')})`)
+stopDevAllListeners(mergedEnv, 'SIGTERM')
 await delay(2500)
 
 let remaining = listenerPids()
