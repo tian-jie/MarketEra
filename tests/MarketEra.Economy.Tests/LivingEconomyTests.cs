@@ -79,6 +79,31 @@ public sealed class LivingEconomyTests
     }
 
     [Fact]
+    public void PopulationMixRescalesWarehouseStockWithoutChangingTheLockedCycle()
+    {
+        var seed = TradingWorld.CreateCityWorld().Capture();
+        var buyer = Assert.Single(seed.Players);
+        var world = new TradingWorld(seed with
+        {
+            Players = [buyer with { Portfolio = buyer.Portfolio with
+            {
+                Holdings = [new("ration", 3_200), new("clothes", 240), new("decoration", 16)],
+            } }],
+            Living = seed.Living! with
+            {
+                City = seed.Living.City! with { RationsNeeded = 40, ClothesNeeded = 12 },
+            },
+        });
+        world.SetPopulationParameters(80, 10_000);
+        var overview = world.CityOverview()!;
+        Assert.Equal(160, overview.Population);
+        Assert.Equal(40, overview.Warehouse.Single(stock => stock.Item == "ration").PendingDemand);
+        Assert.Equal(1_600, overview.Warehouse.Single(stock => stock.Item == "ration").Quantity);
+        Assert.Equal(120, overview.Warehouse.Single(stock => stock.Item == "clothes").Quantity);
+        Assert.Equal(8, overview.Warehouse.Single(stock => stock.Item == "decoration").Quantity);
+    }
+
+    [Fact]
     public void ResidentCountLocksFromActivePlayersAndBotTargetAtEachRationHour()
     {
         var now = new DateTimeOffset(2026, 3, 1, 0, 0, 0, TimeSpan.Zero);
