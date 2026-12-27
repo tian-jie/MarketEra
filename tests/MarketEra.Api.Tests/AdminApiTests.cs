@@ -92,6 +92,39 @@ public sealed class AdminApiTests
         await SignInAsync(client);
     }
 
+    [Fact]
+    public void ConfiguredPasswordBecomesAHashAndDoesNotReplaceAnExistingHash()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Admin:Username"] = AdminName,
+            ["Admin:Password"] = AdminPassword,
+        }).Build();
+        AdminPasswordCommand.ApplyConfiguredPassword(config);
+        var hash = config["Admin:PasswordHash"];
+        Assert.False(string.IsNullOrWhiteSpace(hash));
+        Assert.NotEqual(AdminPassword, hash);
+        Assert.NotEqual(PasswordVerificationResult.Failed,
+            new PasswordHasher<string>().VerifyHashedPassword(AdminName, hash, AdminPassword));
+
+        var preserved = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Admin:Username"] = AdminName,
+            ["Admin:PasswordHash"] = PasswordHash,
+            ["Admin:Password"] = "different-password-value",
+        }).Build();
+        AdminPasswordCommand.ApplyConfiguredPassword(preserved);
+        Assert.Equal(PasswordHash, preserved["Admin:PasswordHash"]);
+
+        var tooShort = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Admin:Username"] = AdminName,
+            ["Admin:Password"] = "short",
+        }).Build();
+        var error = Assert.Throws<InvalidOperationException>(() => AdminPasswordCommand.ApplyConfiguredPassword(tooShort));
+        Assert.Contains("12", error.Message);
+    }
+
     [PostgresFact]
     public async Task AdminSignInAndMarketWorkWithoutAGameWebRoot()
     {

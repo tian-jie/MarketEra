@@ -2,9 +2,11 @@
 set -eu
 
 cd "$(dirname "$0")/.."
-node --check scripts/dev-admin.mjs
-node scripts/dev-admin.mjs --dry-run >/dev/null
-grep -Fq '"dev:admin"' package.json
+node --check scripts/dev-all.mjs
+node scripts/dev-all.mjs --dry-run | grep -Fq '"name": "admin-ui"'
+node scripts/dev-all.mjs --dry-run | grep -Fq '"promptsForPassword": false'
+test ! -e scripts/dev-admin.mjs
+grep -Fq '"dev:admin"' package.json && exit 1
 grep -Fq '"publish:backends"' package.json
 grep -Fq '"docker:game"' package.json
 grep -Fq '"docker:admin"' package.json

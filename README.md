@@ -40,55 +40,37 @@ MarketEra.sln
 - **PostgreSQL** — Default persistence (configure via repository-root `.env`; see `.env.example`).
 - **Cocos Creator 3.x** — Only if you work on or export the minigame client.
 
-## Quick start (web + game API)
+## Quick start
 
-Install web UI dependencies once:
+Install the web and admin UI dependencies once:
 
 ```sh
 npm --prefix client/webui install
+npm --prefix client/adminui install
 ```
 
-From the repository root, start the Vue dev server and game API together:
+In repository-root `.env`, set database credentials plus an operator name and a password of at least 12 characters (the name defaults to `local-operator`; `Admin_Password` is also read):
+
+```sh
+Admin__Username=local-operator
+Admin__Password=
+```
+
+From the repository root, start the game API, admin API, game UI, and admin UI together:
 
 ```sh
 npm run dev:all
 ```
 
-Open `http://127.0.0.1:5173` for the web UI and `http://127.0.0.1:5000` for the API. Vite proxies API requests to .NET. Valid database credentials in `.env` are required for a full local run.
+Open `http://127.0.0.1:5173` for the game and `http://127.0.0.1:5174/admin/` for the admin console. The game UI proxies `/api` to the game API. The admin API hashes `Admin__Password` in memory and does not prompt. If port 5000 is already taken (macOS AirPlay Receiver often listens there), the launcher prints the game API URL it used instead and points the game UI proxy at that same URL.
 
-### Local admin (management UI)
+To print a hash for production or Compose:
 
-One command starts the **game API**, **admin API**, **admin Vite dev server**, and a same-origin proxy on port **5173**. Open the console in the browser at:
+```sh
+Admin__Username=local-operator dotnet run --project src/MarketEra.Admin.Api -- --hash-admin-password
+```
 
-**`http://127.0.0.1:5173/admin`**
-
-(`/admin` goes to the admin UI; `/api` and other paths go to the game API. Do not run this together with `npm run dev:all` on the same machine—they share the game API port.)
-
-1. Install admin UI dependencies once:
-
-   ```sh
-   npm --prefix client/adminui install
-   ```
-
-2. In repository-root `.env`, set the operator name (password is prompted when the admin API starts):
-
-   ```sh
-   Admin__Username=local-operator
-   ```
-
-3. From the repository root:
-
-   ```sh
-   npm run dev:admin
-   ```
-
-   The admin process is started with `--prompt-admin-password`; enter the password in the terminal when asked. To print a hash for production or Compose instead:
-
-   ```sh
-   Admin__Username=local-operator dotnet run --project src/MarketEra.Admin.Api -- --hash-admin-password
-   ```
-
-   Optional overrides: `MARKETERA_API_URL`, `MARKETERA_ADMIN_URL`, `MARKETERA_ADMIN_UI_URL`, `MARKETERA_PROXY_URL` (see `node scripts/dev-admin.mjs --dry-run`).
+Optional overrides: `MARKETERA_API_URL`, `MARKETERA_WEB_URL`, `MARKETERA_ADMIN_URL`, `MARKETERA_ADMIN_UI_URL` (see `node scripts/dev-all.mjs --dry-run`).
 
 Game API only:
 

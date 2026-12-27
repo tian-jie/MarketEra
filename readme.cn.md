@@ -40,55 +40,37 @@ MarketEra.sln
 - **PostgreSQL** — 默认持久化（在仓库根目录 `.env` 配置，可参考 `.env.example`）。
 - **Cocos Creator 3.x** — 仅在小游戏导出或维护时需要。
 
-## 本地快速启动（网页 + 游戏 API）
+## 本地快速启动
 
-首次安装网页依赖：
+首次安装网页和管理端依赖：
 
 ```sh
 npm --prefix client/webui install
+npm --prefix client/adminui install
 ```
 
-在仓库根目录同时启动 Vue 开发服务器与游戏 API：
+在仓库根目录 `.env` 里配置数据库凭据、管理员用户名和至少 12 位的密码（用户名未配置时默认为 `local-operator`；也会读取 `Admin_Password`）：
+
+```sh
+Admin__Username=local-operator
+Admin__Password=
+```
+
+在仓库根目录同时启动游戏 API、管理 API、游戏页面和管理页面：
 
 ```sh
 npm run dev:all
 ```
 
-浏览器访问 `http://127.0.0.1:5173`（网页）与 `http://127.0.0.1:5000`（API）。Vite 会将 API 请求代理到 .NET。完整本地运行需在 `.env` 中配置有效的数据库凭据。
+浏览器访问 `http://127.0.0.1:5173`（游戏）和 `http://127.0.0.1:5174/admin/`（管理端）。游戏页面会把 `/api` 代理到游戏 API。管理 API 在进程内哈希 `Admin__Password`，不再在终端提示输入。若 5000 端口已被占用（macOS 隔空播放接收器经常占用该端口），启动日志会改用另一个空闲地址，并把游戏页面代理指到同一地址。
 
-### 本地管理端
+若要生成用于生产或 Compose 的密码哈希：
 
-下面这一条命令会同时拉起 **游戏 API**、**管理 API**、**管理端 Vite**，以及在 **5173** 上的同源代理。在浏览器打开：
+```sh
+Admin__Username=local-operator dotnet run --project src/MarketEra.Admin.Api -- --hash-admin-password
+```
 
-**`http://127.0.0.1:5173/admin`**
-
-（`/admin` 走管理界面，其余路径如 `/api` 走游戏 API。不要与 `npm run dev:all` 同时在同一台机器上跑，两者会争用游戏 API 端口。）
-
-1. 首次安装管理端前端依赖：
-
-   ```sh
-   npm --prefix client/adminui install
-   ```
-
-2. 在仓库根目录 `.env` 里配置管理员用户名（密码在启动管理 API 时在终端交互输入）：
-
-   ```sh
-   Admin__Username=local-operator
-   ```
-
-3. 在仓库根目录执行：
-
-   ```sh
-   npm run dev:admin
-   ```
-
-   管理 API 会以 `--prompt-admin-password` 启动，按提示在终端输入密码。若要生成用于生产或 Compose 的密码哈希：
-
-   ```sh
-   Admin__Username=local-operator dotnet run --project src/MarketEra.Admin.Api -- --hash-admin-password
-   ```
-
-   可选环境变量：`MARKETERA_API_URL`、`MARKETERA_ADMIN_URL`、`MARKETERA_ADMIN_UI_URL`、`MARKETERA_PROXY_URL`（可用 `node scripts/dev-admin.mjs --dry-run` 查看默认值）。
+可选环境变量：`MARKETERA_API_URL`、`MARKETERA_WEB_URL`、`MARKETERA_ADMIN_URL`、`MARKETERA_ADMIN_UI_URL`（可用 `node scripts/dev-all.mjs --dry-run` 查看默认值）。
 
 仅启动游戏 API：
 
