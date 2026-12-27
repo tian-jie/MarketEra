@@ -163,6 +163,15 @@ public static class EconomyAdminExtensions
         });
         admin.MapPost("/api/v1/rules/command", JsonSaveRuleAsync);
         admin.MapPost("/api/v1/population", JsonSavePopulationAsync);
+        admin.MapPost("/api/v1/city/stock", JsonSaveCityStockAsync);
+        admin.MapGet("/api/v1/city/stock-adjustments", async (IAdminGameClient game, int page = 1) =>
+        {
+            try { return Results.Ok(new { adjustments = await game.GetCityStockAdjustmentsAsync(page) }); }
+            catch (Exception error) when (error is TradingException or AdminGatewayException)
+            {
+                return Results.BadRequest(new { error = error.Message });
+            }
+        });
         admin.MapGet("/api/v1/city", (IAdminGameClient game) => game.GetCityAsync());
         admin.MapGet("/api/v1/city/history", (IAdminGameClient game, int page = 1) => game.GetCityHistoryAsync(page));
         admin.MapGet("/api/v1/bots", (IAdminGameClient game) => game.GetBotsAsync());
@@ -308,6 +317,18 @@ public static class EconomyAdminExtensions
         catch (AntiforgeryValidationException) { return Results.BadRequest(new { error = "invalid_antiforgery_token" }); }
         try { return Results.Ok(await game.ApplyPopulationAsync(command, context.RequestAborted)); }
         catch (AdminGatewayException error) { return Results.BadRequest(new { error = error.Message }); }
+    }
+
+    private static async Task<IResult> JsonSaveCityStockAsync(HttpContext context, IAntiforgery antiforgery,
+        CityStockCommand command, IAdminGameClient game)
+    {
+        try { await antiforgery.ValidateRequestAsync(context); }
+        catch (AntiforgeryValidationException) { return Results.BadRequest(new { error = "invalid_antiforgery_token" }); }
+        try { return Results.Ok(await game.ApplyCityStockAsync(command, context.User.Identity?.Name, context.RequestAborted)); }
+        catch (Exception error) when (error is TradingException or AdminGatewayException)
+        {
+            return Results.BadRequest(new { error = error.Message });
+        }
     }
 
     private static bool TryTarget(HttpContext context, out string table, out string? key, out string? parent, out bool adding, out bool deleting)

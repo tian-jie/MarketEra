@@ -28,6 +28,20 @@ internal static class InternalAdminEndpoints
             try { return Results.Ok(await host.ApplyPopulationMixAsync(command)); }
             catch (TradingException error) { return Results.BadRequest(new { error = error.Code, message = error.Message }); }
         });
+        group.MapPost("/city/stock", async (CityStockRequest request, TradingHost host) =>
+        {
+            try
+            {
+                return Results.Ok(await host.ApplyCityStockAsync(
+                    new CityStockCommand(request.CityId, request.Items), request.Operator));
+            }
+            catch (TradingException error) { return Results.BadRequest(new { error = error.Code, message = error.Message }); }
+        });
+        group.MapGet("/city/stock-adjustments", async (TradingHost host, int page = 1) =>
+        {
+            try { return Results.Ok(new { adjustments = await host.GetCityStockAdjustmentsAsync(page) }); }
+            catch (TradingException error) { return Results.BadRequest(new { error = error.Code, message = error.Message }); }
+        });
         group.MapPost("/rules/command", async (AdminRuleCommand command, TradingHost host) =>
         {
             try { return Results.Ok(await host.ApplyAdminCommandAsync(command)); }
@@ -36,3 +50,5 @@ internal static class InternalAdminEndpoints
         return routes;
     }
 }
+
+internal sealed record CityStockRequest(string? CityId, CityStockItem[]? Items, string? Operator);

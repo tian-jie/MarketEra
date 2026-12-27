@@ -25,11 +25,16 @@ public sealed class TradingPersistence(IServiceScopeFactory scopes)
 
     public Task SaveAsync(TradingSave save, TradingSave? previous) => SaveAsync(save, previous, null);
 
-    internal async Task SaveAsync(TradingSave save, TradingSave? previous, CityWarehouseDay? cityDay)
+    internal Task SaveAsync(TradingSave save, TradingSave? previous, CityWarehouseDay? cityDay) =>
+        SaveAsync(save, previous, cityDay, null);
+
+    internal async Task SaveAsync(TradingSave save, TradingSave? previous, CityWarehouseDay? cityDay,
+        IReadOnlyList<CityStockAdjustmentRow>? adjustments)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<WorldDbContext>();
         if (cityDay is not null) db.Add(cityDay);
+        if (adjustments is { Count: > 0 }) db.AddRange(adjustments);
         await WriteWorldAsync(db, save, previous);
     }
 
@@ -38,6 +43,13 @@ public sealed class TradingPersistence(IServiceScopeFactory scopes)
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<WorldDbContext>();
         return await CityWarehouseDays.ReadPageAsync(db, page);
+    }
+
+    internal async Task<CityStockAdjustmentRow[]> ReadCityStockAdjustmentsAsync(int page)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<WorldDbContext>();
+        return await CityStockAdjustments.ReadPageAsync(db, page);
     }
 
     internal async Task<BotWorkDay[]> ReadBotWorkHistoryAsync(int page)

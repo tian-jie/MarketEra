@@ -13,6 +13,8 @@ internal interface IAdminGameClient
     Task<AdminHistory<BotWorkDay>> GetBotHistoryAsync(int page, CancellationToken cancellationToken = default);
     Task<LivingRules> ApplyRuleAsync(AdminRuleCommand command, CancellationToken cancellationToken = default);
     Task<TradingCityOverview> ApplyPopulationAsync(PopulationMixCommand command, CancellationToken cancellationToken = default);
+    Task<TradingCityOverview> ApplyCityStockAsync(CityStockCommand command, string? operatorName, CancellationToken cancellationToken = default);
+    Task<CityStockAdjustment[]> GetCityStockAdjustmentsAsync(int page, CancellationToken cancellationToken = default);
 }
 
 internal sealed record AdminHistory<T>(LivingRules Rules, T[] Days);
@@ -53,6 +55,29 @@ internal sealed class HttpAdminGameClient(HttpClient http) : IAdminGameClient
         }
         return (await response.Content.ReadFromJsonAsync<TradingCityOverview>(cancellationToken: cancellationToken))!;
     }
+
+    public async Task<TradingCityOverview> ApplyCityStockAsync(CityStockCommand command, string? operatorName,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await http.PostAsJsonAsync("/internal/admin/v1/city/stock",
+            new CityStockForward(command.CityId, command.Items, operatorName), cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            var error = await response.Content.ReadFromJsonAsync<Dictionary<string, string>>(cancellationToken: cancellationToken);
+            throw new AdminGatewayException(error?.GetValueOrDefault("message") ?? "The game API rejected the change.");
+        }
+        return (await response.Content.ReadFromJsonAsync<TradingCityOverview>(cancellationToken: cancellationToken))!;
+    }
+
+    public async Task<CityStockAdjustment[]> GetCityStockAdjustmentsAsync(int page, CancellationToken cancellationToken = default)
+    {
+        var body = await ReadAsync<CityStockAdjustmentPage>(
+            $"/internal/admin/v1/city/stock-adjustments?page={page}", cancellationToken);
+        return body.Adjustments;
+    }
+
+    private sealed record CityStockForward(string? CityId, CityStockItem[]? Items, string? Operator);
+    private sealed record CityStockAdjustmentPage(CityStockAdjustment[] Adjustments);
 
     private async Task<T> ReadAsync<T>(string path, CancellationToken cancellationToken)
     {

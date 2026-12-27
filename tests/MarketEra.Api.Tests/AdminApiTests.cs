@@ -234,6 +234,151 @@ public sealed class AdminApiTests
     }
 
     [PostgresFact]
+    public async Task AdminCanReplaceCityStockAndReadTheAdjustmentAfterRestart()
+    {
+        const string cityId = "00000000-0000-0000-0000-000000000001";
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
+        var baseFactory = environment.CreateFactory();
+        var factory = Configure(baseFactory);
+        using var client = CreateClient(factory);
+        await SignInAsync(client);
+        var csrf = await CsrfAsync(client);
+        var expectedAt = baseFactory.Time.GetUtcNow();
+        using var saved = await client.SendAsync(StockRequest(csrf, $$"""
+            {"cityId":"{{cityId}}","operator":"forged","items":[{"item":"ration","quantity":10},{"item":"clothes","quantity":0}]}
+            """));
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        var overview = await saved.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(160, overview.GetProperty("population").GetInt32());
+        Assert.Equal(7, overview.GetProperty("warehouse").GetArrayLength());
+        Assert.Equal(10, Quantity(overview, "ration"));
+        Assert.Equal(0, Quantity(overview, "clothes"));
+
+        var listed = await (await client.GetAsync("/admin/api/v1/city")).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(10, Quantity(listed, "ration"));
+        Assert.Equal(0, Quantity(listed, "clothes"));
+        Assert.Equal(7, listed.GetProperty("warehouse").GetArrayLength());
+        var adjustments = await (await client.GetAsync("/admin/api/v1/city/stock-adjustments?page=1")).Content.ReadFromJsonAsync<JsonElement>();
+        var rows = adjustments.GetProperty("adjustments").EnumerateArray().ToArray();
+        Assert.Equal(2, rows.Length);
+        Assert.All(rows, row =>
+        {
+            Assert.Equal(AdminName, row.GetProperty("operator").GetString());
+            Assert.Equal(cityId, row.GetProperty("cityId").GetString());
+            Assert.Equal(0, row.GetProperty("beforeQuantity").GetInt32());
+            Assert.Equal(expectedAt, row.GetProperty("at").GetDateTimeOffset());
+        });
+        Assert.Contains(rows, row => row.GetProperty("item").GetString() == "ration" && row.GetProperty("afterQuantity").GetInt32() == 10);
+        Assert.Contains(rows, row => row.GetProperty("item").GetString() == "clothes" && row.GetProperty("afterQuantity").GetInt32() == 0);
+
+        await factory.DisposeAsync();
+        await using var restartedBase = environment.CreateFactory();
+        await using var restarted = Configure(restartedBase);
+        var host = restarted.Services.GetRequiredService<TradingHost>();
+        await host.InitializeAsync();
+        var restored = (await host.GetCityOverviewAsync())!;
+        Assert.Equal((10, 0, 7), (
+            restored.Warehouse.Single(stock => stock.Item == "ration").Quantity,
+            restored.Warehouse.Single(stock => stock.Item == "clothes").Quantity,
+            restored.Warehouse.Length));
+        var restoredRows = await host.GetCityStockAdjustmentsAsync(1);
+        Assert.Contains(restoredRows, row => row.Operator == AdminName && row.CityId == cityId && row.Item == "ration" &&
+            row.BeforeQuantity == 0 && row.AfterQuantity == 10 && row.At == expectedAt);
+
+        using var again = CreateClient(restarted);
+        await SignInAsync(again);
+        var againToken = await CsrfAsync(again);
+        using var updated = await again.SendAsync(StockRequest(againToken,
+            $$"""{"cityId":"{{cityId.ToUpperInvariant()}}","items":[{"item":"ration","quantity":4}]}"""));
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        Assert.Equal(4, Quantity(await (await again.GetAsync("/admin/api/v1/city")).Content.ReadFromJsonAsync<JsonElement>(), "ration"));
+        var changed = Assert.Single(await host.GetCityStockAdjustmentsAsync(1), row => row.Item == "ration" && row.AfterQuantity == 4);
+        Assert.Equal((AdminName, 10, cityId), (changed.Operator, changed.BeforeQuantity, changed.CityId));
+
+        var beforeFailure = await host.GetCityStockAdjustmentsAsync(1);
+        foreach (var body in new[]
+                 {
+                     $$"""{"cityId":"00000000-0000-0000-0000-000000000002","items":[{"item":"ration","quantity":9}]}""",
+                     $$"""{"cityId":"{{cityId}}","items":[{"item":"ration","quantity":99},{"item":"grain","quantity":1}]}""",
+                     $$"""{"cityId":"{{cityId}}","items":[{"item":"ration","quantity":-1}]}""",
+                     $$"""{"cityId":"{{cityId}}","items":[{"item":"ration","quantity":1.5}]}""",
+                     $$"""{"cityId":"{{cityId}}","items":[{"item":"ration"}]}""",
+                     $$"""{"cityId":"{{cityId}}","items":[]}""",
+                     $$"""{"cityId":"{{cityId}}","items":[{"item":"ration","quantity":1},{"item":"ration","quantity":2}]}""",
+                 })
+        {
+            using var rejected = await again.SendAsync(StockRequest(await CsrfAsync(again), body));
+            Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+            Assert.Equal("invalid_input", (await rejected.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        }
+        var afterFailure = (await host.GetCityOverviewAsync())!;
+        Assert.Equal(4, afterFailure.Warehouse.Single(stock => stock.Item == "ration").Quantity);
+        Assert.Equal(0, afterFailure.Warehouse.Single(stock => stock.Item == "clothes").Quantity);
+        Assert.Equal(beforeFailure.Select(row => (row.Item, row.BeforeQuantity, row.AfterQuantity, row.At)),
+            (await host.GetCityStockAdjustmentsAsync(1)).Select(row => (row.Item, row.BeforeQuantity, row.AfterQuantity, row.At)));
+
+        using var unauthenticated = CreateClient(restarted);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await unauthenticated.PostAsJsonAsync("/admin/api/v1/city/stock", new { cityId, items = new[] { new { item = "ration", quantity = 1 } } })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await unauthenticated.GetAsync("/admin/api/v1/city/stock-adjustments")).StatusCode);
+        using var forgedToken = await again.SendAsync(StockRequest("not-a-token",
+            $$"""{"cityId":"{{cityId}}","items":[{"item":"jewelry","quantity":3}]}"""));
+        Assert.Equal(HttpStatusCode.BadRequest, forgedToken.StatusCode);
+        Assert.Equal("invalid_antiforgery_token", (await forgedToken.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+
+        using var gameClient = restarted.CreateGameClient(new());
+        using var account = await gameClient.PostAsJsonAsync("/accounts", new { username = "stock-bearer", password = PlayerPassword });
+        Assert.Equal(HttpStatusCode.Created, account.StatusCode);
+        var playerToken = (await account.Content.ReadFromJsonAsync<JsonObject>())!["token"]!.GetValue<string>();
+        using var bearer = CreateClient(restarted);
+        bearer.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", playerToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await bearer.PostAsJsonAsync("/admin/api/v1/city/stock", new { cityId, items = new[] { new { item = "ration", quantity = 1 } } })).StatusCode);
+        Assert.Equal(4, (await host.GetCityOverviewAsync())!.Warehouse.Single(stock => stock.Item == "ration").Quantity);
+
+        using var publicGame = restarted.CreateGameClient(new() { AllowAutoRedirect = false });
+        Assert.Equal(HttpStatusCode.NotFound, (await publicGame.PostAsJsonAsync("/internal/admin/v1/city/stock",
+            new { cityId, @operator = "night-clerk", items = new[] { new { item = "jewelry", quantity = 6 } } })).StatusCode);
+        Assert.Equal(0, (await host.GetCityOverviewAsync())!.Warehouse.Single(stock => stock.Item == "jewelry").Quantity);
+
+        var internalPort = restarted.Services.GetRequiredService<IConfiguration>().GetValue<int>("InternalApi:Port");
+        using var internalClient = new HttpClient(restarted.Game.Server.CreateHandler(context =>
+        {
+            context.Connection.LocalPort = internalPort;
+            context.Connection.RemoteIpAddress = IPAddress.Parse("172.30.0.3");
+        })) { BaseAddress = new Uri($"http://game-api:{internalPort}") };
+        var beforeInternal = await host.GetCityStockAdjustmentsAsync(1);
+        using var missingOperator = await internalClient.PostAsJsonAsync("/internal/admin/v1/city/stock",
+            new { cityId, items = new[] { new { item = "jewelry", quantity = 6 } } });
+        Assert.Equal(HttpStatusCode.BadRequest, missingOperator.StatusCode);
+        Assert.Equal(beforeInternal.Length, (await host.GetCityStockAdjustmentsAsync(1)).Length);
+        using var internalWrite = await internalClient.PostAsJsonAsync("/internal/admin/v1/city/stock",
+            new { cityId, @operator = "night-clerk", items = new[] { new { item = "jewelry", quantity = 6 } } });
+        Assert.Equal(HttpStatusCode.OK, internalWrite.StatusCode);
+        Assert.Equal(6, (await host.GetCityOverviewAsync())!.Warehouse.Single(stock => stock.Item == "jewelry").Quantity);
+        Assert.Contains(await host.GetCityStockAdjustmentsAsync(1), row => row.Operator == "night-clerk" && row.Item == "jewelry" &&
+            row.BeforeQuantity == 0 && row.AfterQuantity == 6);
+    }
+
+    private static async Task<string> CsrfAsync(HttpClient client)
+    {
+        var body = await (await client.GetAsync("/admin/api/v1/csrf")).Content.ReadFromJsonAsync<JsonElement>();
+        return body.GetProperty("requestToken").GetString()!;
+    }
+
+    private static HttpRequestMessage StockRequest(string token, string json)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/admin/api/v1/city/stock")
+        {
+            Content = JsonContent.Create(JsonSerializer.Deserialize<JsonElement>(json)),
+        };
+        request.Headers.TryAddWithoutValidation("RequestVerificationToken", token);
+        return request;
+    }
+
+    private static int Quantity(JsonElement overview, string item) =>
+        overview.GetProperty("warehouse").EnumerateArray().Single(stock => stock.GetProperty("item").GetString() == item)
+            .GetProperty("quantity").GetInt32();
+
+    [PostgresFact]
     public async Task CityPageIsAdminOnlyAndShowsResidentsAndWarehouseStock()
     {
         await using var environment = await TradingApiTestEnvironment.CreateAsync();
@@ -770,6 +915,10 @@ public sealed class AdminApiTests
             Host.ApplyAdminCommandAsync(command);
         public Task<TradingCityOverview> ApplyPopulationAsync(PopulationMixCommand command, CancellationToken cancellationToken = default) =>
             Host.ApplyPopulationMixAsync(command);
+        public Task<TradingCityOverview> ApplyCityStockAsync(CityStockCommand command, string? operatorName, CancellationToken cancellationToken = default) =>
+            Host.ApplyCityStockAsync(command, operatorName);
+        public Task<CityStockAdjustment[]> GetCityStockAdjustmentsAsync(int page, CancellationToken cancellationToken = default) =>
+            Host.GetCityStockAdjustmentsAsync(page);
     }
 
     private static async Task<string> GetLoginTokenAsync(HttpClient client)

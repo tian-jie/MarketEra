@@ -1561,6 +1561,147 @@ public sealed class LivingEconomyTests
         Assert.Equal(100L, Assert.Single(Act(world, player, "list-used", reference: tool.Id.ToString(), price: 100).Assets).AskingPrice);
     }
 
+    private static readonly Guid CityBuyerId = new("00000000-0000-0000-0000-000000000001");
+
+    [Fact]
+    public void AdminStockWriteSetsAbsoluteAvailableQuantityAndLeavesTheCityCycleAlone()
+    {
+        var other = Guid.NewGuid();
+        var world = CityStockWorld(other, sellRation: 2);
+        var before = ProbeStock(world);
+        var changed = world.SetCityStock(CityBuyerId, [("ration", 9), ("clothes", 0), ("fine-ration", 4)]);
+
+        Assert.Equal([
+            new TradingWorld.CityStockChange("ration", 9, 9),
+            new("clothes", 33, 0),
+            new("fine-ration", 22, 4),
+        ], changed);
+        var overview = world.CityOverview()!;
+        Assert.Equal(7, overview.Warehouse.Length);
+        Assert.Equal(9, overview.Warehouse.Single(stock => stock.Item == "ration").Quantity);
+        Assert.Equal(0, overview.Warehouse.Single(stock => stock.Item == "clothes").Quantity);
+        Assert.Equal(4, overview.Warehouse.Single(stock => stock.Item == "fine-ration").Quantity);
+        Assert.Equal(44, overview.Warehouse.Single(stock => stock.Item == "fine-clothes").Quantity);
+        Assert.Equal(55, overview.Warehouse.Single(stock => stock.Item == "jewelry").Quantity);
+        Assert.Equal(66, overview.Warehouse.Single(stock => stock.Item == "decoration").Quantity);
+        Assert.Equal(77, overview.Warehouse.Single(stock => stock.Item == "fine-furnishing").Quantity);
+        Assert.Equal((before.Population, before.RationsNeeded, before.ClothesNeeded, before.Orders, before.Bots, before.Other),
+            (overview.Population, ProbeStock(world).RationsNeeded, ProbeStock(world).ClothesNeeded,
+                ProbeStock(world).Orders, ProbeStock(world).Bots, ProbeStock(world).Other));
+
+        var after = ProbeStock(world);
+        Assert.Equal(CityBatch(before, "ration"), CityBatch(after, "ration"));
+        Assert.Null(CityBatch(after, "clothes"));
+        Assert.Contains("fine-ration:4:admin-stock", CityBatch(after, "fine-ration")!, StringComparison.Ordinal);
+        Assert.Equal(before.LastBatchId + 1, after.LastBatchId);
+
+        var replaced = world.SetCityStock(CityBuyerId, [("decoration", int.MaxValue)]);
+        Assert.Equal(new TradingWorld.CityStockChange("decoration", 66, int.MaxValue), Assert.Single(replaced));
+        Assert.Equal(int.MaxValue, world.CityOverview()!.Warehouse.Single(stock => stock.Item == "decoration").Quantity);
+        Assert.Equal(before.RationsNeeded, ProbeStock(world).RationsNeeded);
+    }
+
+    [Fact]
+    public void AdminStockWriteRejectsTheWholeBatchBeforeChangingAnything()
+    {
+        var other = Guid.NewGuid();
+        void Reject(Func<TradingWorld> create, Guid city, IReadOnlyList<(string Item, int Quantity)>? lines)
+        {
+            var world = create();
+            var before = ProbeStock(world);
+            var error = Assert.Throws<TradingException>(() => world.SetCityStock(city, lines!));
+            Assert.Equal("invalid_input", error.Code);
+            Assert.Equal(before, ProbeStock(world));
+        }
+
+        TradingWorld Valid() => CityStockWorld(other, sellRation: 2);
+        Reject(Valid, Guid.NewGuid(), [("ration", 1)]);
+        Reject(() => CityStockWorld(other, city: false), CityBuyerId, [("ration", 1)]);
+        Reject(Valid, CityBuyerId, [("grain", 1), ("ration", 3)]);
+        Reject(Valid, CityBuyerId, [("ration", -1)]);
+        Reject(Valid, CityBuyerId, []);
+        Reject(Valid, CityBuyerId, null);
+        Reject(Valid, CityBuyerId, [("ration", 1), ("ration", 2)]);
+        Reject(Valid, CityBuyerId, [("ration ", 1)]);
+        Reject(Valid, CityBuyerId, [("Ration", 1)]);
+        Reject(Valid, CityBuyerId, [(null!, 1)]);
+        Reject(Valid, CityBuyerId, [("ration", int.MaxValue)]);
+    }
+
+    private static TradingWorld CityStockWorld(Guid other, bool city = true, int sellRation = 0)
+    {
+        var seed = TradingWorld.CreateCityWorld().Capture();
+        var buyer = Assert.Single(seed.Players);
+        Assert.Equal(CityBuyerId, buyer.Id);
+        (string Item, int Quantity)[] stocks =
+        [
+            ("ration", 11), ("fine-ration", 22), ("clothes", 33), ("fine-clothes", 44),
+            ("jewelry", 55), ("decoration", 66), ("fine-furnishing", 77),
+        ];
+        var living = seed.Living!;
+        var nextBatch = living.LastBatchId;
+        var batches = stocks.Select(stock => new LivingBatch(++nextBatch, stock.Item, stock.Quantity, 0, null, null, "startup", [])).ToArray();
+        var otherBatch = new LivingBatch(++nextBatch, "grain", 4, 0, other, null, "startup", []);
+        var orders = new List<TradingOrderSnapshot>
+        {
+            new(new TradingOrder(8, "ration", "buy", 5, 100, 5, "open", 0), CityBuyerId, null, 0),
+        };
+        if (sellRation > 0)
+            orders.Add(new(new TradingOrder(9, "ration", "sell", sellRation, 120, sellRation, "open", 0), CityBuyerId, null, 0));
+        return new TradingWorld(seed with
+        {
+            Players =
+            [
+                buyer with { Portfolio = buyer.Portfolio with { Holdings = stocks.Select(stock => new TradingHolding(stock.Item, stock.Quantity)).ToArray() } },
+                new(other, new(25_000, [new("grain", 4)])),
+            ],
+            Orders = orders.ToArray(),
+            LastOrderId = 9,
+            Living = living with
+            {
+                Players =
+                [
+                    living.Players.Single(player => player.PlayerId == buyer.Id) with
+                    {
+                        State = living.Players.Single(player => player.PlayerId == buyer.Id).State with { Batches = batches },
+                    },
+                    new(other, new([otherBatch], null, [])),
+                ],
+                LastBatchId = nextBatch,
+                City = city ? living.City! with { RationsNeeded = 40, ClothesNeeded = 12 } : null,
+            },
+        });
+    }
+
+    private static string? CityBatch(StockProbe probe, string item) =>
+        probe.BatchesJoined.Split('|', StringSplitOptions.RemoveEmptyEntries).SingleOrDefault(batch =>
+            batch.StartsWith(CityBuyerId.ToString(), StringComparison.Ordinal) &&
+            batch.Contains($":{item}:", StringComparison.Ordinal));
+
+    private sealed record StockProbe(string Holdings, string BatchesJoined, string Orders, string Bots, string Other,
+        int Population, int RationsNeeded, int ClothesNeeded, long LastBatchId);
+
+    private static StockProbe ProbeStock(TradingWorld world)
+    {
+        var snapshot = world.Capture();
+        var overview = world.CityOverview();
+        var holdings = string.Join(";", snapshot.Players.OrderBy(player => player.Id).Select(player =>
+            player.Id + "=" + string.Join(",", player.Portfolio.Holdings.Select(holding =>
+                $"{holding.Category}:{holding.Quantity}:{holding.CostBasis}"))));
+        var batches = snapshot.Living!.Players.SelectMany(player => player.State.Batches.Select(batch =>
+            $"{player.PlayerId}:{batch.Id}:{batch.Item}:{batch.Quantity}:{batch.Origin}")).Order(StringComparer.Ordinal).ToArray();
+        var orders = string.Join(";", (snapshot.Orders ?? []).OrderBy(order => order.Order.Id).Select(order =>
+            $"{order.Order.Id}:{order.Order.Category}:{order.Order.Side}:{order.Order.LimitPrice}:{order.Order.Remaining}:{order.PlayerId}"));
+        var bots = string.Join(";", snapshot.Bots.Select((bot, index) =>
+            index + ":" + bot.Cash + ":" + string.Join(",", bot.Holdings.Select(holding => holding.Category + holding.Quantity))));
+        var other = string.Join(";", snapshot.Players.Where(player => player.Id != CityBuyerId).OrderBy(player => player.Id)
+            .Select(player => player.Portfolio.Cash + ":" + string.Join(",", player.Portfolio.Holdings.Select(holding =>
+                holding.Category + holding.Quantity))));
+        return new(holdings, string.Join("|", batches), orders, bots, other,
+            overview?.Population ?? -1, snapshot.Living.City?.RationsNeeded ?? -1, snapshot.Living.City?.ClothesNeeded ?? -1,
+            snapshot.Living.LastBatchId);
+    }
+
     // Keep unrelated order-book and queue fixtures small and independent of economic tuning.
     private static LivingRules CompactTestRules()
     {

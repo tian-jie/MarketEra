@@ -32,7 +32,7 @@ public sealed class TradingPersistenceTests
                      "trading_worlds", "trading_markets", "trading_price_history", "trading_intraday_points",
                      "trading_daily_candles", "trading_players", "trading_accounts", "trading_bots",
                      "trading_player_holdings", "trading_bot_holdings", "trading_fills", "trading_orders", "trading_bot_work_days",
-                     "trading_city_warehouse_days",
+                     "trading_city_warehouse_days", "trading_city_stock_adjustments",
                      "living_settings", "living_catalog", "living_recipes", "living_recipe_inputs",
                      "living_housing_settings", "living_housing_plans",
                  })
@@ -570,6 +570,63 @@ public sealed class TradingPersistenceTests
             Assert.Equal("Category", primaryKey.Properties[0].Name);
             Assert.Equal(timeProperty, primaryKey.Properties[1].Name);
         }
+    }
+
+    [PostgresFact]
+    public async Task CityStockAdjustmentsCommitWithTheWorldAndDoNotAppendOnNullOrFailure()
+    {
+        await using var postgres = await PostgresSchema.CreateAsync();
+        var persistence = postgres.CreatePersistence();
+        await persistence.LoadAsync();
+        await postgres.ExecuteAsync("DROP TABLE trading_city_stock_adjustments");
+        await persistence.LoadAsync();
+        Assert.True(await postgres.TableExistsAsync("trading_city_stock_adjustments"));
+        Assert.Empty(await persistence.ReadCityStockAdjustmentsAsync(1));
+
+        var save = CreateSave();
+        var at = new DateTimeOffset(2026, 12, 27, 8, 0, 0, TimeSpan.Zero);
+        var row = new CityStockAdjustmentRow
+        {
+            Operator = "EconomyOperator",
+            CityId = Guid.Parse("00000000-0000-0000-0000-000000000001"),
+            Item = "ration",
+            BeforeQuantity = 1,
+            AfterQuantity = 2,
+            At = at,
+        };
+        await persistence.SaveAsync(save, previous: null, cityDay: null, adjustments: [row]);
+        var stored = Assert.Single(await postgres.CreatePersistence().ReadCityStockAdjustmentsAsync(1));
+        Assert.Equal(("EconomyOperator", "ration", 1, 2, at),
+            (stored.Operator, stored.Item, stored.BeforeQuantity, stored.AfterQuantity, stored.At));
+
+        var loaded = await persistence.LoadAsync();
+        await persistence.SaveAsync(loaded!, loaded, null, null);
+        Assert.Single(await persistence.ReadCityStockAdjustmentsAsync(1));
+
+        await postgres.ExecuteAsync("""
+            CREATE FUNCTION reject_adjustment() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF NEW."AfterQuantity" = 9 THEN
+                    RAISE EXCEPTION 'test rejected adjustment';
+                END IF;
+                RETURN NEW;
+            END;
+            $$;
+            CREATE TRIGGER reject_adjustment BEFORE INSERT ON trading_city_stock_adjustments
+                FOR EACH ROW EXECUTE FUNCTION reject_adjustment();
+            """);
+        var rejected = new CityStockAdjustmentRow
+        {
+            Operator = "EconomyOperator",
+            CityId = row.CityId,
+            Item = "clothes",
+            BeforeQuantity = 3,
+            AfterQuantity = 9,
+            At = at,
+        };
+        await Assert.ThrowsAnyAsync<Exception>(() => persistence.SaveAsync(loaded!, loaded, null, [rejected]));
+        var still = Assert.Single(await postgres.CreatePersistence().ReadCityStockAdjustmentsAsync(1));
+        Assert.Equal(2, still.AfterQuantity);
     }
 
     private static TradingSave CreateSave()

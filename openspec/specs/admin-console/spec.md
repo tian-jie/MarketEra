@@ -75,6 +75,17 @@
 - **WHEN** 某日历史没有装饰品入库和出库
 - **THEN** 这两个字段显示为 `—`，基础口粮和普通衣服的原记录仍在
 
+### Requirement: Logged-in admins can set city stock
+已登录管理员 MUST 能用 `POST /admin/api/v1/city/stock` 把这座城市目录里的一批已有商品写成 0 到 2147483647 的绝对可用数量。成功后 `GET /admin/api/v1/city` MUST 立即返回新数量；数量为 0 时该商品 MUST 仍留在七种目录中。`GET /admin/api/v1/city/stock-adjustments` MUST 能读到操作者、城市、商品、改前数量、改后数量和服务器时间。城市不存在、商品不在该城市目录、数量非法、列表为空或商品重复时，整次请求 MUST 失败，库存和留痕都保持原值。城市页上的仓库库存 MUST 仍然只读，MUST NOT 增加编辑库存的控件。
+
+#### Scenario: Absolute quantity is visible on the next read
+- **WHEN** 已登录管理员把基础口粮写成一个非负整数，并把普通衣服写成 0
+- **THEN** 随后的城市概况里基础口粮是这个整数，普通衣服仍在目录中且数量为 0，留痕记下操作者、城市、商品、改前数量、改后数量和时间
+
+#### Scenario: Invalid stock command writes nothing
+- **WHEN** 请求里的城市不存在、商品不在目录、数量非法、列表为空或同一商品重复
+- **THEN** 七种库存和已有留痕都保持失败前的值
+
 ### Requirement: Bot history uses recorded hours
 「机器人现况」MUST 只读展示每台机器人的编号、在岗或休眠、当前工单、目标、筹款状态和剩余工时，以及在岗和休眠台数。「机器人历史」MUST 按游戏日分页，展示各商品工时、忙碌率和空闲工时。堆叠柱状图 MUST 比较采粮、做口粮、做衣服、其他生产和空闲的工时占比，纵轴固定 0%–100%。分母 MUST 是该日已记录时段的平均在岗机器人数量乘 24 小时，MUST NOT 使用固定台数、当前总台数或把休眠机器人计入分母。未记录满 24 小时的日期 MUST 用星号标注，未记录时段 MUST 留白，MUST NOT 计为空闲。休眠小时 MUST NOT 记为空闲。
 
