@@ -100,7 +100,11 @@ internal sealed class TradingApiTestEnvironment : IAsyncDisposable
             };
 
             if (retiredLivingSetting is not null) settings["Living:Enabled"] = retiredLivingSetting;
-            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings));
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                config.AddInMemoryCollection(settings);
+                config.AddNullSerilogSinks();
+            });
             return base.CreateHost(builder);
         }
 

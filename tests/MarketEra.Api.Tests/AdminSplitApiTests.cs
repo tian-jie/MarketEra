@@ -99,8 +99,12 @@ public sealed class AdminSplitApiTests
         using var handler = new GameRequestHandler();
         await using var factory = new WebApplicationFactory<AdminProgram>().WithWebHostBuilder(builder =>
         {
-            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
-                new Dictionary<string, string?> { ["InternalApi:BaseUrl"] = "http://game-api:5101" }));
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                    { ["InternalApi:BaseUrl"] = "http://game-api:5101" });
+                config.AddNullSerilogSinks();
+            });
             builder.ConfigureServices(services => services.AddHttpClient(nameof(IAdminGameClient))
                 .ConfigurePrimaryHttpMessageHandler(() => handler));
         });
@@ -219,12 +223,16 @@ public sealed class AdminSplitApiTests
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             if (webRoot is not null) builder.UseWebRoot(webRoot);
-            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            builder.ConfigureAppConfiguration((_, config) =>
             {
-                ["Admin:Username"] = Username,
-                ["Admin:PasswordHash"] = new PasswordHasher<string>().HashPassword(Username, Password),
-                ["InternalApi:BaseUrl"] = "http://127.0.0.1:5101",
-            }));
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Admin:Username"] = Username,
+                    ["Admin:PasswordHash"] = new PasswordHasher<string>().HashPassword(Username, Password),
+                    ["InternalApi:BaseUrl"] = "http://127.0.0.1:5101",
+                });
+                config.AddNullSerilogSinks();
+            });
             builder.ConfigureServices(services =>
             {
                 services.RemoveAll<IAdminGameClient>();

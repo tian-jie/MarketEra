@@ -872,12 +872,16 @@ public sealed class AdminApiTests
         public WebApplicationFactory<AdminProgram> Admin { get; } = new WebApplicationFactory<AdminProgram>()
             .WithWebHostBuilder(builder =>
             {
-                builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+                builder.ConfigureAppConfiguration((_, config) =>
                 {
-                    ["Admin:Username"] = username,
-                    ["Admin:PasswordHash"] = hash,
-                    ["InternalApi:BaseUrl"] = "http://127.0.0.1:5101",
-                }));
+                    config.AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["Admin:Username"] = username,
+                        ["Admin:PasswordHash"] = hash,
+                        ["InternalApi:BaseUrl"] = "http://127.0.0.1:5101",
+                    });
+                    config.AddNullSerilogSinks();
+                });
                 builder.ConfigureServices(services =>
                 {
                     services.RemoveAll<IAdminGameClient>();
