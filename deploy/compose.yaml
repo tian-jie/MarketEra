@@ -7,8 +7,10 @@ services:
       ASPNETCORE_URLS: "http://+:5000"
       InternalApi__BindAddress: "0.0.0.0"
       ConnectionStrings__Postgres: "${MARKETERA_GAME_POSTGRES:?Set the game PostgreSQL connection string}"
+      Serilog__WriteTo__1__Args__path: "/logs/game-api-.log"
     volumes:
       - ../artifacts/game-api:/app:ro
+      - ../logs/game-api:/logs
     ports:
       - "127.0.0.1:5000:5000"
 
@@ -22,7 +24,9 @@ services:
       Admin__Username: "${Admin__Username:?Set the administrator username}"
       Admin__PasswordHash: "${Admin__PasswordHash:?Set the administrator password hash}"
       Admin__TrustedProxy: "${Admin__TrustedProxy:?Set the reverse proxy source IP as seen by the admin container}"
+      Serilog__WriteTo__1__Args__path: "/logs/admin-api-.log"
     volumes:
       - ../artifacts/admin-api:/app:ro
+      - ../logs/admin-api:/logs
     ports:
       - "127.0.0.1:5444:5444"

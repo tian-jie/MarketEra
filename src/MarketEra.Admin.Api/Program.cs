@@ -1,5 +1,6 @@
 using System.Net;
 using MarketEra.Api.Admin;
+using MarketEra.Api.Services;
 using Microsoft.AspNetCore.HttpOverrides;
 
 namespace MarketEra.Admin.Api;
@@ -20,6 +21,7 @@ public sealed class AdminProgram
             Console.WriteLine(AdminPasswordCommand.ReadHash(builder.Configuration));
             return;
         }
+        builder.UseMarketEraSerilog();
         builder.Services.AddEconomyAdmin();
         builder.Services.AddHttpClient<IAdminGameClient, HttpAdminGameClient>((services, client) =>
         {
