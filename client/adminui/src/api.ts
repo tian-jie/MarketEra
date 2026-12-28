@@ -6,7 +6,7 @@ export interface TableDto { id: string; title: string; description: string; head
 export interface EditorDto { table: string; key: string | null; parent: string | null; adding: boolean; fields: FieldDto[] }
 export interface RuleCommand { table: string; key: string | null; parent: string | null; adding: boolean; deleting: boolean; fields: Record<string, string | null> }
 export interface CityStock { item: string; quantity: number; dailyDemand: number; pendingDemand: number; reserveTarget: number }
-export interface CityOverview { hour: number; population: number; warehouse: CityStock[]; botTarget: number; residentRatio: string; activeBots: number; dormantBots: number }
+export interface CityOverview { hour: number; population: number; warehouse: CityStock[]; botTarget: number; residentRatio: string; activeBots: number; dormantBots: number; cityId: string }
 export interface CityDay {
   day: number; population: number; rations: number; clothes: number
   rationsReceived: number | null; rationsIssued: number | null; clothesReceived: number | null; clothesIssued: number | null
@@ -80,6 +80,10 @@ export const api = {
   savePopulation: (botCount: string, residentRatio: string) => request<CityOverview>('/admin/api/v1/population', {
     method: 'POST', csrf: true, body: JSON.stringify({ botCount, residentRatio }),
   }),
+  saveCityStock: (cityId: string, items: { item: string; quantity: number }[]) =>
+    request<CityOverview>('/admin/api/v1/city/stock', {
+      method: 'POST', csrf: true, body: JSON.stringify({ cityId, items }),
+    }),
   cityHistory: (page = 1) => request<History<CityDay>>(`/admin/api/v1/city/history?page=${page}`),
   bots: () => request<BotNow>('/admin/api/v1/bots'),
   botHistory: (page = 1) => request<History<BotDay>>(`/admin/api/v1/bots/history?page=${page}`),

@@ -253,11 +253,13 @@ public sealed class AdminApiTests
         Assert.Equal(7, overview.GetProperty("warehouse").GetArrayLength());
         Assert.Equal(10, Quantity(overview, "ration"));
         Assert.Equal(0, Quantity(overview, "clothes"));
+        Assert.Equal(cityId, overview.GetProperty("cityId").GetString());
 
         var listed = await (await client.GetAsync("/admin/api/v1/city")).Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(10, Quantity(listed, "ration"));
         Assert.Equal(0, Quantity(listed, "clothes"));
         Assert.Equal(7, listed.GetProperty("warehouse").GetArrayLength());
+        Assert.Equal(cityId, listed.GetProperty("cityId").GetString());
         var adjustments = await (await client.GetAsync("/admin/api/v1/city/stock-adjustments?page=1")).Content.ReadFromJsonAsync<JsonElement>();
         var rows = adjustments.GetProperty("adjustments").EnumerateArray().ToArray();
         Assert.Equal(2, rows.Length);

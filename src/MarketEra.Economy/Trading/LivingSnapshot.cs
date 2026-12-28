@@ -35,7 +35,8 @@ public sealed record CityConsumptionSnapshot(int Population, int RationsNeeded, 
     long RationsConsumed, long ClothesConsumed, long? ClothesCycleAnchorHour = null,
     long? FloatingDemandAnchorHour = null, CityFloatingDemandState[]? FloatingGoods = null);
 public sealed record TradingCityOverview(long Hour, int Population, CityWarehouseStock[] Warehouse,
-    int BotTarget = 160, string ResidentRatio = "1", int ActiveBots = 0, int DormantBots = 0);
+    int BotTarget = 160, string ResidentRatio = "1", int ActiveBots = 0, int DormantBots = 0,
+    string CityId = "00000000-0000-0000-0000-000000000001");
 public sealed record CityWarehouseStock(string Item, int Quantity, decimal DailyDemand, int PendingDemand, int ReserveTarget);
 public sealed record CityWarehouseOpening(int Rations, int Clothes, long RationsConsumed, long ClothesConsumed,
     int FineRation = 0, int FineClothes = 0, int Jewelry = 0, int Decoration = 0, int FineFurnishing = 0,

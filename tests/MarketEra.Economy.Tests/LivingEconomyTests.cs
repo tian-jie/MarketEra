@@ -75,6 +75,7 @@ public sealed class LivingEconomyTests
         Assert.Equal(new CityWarehouseStock("ration", 3_200, 160m, 40, 4_800), overview.Warehouse.Single(stock => stock.Item == "ration"));
         Assert.Equal(new CityWarehouseStock("clothes", 240, 16m, 120, 480), overview.Warehouse.Single(stock => stock.Item == "clothes"));
         Assert.Equal(0.16m, overview.Warehouse.Single(stock => stock.Item == "decoration").DailyDemand);
+        Assert.Equal("00000000-0000-0000-0000-000000000001", overview.CityId);
         Assert.Null(new TradingWorld(LivingRules.Default).CityOverview());
     }
 
