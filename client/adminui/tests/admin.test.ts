@@ -151,10 +151,11 @@ describe('admin authentication and rules', () => {
 })
 
 describe('population mix', () => {
-  const city = { hour: 1, population: 160, botTarget: 160, residentRatio: '1', activeBots: 160, dormantBots: 0, warehouse: [] }
+  const city = { hour: 1, population: 160, botTarget: 160, residentRatio: '1', activeBots: 160, dormantBots: 0, cityId: '00000000-0000-0000-0000-000000000001', warehouse: [] }
   it('submits robot count and resident ratio as strings', async () => {
     vi.spyOn(api, 'city').mockResolvedValue(city)
     const save = vi.spyOn(api, 'savePopulation').mockResolvedValue({ ...city, botTarget: 80, residentRatio: '1.5' })
+    const saveStock = vi.spyOn(api, 'saveCityStock')
     const router = testRouter('/city', CityPage)
     await router.isReady()
     const wrapper = mount(CityPage, { global: { plugins: [router, TDesign] } })
@@ -165,12 +166,14 @@ describe('population mix', () => {
     await wrapper.findComponent(Form).vm.$emit('submit', { validateResult: true })
     await flushPromises()
     expect(save).toHaveBeenCalledWith('80', '1.5')
+    expect(saveStock).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('160 人')
   })
 
   it('lists seven demand goods and formats fractional daily demand', async () => {
     vi.spyOn(api, 'city').mockResolvedValue({
       hour: 25, population: 160, botTarget: 160, residentRatio: '1', activeBots: 160, dormantBots: 0,
+      cityId: '00000000-0000-0000-0000-000000000001',
       warehouse: [
         { item: 'ration', quantity: 0, dailyDemand: 160, pendingDemand: 160, reserveTarget: 4800 },
         { item: 'fine-ration', quantity: 0, dailyDemand: 16, pendingDemand: 0, reserveTarget: 480 },
@@ -198,6 +201,111 @@ describe('population mix', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('当前世界未启用城市')
     expect(wrapper.find('input').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('保存库存')
+  })
+
+  const stockCity = {
+    hour: 25, population: 160, botTarget: 160, residentRatio: '1', activeBots: 160, dormantBots: 0,
+    cityId: '00000000-0000-0000-0000-000000000001',
+    warehouse: [
+      { item: 'ration', quantity: 10, dailyDemand: 160, pendingDemand: 1, reserveTarget: 4800 },
+      { item: 'clothes', quantity: 4, dailyDemand: 16, pendingDemand: 0, reserveTarget: 480 },
+    ],
+  }
+
+  it('saves only the quantities that changed and refreshes coverage from the response', async () => {
+    vi.spyOn(api, 'city').mockResolvedValue(stockCity)
+    const save = vi.spyOn(api, 'saveCityStock').mockResolvedValue({
+      ...stockCity,
+      warehouse: [
+        { ...stockCity.warehouse[0], quantity: 12 },
+        { ...stockCity.warehouse[1], quantity: 0 },
+      ],
+    })
+    const router = testRouter('/city', CityPage)
+    await router.isReady()
+    const wrapper = mount(CityPage, { global: { plugins: [router, TDesign] } })
+    await flushPromises()
+    const inputs = wrapper.findAll('input')
+    await inputs[2].setValue('12')
+    await inputs[3].setValue('0')
+    await wrapper.findAll('button').find(button => button.text().includes('保存库存'))!.trigger('click')
+    await flushPromises()
+    expect(save).toHaveBeenCalledWith(stockCity.cityId, [
+      { item: 'ration', quantity: 12 },
+      { item: 'clothes', quantity: 0 },
+    ])
+    expect(wrapper.text()).toContain('0.1 天')
+    expect(wrapper.text()).toContain('0.0 天')
+    expect(wrapper.findAll('tbody tr').length).toBe(2)
+  })
+
+  it('does not request when nothing changed', async () => {
+    vi.spyOn(api, 'city').mockResolvedValue(stockCity)
+    const save = vi.spyOn(api, 'saveCityStock')
+    const router = testRouter('/city', CityPage)
+    await router.isReady()
+    const wrapper = mount(CityPage, { global: { plugins: [router, TDesign] } })
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text().includes('保存库存'))!.trigger('click')
+    await flushPromises()
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('rejects a blank, negative, or decimal draft without a request and restores the last value', async () => {
+    vi.spyOn(api, 'city').mockResolvedValue(stockCity)
+    const save = vi.spyOn(api, 'saveCityStock')
+    const router = testRouter('/city', CityPage)
+    await router.isReady()
+    const wrapper = mount(CityPage, { global: { plugins: [router, TDesign] } })
+    await flushPromises()
+    for (const bad of ['', '-1', '1.5']) {
+      await wrapper.findAll('input')[2].setValue(bad)
+      await wrapper.findAll('button').find(button => button.text().includes('保存库存'))!.trigger('click')
+      await flushPromises()
+      expect(save).not.toHaveBeenCalled()
+      expect(wrapper.text()).toContain('数量必须是 0 到 2147483647 的整数')
+      expect((wrapper.findAll('input')[2].element as HTMLInputElement).value).toBe('10')
+    }
+  })
+
+  it('shows the API error and restores the last saved quantity', async () => {
+    vi.spyOn(api, 'city').mockResolvedValue(stockCity)
+    vi.spyOn(api, 'saveCityStock').mockRejectedValue(new AdminApiError(400, 'invalid_input'))
+    const router = testRouter('/city', CityPage)
+    await router.isReady()
+    const wrapper = mount(CityPage, { global: { plugins: [router, TDesign] } })
+    await flushPromises()
+    await wrapper.findAll('input')[2].setValue('99')
+    await wrapper.findAll('button').find(button => button.text().includes('保存库存'))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('invalid_input')
+    expect((wrapper.findAll('input')[2].element as HTMLInputElement).value).toBe('10')
+  })
+
+  it('refreshes stock drafts after a population save so the next stock save does not write the old quantity', async () => {
+    const loaded = {
+      ...stockCity,
+      warehouse: [{ item: 'ration', quantity: 10, dailyDemand: 160, pendingDemand: 1, reserveTarget: 4800 }],
+    }
+    vi.spyOn(api, 'city').mockResolvedValue(loaded)
+    vi.spyOn(api, 'savePopulation').mockResolvedValue({
+      ...loaded,
+      botTarget: 80,
+      warehouse: [{ ...loaded.warehouse[0], quantity: 5 }],
+    })
+    const saveStock = vi.spyOn(api, 'saveCityStock')
+    const router = testRouter('/city', CityPage)
+    await router.isReady()
+    const wrapper = mount(CityPage, { global: { plugins: [router, TDesign] } })
+    await flushPromises()
+    await wrapper.findAll('input')[0].setValue('80')
+    await wrapper.findComponent(Form).vm.$emit('submit', { validateResult: true })
+    await flushPromises()
+    expect((wrapper.findAll('input')[2].element as HTMLInputElement).value).toBe('5')
+    await wrapper.findAll('button').find(button => button.text().includes('保存库存'))!.trigger('click')
+    await flushPromises()
+    expect(saveStock).not.toHaveBeenCalled()
   })
 
   it('shows active and dormant bots', async () => {

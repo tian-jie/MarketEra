@@ -2,7 +2,7 @@
 
 ## Purpose
 
-独立管理进程查看并逐条修改经济参数，同时只读展示城市和机器人。游戏 API 是唯一写入者，玩家凭据不能进入管理会话。
+独立管理进程查看并逐条修改经济参数，展示可改库存的城市概况和只读的机器人现况。游戏 API 是唯一写入者，玩家凭据不能进入管理会话。
 
 ## Requirements
 
@@ -53,7 +53,7 @@
 - **THEN** 响应为 404，内部命令没有执行
 
 ### Requirement: City page edits the population mix
-「城市概况」MUST 展示本轮锁定居民数，并允许管理员填写机器人数量和居民比率后保存。居民数、仓库库存、日均需求、可维持天数、本轮未满足需求和 30 天储备目标 MUST 只读。库存 MUST 只计已入库数量。概况 MUST 列出基础口粮、高级口粮、普通衣服、华丽衣服、首饰、装饰品和精致家具。日均需求 MUST 显示长期日均的精确值，160 名居民的装饰品 MUST 显示 0.16，不得显示为 0 或 1；可维持天数 MUST 用这个精确日均计算。没有城市状态时 MUST 显示明确空态，且 MUST NOT 提交人口参数。「城市历史」MUST 按游戏日从新到旧分页，每页最多 30 条，并列出这七种商品各自的入库、出库和结余。未知入库或出库 MUST 保持 JSON `null` 并显示为 `—`。机器人数量和居民比率从输入到请求 MUST 保留精确字符串。
+「城市概况」MUST 展示本轮锁定居民数，并允许管理员填写机器人数量和居民比率后保存。居民数、日均需求、可维持天数、本轮未满足需求和 30 天储备目标 MUST 只读。当前库存的修改规则见「Logged-in admins can set city stock」。库存 MUST 只计已入库数量。概况 MUST 列出基础口粮、高级口粮、普通衣服、华丽衣服、首饰、装饰品和精致家具。日均需求 MUST 显示长期日均的精确值，160 名居民的装饰品 MUST 显示 0.16，不得显示为 0 或 1；可维持天数 MUST 用这个精确日均计算。没有城市状态时 MUST 显示明确空态，且 MUST NOT 提交人口参数。「城市历史」MUST 按游戏日从新到旧分页，每页最多 30 条，并列出这七种商品各自的入库、出库和结余。未知入库或出库 MUST 保持 JSON `null` 并显示为 `—`。机器人数量和居民比率从输入到请求 MUST 保留精确字符串。
 
 #### Scenario: Missing city state is empty
 - **WHEN** 当前世界没有城市状态
@@ -76,7 +76,11 @@
 - **THEN** 这两个字段显示为 `—`，基础口粮和普通衣服的原记录仍在
 
 ### Requirement: Logged-in admins can set city stock
-已登录管理员 MUST 能用 `POST /admin/api/v1/city/stock` 把这座城市目录里的一批已有商品写成 0 到 2147483647 的绝对可用数量。成功后 `GET /admin/api/v1/city` MUST 立即返回新数量；数量为 0 时该商品 MUST 仍留在七种目录中。`GET /admin/api/v1/city/stock-adjustments` MUST 能读到操作者、城市、商品、改前数量、改后数量和服务器时间。城市不存在、商品不在该城市目录、数量非法、列表为空或商品重复时，整次请求 MUST 失败，库存和留痕都保持原值。城市页上的仓库库存 MUST 仍然只读，MUST NOT 增加编辑库存的控件。
+已登录管理员 MUST 能用 `POST /admin/api/v1/city/stock` 把这座城市目录里的一批已有商品写成 0 到 2147483647 的绝对可用数量。成功后 `GET /admin/api/v1/city` MUST 立即返回新数量；数量为 0 时该商品 MUST 仍留在七种目录中。`GET /admin/api/v1/city/stock-adjustments` MUST 能读到操作者、城市、商品、改前数量、改后数量和服务器时间。城市不存在、商品不在该城市目录、数量非法、列表为空或商品重复时，整次请求 MUST 失败，库存和留痕都保持原值。
+
+Vue 城市概况（`/admin/city`）在城市已启用时，仓库表已列出商品的当前库存 MUST 可改为 `0`…`2147483647` 的整数并保存。保存 MUST 调用 `POST /admin/api/v1/city/stock`，`cityId` 来自概况，`items` MUST 只包含相对上次成功值发生变化的商品，`quantity` MUST 是 JSON 数字。无改动时 MUST NOT 发送该请求。空白、负数、小数和其它本地可判定的非法数量 MUST NOT 发送请求，页面 MUST 显示错误，草稿 MUST 恢复为上次成功值。接口拒绝时页面 MUST 显示错误，已保存库存 MUST 保持原值，草稿 MUST 恢复为该值。成功后 MUST 用该响应刷新当前库存和可维持天数。数量为 `0` 时该商品 MUST 仍在表中。
+
+有城市时 `GET /admin/api/v1/city` 与成功的库存保存响应 MUST 都包含 `cityId` `00000000-0000-0000-0000-000000000001`。无城市时响应 MUST NOT 带 `cityId`，页面 MUST 仍显示「当前世界未启用城市」。无 Vue 资源时的服务端渲染城市页库存 MUST 仍然只读，MUST NOT 增加编辑控件。人口参数保存语义、只读列、空态，以及 `GET /admin/api/v1/city/stock-adjustments` 只读且本页不展示留痕，都保持原要求。
 
 #### Scenario: Absolute quantity is visible on the next read
 - **WHEN** 已登录管理员把基础口粮写成一个非负整数，并把普通衣服写成 0
@@ -85,6 +89,22 @@
 #### Scenario: Invalid stock command writes nothing
 - **WHEN** 请求里的城市不存在、商品不在目录、数量非法、列表为空或同一商品重复
 - **THEN** 七种库存和已有留痕都保持失败前的值
+
+#### Scenario: Only changed goods are submitted
+- **WHEN** 管理员把仓库表里部分商品的当前库存改成合法整数并保存，其余商品保持上次成功值
+- **THEN** `POST /admin/api/v1/city/stock` 的 `items` 只包含改过的商品，`quantity` 是改完后的 JSON 数字，页面用响应刷新这些库存和可维持天数
+
+#### Scenario: Illegal draft is not written
+- **WHEN** 当前库存草稿为空白、负数、小数或其它本地可判定的非法文本并保存
+- **THEN** 页面不发送库存请求，显示数量错误，草稿恢复为上次成功值，已保存库存不变
+
+#### Scenario: Rejected save keeps the last quantity
+- **WHEN** 库存接口拒绝本次保存
+- **THEN** 页面显示接口错误，表格中的已保存库存保持上次成功值，草稿恢复为该值
+
+#### Scenario: Disabled city has no stock editor
+- **WHEN** 当前世界未启用城市
+- **THEN** 页面显示「当前世界未启用城市」，没有库存输入，也没有保存库存
 
 ### Requirement: Bot history uses recorded hours
 「机器人现况」MUST 只读展示每台机器人的编号、在岗或休眠、当前工单、目标、筹款状态和剩余工时，以及在岗和休眠台数。「机器人历史」MUST 按游戏日分页，展示各商品工时、忙碌率和空闲工时。堆叠柱状图 MUST 比较采粮、做口粮、做衣服、其他生产和空闲的工时占比，纵轴固定 0%–100%。分母 MUST 是该日已记录时段的平均在岗机器人数量乘 24 小时，MUST NOT 使用固定台数、当前总台数或把休眠机器人计入分母。未记录满 24 小时的日期 MUST 用星号标注，未记录时段 MUST 留白，MUST NOT 计为空闲。休眠小时 MUST NOT 记为空闲。

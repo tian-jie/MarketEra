@@ -116,7 +116,7 @@ public sealed partial class TradingWorld
         var active = _bots.Count(bot => !bot.Living!.Dormant);
         return new(Hour, city.Population, warehouse, _botTarget,
             (_residentRatioTenThousandths / 10_000m).ToString("0.####", CultureInfo.InvariantCulture),
-            active, _bots.Length - active);
+            active, _bots.Length - active, CityBuyerId.ToString("D"));
     }
 
     public static TradingWorld CreateCityWorld()
