@@ -44,3 +44,10 @@
 #### Scenario: Game API is reachable without the admin process
 - **WHEN** 只运行上述游戏 API 命令且数据库凭据有效
 - **THEN** `GET /market` 可用，且不依赖管理进程已经启动
+
+### Requirement: Local PostgreSQL city long-run harness
+开发者 MUST 能在本机用 Docker Postgres 重置并快速推进城市世界，而 MUST NOT 依赖 `TradingWorker` 的整点墙钟等待。`npm run city-long-run:docker` MUST 启动或复用 `marketera-test-pg`（默认端口 `54330`），设置 `MARKETERA_TEST_POSTGRES`，运行 `TenThousandBotsFastForwardFiveThousandDays`（可用 `MARKETERA_LONGRUN_DAYS` 覆盖天数）。默认 MUST 为 `10000` 机器人、`1.3` 城镇居民比、`5000` 游戏日；每一步 MUST 调用 `TradingHost.AdvanceHourAsync` 并落盘，与线上一致，且 MUST 使用隔离 schema（与 `PostgresSchema` 相同）。`npm run city-long-run:docker:cli` MAY 通过 `dotnet run -- --city-long-run` 打印按游戏日进度日志。
+
+#### Scenario: Fast-forward without wall-clock hourly ticks
+- **WHEN** 在仓库根目录执行 `npm run city-long-run:docker` 且 Docker 可用
+- **THEN** 进程连续 `AdvanceHourAsync` 直至达到目标游戏小时，且 MUST NOT 启动 Kestrel 或 `TradingWorker`

@@ -7,6 +7,10 @@ using MarketEra.Economy.Trading;
 using Microsoft.EntityFrameworkCore;
 
 const string resetArgument = "--reset-living-world";
+const string cityLongRunArgument = "--city-long-run";
+if (args.Contains(cityLongRunArgument, StringComparer.Ordinal))
+    return await CityLongRun.RunAsync(args.Where(arg => arg is not cityLongRunArgument).ToArray());
+
 var resetWorld = args.Contains(resetArgument, StringComparer.Ordinal);
 var builder = WebApplication.CreateBuilder(args.Where(arg => arg is not resetArgument).ToArray());
 builder.UseMarketEraSerilog((config, contentRoot) =>
@@ -53,7 +57,7 @@ var app = builder.Build();
 if (resetWorld)
 {
     await LivingWorldReset.RunAsync(app.Services, app.Configuration);
-    return;
+    return 0;
 }
 await WorldDatabase.InitializeAsync(app.Services);
 await app.Services.GetRequiredService<TradingHost>().InitializeAsync();
@@ -142,7 +146,8 @@ app.MapFallback(async context =>
     context.Response.ContentType = "text/html; charset=utf-8";
     await context.Response.SendFileAsync(index);
 });
-app.Run();
+await app.RunAsync();
+return 0;
 
 static string Token(HttpRequest request)
 {

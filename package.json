@@ -12,6 +12,8 @@
     "test:webui": "npm --prefix client/webui test",
     "test:e2e": "npm --prefix e2e-web test",
     "test:e2e:docker": "sh scripts/e2e-with-docker-postgres.sh",
+    "city-long-run:docker": "sh scripts/city-long-run-docker-postgres-test.sh",
+    "city-long-run:docker:cli": "sh scripts/city-long-run-docker-postgres.sh",
     "test:e2e:ui": "npm --prefix e2e-web run test:ui"
   }
 }

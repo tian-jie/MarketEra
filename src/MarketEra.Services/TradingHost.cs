@@ -234,7 +234,7 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
             throw Error("stale_request");
     }
 
-    internal Task AdvanceHourAsync() => Locked(async () =>
+    public Task AdvanceHourAsync() => Locked(async () =>
     {
         _world.NoteActivePlayers(time.GetUtcNow(), _accounts.Values.Select(account => account.LastAuthenticatedAt).ToArray());
         _world.AdvanceHour();
