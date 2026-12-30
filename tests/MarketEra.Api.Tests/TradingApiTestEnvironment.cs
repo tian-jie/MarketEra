@@ -62,7 +62,7 @@ internal sealed class TradingApiTestEnvironment : IAsyncDisposable
         var db = scope.ServiceProvider.GetRequiredService<MarketEra.Api.Data.WorldDbContext>();
         await MarketEra.Api.Services.WorldDatabase.EnsureSchemaAsync(db);
         await _postgres.ExecuteAsync("""
-            TRUNCATE TABLE ONLY trading_worlds, ONLY trading_markets, ONLY trading_price_history,
+            TRUNCATE TABLE ONLY trading_worlds, ONLY trading_markets,
                 ONLY trading_intraday_points, ONLY trading_daily_candles, ONLY trading_players,
                 ONLY trading_accounts, ONLY trading_holders, ONLY trading_fills, ONLY trading_orders,
                 ONLY trading_city_warehouse_days, ONLY trading_city_stock_adjustments,

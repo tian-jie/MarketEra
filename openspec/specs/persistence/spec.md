@@ -21,15 +21,15 @@
 - **THEN** 游戏 API 使用完整连接串，而不是分散字段
 
 ### Requirement: Trading rows use the named tables
-世界状态 MUST 在 `trading_worlds`。经营运行状态 MUST 使用 `living_world`、`living_floating_goods`、`living_batches`、`living_assets`、`living_work_failures`、`living_skills` 读写；人类与机器人的生产批与耐久资产 MUST 写入对应账号的 `living_batches` 与 `living_assets`。MUST NOT 读写 `living_work_queue`。MUST NOT 使用 `living_actors`、`living_quote_streaks`、`living_batch_inputs` 或 `living_job_inputs`。启动与保存 MUST NOT 读取或写入 `trading_worlds.LivingState`。已有库在 `trading_worlds` 存在时 MUST 在每次启动执行上述 living 运行表的 `CREATE TABLE IF NOT EXISTS`。`living_batches` MUST 保存标识、账号、商品、目标产出件数、队列序、状态、创建游戏小时、开工游戏小时、计划结束游戏小时与完工游戏小时，MUST NOT 保存投料、来源、墙钟时间或 Job 快照字段。耐久已不满的农具、工具、普通衣服和华丽衣服 MUST 写入 `living_assets` 的剩余小时，MUST NOT 带有可成交的挂牌价。账号与参与者 MUST 使用 `trading_accounts` 与 `trading_players`（含 `IsBot`）；持仓 MUST 使用 `trading_holders`。成交和订单 MUST 使用 `trading_fills`、`trading_orders`。市场与价格历史规则不变。人类玩家的失败记录 MUST 区分「没有」和「空列表」。整点保存 MUST 同步有脏数据的 living 子表（含机器人执行中批），MUST NOT 依赖把机器人 living 内存快照整包丢弃。
+世界状态 MUST 在 `trading_worlds`。经营运行状态 MUST 使用 `living_world`、`living_floating_goods`、`living_batches`、`living_assets`、`living_work_failures`、`living_skills` 读写；人类与机器人的生产批与耐久资产 MUST 写入对应账号的 `living_batches` 与 `living_assets`。MUST NOT 读写 `living_work_queue`。MUST NOT 使用 `living_actors`、`living_quote_streaks`、`living_batch_inputs` 或 `living_job_inputs`。启动与保存 MUST NOT 读取或写入 `trading_worlds.LivingState`。已有库在 `trading_worlds` 存在时 MUST 在每次启动执行上述 living 运行表的 `CREATE TABLE IF NOT EXISTS`。`living_batches` MUST 保存标识、账号、商品、目标产出件数、队列序、状态、创建游戏小时、开工游戏小时、计划结束游戏小时与完工游戏小时，MUST NOT 保存投料、来源、墙钟时间或 Job 快照字段。耐久已不满的农具、工具、普通衣服和华丽衣服 MUST 写入 `living_assets` 的剩余小时，MUST NOT 带有可成交的挂牌价。账号与参与者 MUST 使用 `trading_accounts` 与 `trading_players`（含 `IsBot`）；持仓 MUST 使用 `trading_holders`。成交和订单 MUST 使用 `trading_fills`、`trading_orders`。图表 MUST 使用 `trading_markets`、`trading_intraday_points` 与 `trading_daily_candles`。MUST NOT 读写 `trading_price_history`；按游戏小时的价点队列仅存在于运行中内存，重启后由新小时推进重新累积，图表与长期趋势 MUST 只依赖分时与日 K。人类玩家的失败记录 MUST 区分「没有」和「空列表」。整点保存 MUST 同步有脏数据的 living 子表（含机器人执行中批），MUST NOT 依赖把机器人 living 内存快照整包丢弃。
 
 #### Scenario: Fills and orders stay on their tables
 - **WHEN** 一笔成交被持久化
 - **THEN** 成交写入 `trading_fills`，对应订单写入 `trading_orders`，且不写入 `living_batch_inputs`
 
-#### Scenario: Unchanged history is not submitted
-- **WHEN** 玩家下单没有改变成交列表、价格历史、分时和日 K
-- **THEN** 这次提交不包含这些表的行
+#### Scenario: Unchanged chart series is not submitted
+- **WHEN** 玩家下单没有改变成交列表、分时和日 K
+- **THEN** 这次提交不包含这些图表表的行
 
 #### Scenario: Legacy living JSON blocks startup until migrate
 - **WHEN** 数据库仍存有 `trading_worlds.LivingState` 旧 JSON 或缺少新参与者 schema

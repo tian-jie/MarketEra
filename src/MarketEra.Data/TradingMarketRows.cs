@@ -14,12 +14,6 @@ internal static class TradingMarketRows
             e.HasIndex(x => new { x.WorldId, x.Position });
             e.HasOne<TradingWorldRow>().WithMany().HasForeignKey(x => x.WorldId).OnDelete(DeleteBehavior.Cascade);
         });
-        modelBuilder.Entity<PriceHistoryRow>(e =>
-        {
-            e.ToTable("trading_price_history");
-            e.HasKey(x => new { x.Category, x.Hour });
-            e.HasOne<MarketRow>().WithMany().HasForeignKey(x => x.Category).OnDelete(DeleteBehavior.Cascade);
-        });
         modelBuilder.Entity<IntradayPointRow>(e =>
         {
             e.ToTable("trading_intraday_points");
@@ -41,9 +35,6 @@ internal static class TradingMarketRows
             previous.Select((market, position) => ToMarketRow(market, position)).ToArray(), row => row.Category);
         var nextDay = worldHour / 24;
         var prevDay = previousHour / 24;
-        if (!SameSeries(next, previous, market => market.History))
-            db.Sync(next.SelectMany(ToHistoryRows).ToArray(), previous.SelectMany(ToHistoryRows).ToArray(),
-                row => (row.Category, row.Hour));
         if (!SameSeries(next, previous, market => market.Intraday))
             db.Sync(next.SelectMany(market => ToIntradayRows(market, nextDay)).ToArray(),
                 previous.SelectMany(market => ToIntradayRows(market, prevDay)).ToArray(),
@@ -78,9 +69,6 @@ internal static class TradingMarketRows
     {
         var markets = await db.Set<MarketRow>().AsNoTracking().Where(row => row.WorldId == TradingWorldRow.SingletonId)
             .OrderBy(row => row.Position).ToArrayAsync();
-        var history = (await db.Set<PriceHistoryRow>().AsNoTracking().OrderBy(row => row.Position)
-            .ThenBy(row => row.Hour).ToArrayAsync())
-            .ToLookup(row => row.Category, row => new TradingHistoryPoint(row.Hour, row.Price));
         var intraday = (await db.Set<IntradayPointRow>().AsNoTracking().OrderBy(row => row.Position)
             .ThenBy(row => row.Day).ThenBy(row => row.Hour).ToArrayAsync())
             .ToLookup(row => row.Category, row => new TradingIntradayPoint(row.Hour, row.Price,
@@ -91,7 +79,7 @@ internal static class TradingMarketRows
                 ReadTurnover(row.TurnoverBuy, row.TurnoverSell, row.TurnoverAuction), row.PreviousClose, row.Volume));
 
         return markets.Select(row => new TradingMarketSnapshot(row.Category, row.MidFen, row.MidFractionNanofen,
-            row.Bought, row.Sold, history[row.Category].ToArray(), row.PreviousClose, row.Open, row.Close,
+            row.Bought, row.Sold, [], row.PreviousClose, row.Open, row.Close,
             row.DayPreviousClose, row.HasIntraday ? intraday[row.Category].ToArray() : null,
             row.HasCandles ? candles[row.Category].ToArray() : null,
             ReadTurnover(row.TurnoverBuy, row.TurnoverSell, row.TurnoverAuction))).ToArray();
@@ -101,28 +89,6 @@ internal static class TradingMarketRows
         market.Category, position, market.MidFen, market.MidFractionNanofen, market.Bought, market.Sold,
         market.PreviousClose, market.Open, market.Close, market.DayPreviousClose, market.Intraday is not null,
         market.Candles is not null, market.Turnover?.Buy, market.Turnover?.Sell, market.Turnover?.Auction);
-
-    private static IEnumerable<PriceHistoryRow> ToHistoryRows(TradingMarketSnapshot market)
-    {
-        var history = market.History ?? [];
-        if (history.Length == 0) yield break;
-        var position = 0;
-        var hour = history[0].Hour;
-        var price = history[0].Price;
-        for (var i = 1; i < history.Length; i++)
-        {
-            if (history[i].Hour == hour)
-                price = history[i].Price;
-            else
-            {
-                yield return new PriceHistoryRow(market.Category, hour, position++, price);
-                hour = history[i].Hour;
-                price = history[i].Price;
-            }
-        }
-
-        yield return new PriceHistoryRow(market.Category, hour, position, price);
-    }
 
     private static IEnumerable<IntradayPointRow> ToIntradayRows(TradingMarketSnapshot market, long day)
     {
@@ -170,8 +136,6 @@ internal static class TradingMarketRows
             ({ } b, { } s, { } a) => new TradingTurnover(b, s, a),
             _ => throw new InvalidDataException("Trading turnover must have either all or no components.")
         };
-
-    private sealed record PriceHistoryRow(string Category, long Hour, int? Position, long Price);
 
     private sealed record IntradayPointRow(string Category, long Day, int Hour, int? Position, long Price,
         Int128? TurnoverBuy, Int128? TurnoverSell, Int128? TurnoverAuction);

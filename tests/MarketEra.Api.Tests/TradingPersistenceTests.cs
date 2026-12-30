@@ -29,7 +29,7 @@ public sealed class TradingPersistenceTests
         Assert.False(await postgres.TableExistsAsync("\"__EFMigrationsHistory\""));
         foreach (var table in new[]
                  {
-                     "trading_worlds", "trading_markets", "trading_price_history", "trading_intraday_points",
+                     "trading_worlds", "trading_markets", "trading_intraday_points",
                      "trading_daily_candles", "trading_players", "trading_accounts", "trading_holders",
                      "trading_fills", "trading_orders",
                      "trading_city_warehouse_days", "trading_city_stock_adjustments",
@@ -44,8 +44,9 @@ public sealed class TradingPersistenceTests
         await persistence.SaveAsync(initial, previous: null);
 
         var loaded = Assert.IsType<TradingSave>(await postgres.CreatePersistence().LoadAsync());
-        AssertSave(DeriveJobs(initial), DeriveJobs(loaded));
+        AssertSave(WithoutPersistedMarketHistory(DeriveJobs(initial)), DeriveJobs(loaded));
         await AssertNormalizedRowsAsync(postgres, initial);
+        Assert.All(loaded.World.Markets, market => Assert.Empty(market.History));
 
         var player = Assert.Single(loaded.World.Players);
         Assert.Equal(-WideValue, player.Trades![0].RealizedPnl);
@@ -63,18 +64,17 @@ public sealed class TradingPersistenceTests
 
         var next = Advance(loaded);
         await persistence.SaveAsync(next, loaded);
-        AssertSave(DeriveJobs(next), DeriveJobs(await postgres.CreatePersistence().LoadAsync()));
+        AssertSave(WithoutPersistedMarketHistory(DeriveJobs(next)),
+            DeriveJobs(await postgres.CreatePersistence().LoadAsync()));
         await AssertNormalizedRowsAsync(postgres, next);
-
-        Assert.Equal(0L, await postgres.CountAsync("trading_price_history", "WHERE \"Category\" = 'grain' AND \"Hour\" = 29"));
 
         // Verify the loader reads a typed child row, not just a parallel copy of a serialized save.
         await postgres.ExecuteAsync("""
-            UPDATE trading_price_history SET "Price" = 10030 WHERE "Category" = 'grain' AND "Hour" = 32;
+            UPDATE trading_intraday_points SET "Price" = 10030 WHERE "Category" = 'grain' AND "Day" = 1 AND "Hour" = 7;
             """);
         var afterRelationalEdit = Assert.IsType<TradingSave>(await postgres.CreatePersistence().LoadAsync());
-        var editedHistory = afterRelationalEdit.World.Markets.Single(market => market.Category == "grain").History;
-        Assert.Equal(new TradingHistoryPoint(32, 10_030), editedHistory[^1]);
+        var editedIntraday = afterRelationalEdit.World.Markets.Single(market => market.Category == "grain").Intraday;
+        Assert.Equal(10_030, Assert.Single(editedIntraday!.Where(point => point.Hour == 7)).Price);
     }
 
     [PostgresFact]
@@ -197,22 +197,24 @@ public sealed class TradingPersistenceTests
             save.Accounts,
             save.BotDormant);
 
-        AssertSave(NormalizeBots(original), NormalizeBots(upgraded with
-        {
-            World = upgraded.World with
+        AssertSave(WithoutPersistedMarketHistory(NormalizeBots(original)),
+            WithoutPersistedMarketHistory(NormalizeBots(upgraded with
             {
-                Bots = upgraded.World.Bots[..100],
-                Living = upgraded.World.Living with
+                World = upgraded.World with
                 {
-                    Bots = upgraded.World.Living.Bots[..100],
-                    LastBatchId = original.World.Living!.LastBatchId,
+                    Bots = upgraded.World.Bots[..100],
+                    Living = upgraded.World.Living with
+                    {
+                        Bots = upgraded.World.Living.Bots[..100],
+                        LastBatchId = original.World.Living!.LastBatchId,
+                    },
                 },
-            },
-        }));
+            })));
 
         await new TradingHost(persistence, TimeProvider.System, settings).InitializeAsync();
         var roundtrip = Assert.IsType<TradingSave>(await persistence.LoadAsync());
-        AssertSave(NormalizeBots(upgraded), NormalizeBots(roundtrip));
+        AssertSave(WithoutPersistedMarketHistory(NormalizeBots(upgraded)),
+            WithoutPersistedMarketHistory(NormalizeBots(roundtrip)));
     }
 
     [PostgresFact]
@@ -554,7 +556,6 @@ public sealed class TradingPersistenceTests
         var options = new DbContextOptionsBuilder<WorldDbContext>().UseNpgsql("Host=localhost;Database=unused").Options;
         using var db = new WorldDbContext(options);
         var market = Assert.Single(db.Model.GetEntityTypes(), entity => entity.GetTableName() == "trading_markets");
-        AssertMarketSeries(db, market, "trading_price_history", ["Category", "Hour"]);
         AssertMarketSeries(db, market, "trading_intraday_points", ["Category", "Day", "Hour"]);
         AssertMarketSeries(db, market, "trading_daily_candles", ["Category", "Day"]);
     }
@@ -710,6 +711,14 @@ public sealed class TradingPersistenceTests
         new(new TradingWorld(save.World).Capture(), save.Accounts,
             save.BotDormant ?? save.World.Bots.Select(_ => false).ToArray());
 
+    private static TradingSave WithoutPersistedMarketHistory(TradingSave save) => save with
+    {
+        World = save.World with
+        {
+            Markets = save.World.Markets.Select(market => market with { History = [] }).ToArray()
+        }
+    };
+
     private static void AssertSave(TradingSave expected, TradingSave? actual) =>
         Assert.Equal(JsonSerializer.Serialize(expected, Json), JsonSerializer.Serialize(actual, Json));
 
@@ -726,7 +735,6 @@ public sealed class TradingPersistenceTests
                      ("trading_fills", world.Players.Sum(player => player.Trades?.Length ?? 0)),
                      ("trading_orders", world.Orders?.Length ?? 0),
                      ("trading_markets", world.Markets.Length),
-                     ("trading_price_history", world.Markets.Sum(market => market.History.Length)),
                      ("trading_intraday_points", world.Markets.Sum(market => market.Intraday?.Length ?? 0)),
                      ("trading_daily_candles", world.Markets.Sum(market => market.Candles?.Length ?? 0)),
                  })

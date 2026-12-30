@@ -14,11 +14,15 @@
 - **THEN** 响应包含用户名和可用于后续 Bearer 请求的令牌
 
 ### Requirement: Public market endpoints
-`GET /market` MUST 公开返回 `{hour,quotes,serverTime,phase,revision}`。每条报价 MUST 包含 `{category,price,bid,ask,previousClose,lowerLimit,upperLimit,open,close,bids,asks}`。`hour` MUST 是累计游戏小时。`open` 和 `close` 在尚无对应价格时 MUST 为 `null`。闭市期间的昨收和涨跌停 MUST 对应即将开盘的交易时段。`GET /market/chart?category=` MUST 公开返回 `{category,day,previousClose,intraday,candles,turnover}`，分时和 K 线按时间升序。`GET /market/history?category=` MUST 保持兼容，最多返回 720 个 `{hour,price}` 点。
+`GET /market` MUST 公开返回 `{hour,quotes,serverTime,phase,revision}`。每条报价 MUST 包含 `{category,price,bid,ask,previousClose,lowerLimit,upperLimit,open,close,bids,asks}`。`hour` MUST 是累计游戏小时。`open` 和 `close` 在尚无对应价格时 MUST 为 `null`。闭市期间的昨收和涨跌停 MUST 对应即将开盘的交易时段。`GET /market/chart?category=` MUST 公开返回 `{category,day,previousClose,intraday,candles,turnover}`，分时和 K 线按时间升序。MUST NOT 提供 `GET /market/history`。
 
 #### Scenario: Chart is public
 - **WHEN** 未登录客户端请求某商品的 `/market/chart`
 - **THEN** 响应包含该商品的分时、日 K 和成交额结构
+
+#### Scenario: Legacy hourly history endpoint is removed
+- **WHEN** 客户端请求 `GET /market/history`
+- **THEN** 响应为 `404 Not Found`
 
 ### Requirement: Chart fields keep unavailable history empty
 图表顶层 `previousClose` MUST 是当前游戏日的固定参考价，收盘后不得提前换成次日参考。每根 K 线 MUST 带有该游戏日昨收，无法还原时为 `null`。`turnover` MUST 为 `{buy,sell,auction}` 整数分：顶层是当日累计，K 线内是该游戏日，分时点只是该小时。07:00 集合竞价金额 MUST 记在 07:00 的 `auction`。没有完整统计时 `turnover` MUST 为 `null`，不得用部分金额或零代替。`candles[].volume` 缺失、为 `null` 或无法精确表示时，客户端 MUST 显示 `—`。旧库 MUST NOT 把升级后的新增成交量当成完整日累计。

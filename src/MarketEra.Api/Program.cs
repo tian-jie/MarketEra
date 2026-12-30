@@ -104,8 +104,6 @@ app.MapGet("/portfolio", (HttpRequest request, TradingHost host) => Run(async ()
 app.MapGet("/portfolio/trades", (HttpRequest request, TradingHost host, int offset = 0, int limit = 20) => Run(async () =>
     Results.Ok(await host.GetTradeHistoryAsync(Token(request), offset, limit))));
 app.MapGet("/market", async (TradingHost host) => Results.Ok(await host.GetMarketAsync()));
-app.MapGet("/market/history", (string? category, TradingHost host) => Run(async () =>
-    Results.Ok(new { category, points = await host.GetHistoryAsync(category ?? "") })));
 app.MapGet("/market/chart", (string? category, TradingHost host) => Run(async () =>
     Results.Ok(await host.GetChartAsync(category ?? ""))));
 app.MapGet("/market/orders", (HttpRequest request, TradingHost host) => Run(async () =>

@@ -35,7 +35,6 @@ erDiagram
     trading_players ||--o{ trading_holders : PlayerId
     trading_players ||--o{ trading_fills : PlayerId
     trading_players ||--o{ trading_orders : PlayerId
-    trading_markets ||--o{ trading_price_history : Category
     trading_markets ||--o{ trading_intraday_points : Category
     trading_markets ||--o{ trading_daily_candles : Category
     living_settings ||--o{ living_catalog : WorldId
@@ -69,18 +68,6 @@ erDiagram
 
 每个可交易商品一行现价与当日状态（列含义同前：`MidFen`、`Turnover*`、`HasIntraday` / `HasCandles` 等）。  
 **外键**：`WorldId` → `trading_worlds`。
-
-### `trading_price_history`
-
-按游戏小时一个价格点；**同一 `(Category, Hour)` 仅一行**（保存时合并同小时更新）。
-
-| 列 | 说明 |
-|----|------|
-| `Category`, `Hour` | 主键 |
-| `Position` | 序列内排序，可空 |
-| `Price` | 价格（分） |
-
-**已移除**：`Occurrence`。
 
 ### `trading_intraday_points`
 

@@ -384,7 +384,15 @@ public class TradingApiTests
     }
 
     [PostgresFact]
-    public async Task WorkerAdvancesMarketAndRecordsAnHourlyHistoryPoint()
+    public async Task MarketHistoryEndpointIsRemoved()
+    {
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
+        using var client = environment.CreateFactory().CreateClient();
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/market/history?category=grain")).StatusCode);
+    }
+
+    [PostgresFact]
+    public async Task WorkerAdvancesMarketHour()
     {
         await using var environment = await TradingApiTestEnvironment.CreateAsync();
         await using var factory = environment.CreateFactory();
@@ -392,16 +400,11 @@ public class TradingApiTests
         var now = factory.Time.GetUtcNow();
         var initial = await GetMarketAsync(client);
         Assert.Equal(0L, initial.Hour);
-        var initialHistory = await GetHistoryAsync(client);
-        Assert.Empty(initialHistory.Points);
 
         var slot = await factory.Time.AdvanceToNextScheduledHourAsync();
         Assert.Equal(now.AddMinutes(1), slot);
         var advanced = await GetMarketAsync(client);
         Assert.Equal(initial.Hour + 1, advanced.Hour);
-        var history = await GetHistoryAsync(client);
-        Assert.Equal("grain", history.Category);
-        Assert.Equal(new Point(advanced.Hour, Grain(advanced).Price), Assert.Single(history.Points));
     }
 
     [PostgresFact]
@@ -581,7 +584,6 @@ public class TradingApiTests
 
     private static Task<Market> GetMarketAsync(HttpClient client) => GetAsync<Market>(client, "/market");
     private static Task<Portfolio> GetPortfolioAsync(HttpClient client) => GetAsync<Portfolio>(client, "/portfolio");
-    private static Task<History> GetHistoryAsync(HttpClient client) => GetAsync<History>(client, "/market/history?category=grain");
     private static Task<Order[]> GetOrdersAsync(HttpClient client) => GetAsync<Order[]>(client, "/market/orders");
     private static Quote Grain(Market market) => Assert.Single(market.Quotes, quote => quote.Category == "grain");
 
@@ -656,12 +658,10 @@ public class TradingApiTests
     private sealed record Market(long Hour, Quote[] Quotes, long ServerTime, string Phase, long Revision);
     private sealed record Quote(string Category, long Price, long? Bid, long? Ask, long PreviousClose,
         long LowerLimit, long UpperLimit, long? Open, long? Close);
-    private sealed record History(string Category, Point[] Points);
     private sealed record Chart(string Category, long Day, long PreviousClose, IntradayPoint[] Intraday, Candle[] Candles, Turnover? Turnover);
     private sealed record IntradayPoint(int Hour, long Price, Turnover? Turnover);
     private sealed record Candle(long Day, long Open, long High, long Low, long Close, Turnover? Turnover, long? PreviousClose, long? Volume);
     private sealed record Turnover(Int128 Buy, Int128 Sell, Int128 Auction);
-    private sealed record Point(long Hour, long Price);
     private sealed record Portfolio(long Cash, Holding[] Holdings, long AvailableCash);
     private sealed record Holding(string Category, int Quantity, int AvailableQuantity, decimal? TotalCost, decimal? AverageCost,
         long Bid, decimal MarketValue, decimal? UnrealizedPnl, decimal? UnrealizedPnlPercent, bool ValuationUsesLastPrice);
