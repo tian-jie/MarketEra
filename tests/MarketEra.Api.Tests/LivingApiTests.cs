@@ -107,7 +107,7 @@ public sealed class LivingApiTests
             var after = (await client.GetFromJsonAsync<LivingView>("/living"))!;
             Assert.Equal("wood", after.Job!.Item);
             Assert.Equal(5, after.Inventory.Single(line => line.Item == "grain").AvailableQuantity);
-            Assert.Contains(after.Batches, batch => batch.ProducerId == after.PlayerId && batch.Item == "grain");
+            Assert.Contains(after.Batches, batch => batch.Item == "grain" && batch.FinishedHour is not null);
             await host.AdvanceHourAsync();
             Assert.Equal(5, (await client.GetFromJsonAsync<LivingView>("/living"))!.Inventory.Single(line => line.Item == "grain").AvailableQuantity);
             await host.AdvanceHourAsync();
@@ -115,6 +115,30 @@ public sealed class LivingApiTests
             Assert.Null(completed.Job);
             Assert.Equal(8, completed.Inventory.Single(line => line.Item == "wood").AvailableQuantity);
         }
+    }
+
+    [PostgresFact]
+    public async Task ActiveJobFollowsOpenBatchAfterPersistenceReload()
+    {
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
+        await using var factory = environment.CreateFactory();
+        using var client = factory.CreateClient();
+        await SignIn(client, "/accounts");
+        var host = factory.Services.GetRequiredService<TradingHost>();
+        var grainHours = (await host.GetLivingRulesAsync())!.Recipes.Single(recipe => recipe.Item == "grain").Hours;
+
+        var started = await Act(client, new { action = "produce", item = "grain", quantity = 1 });
+        Assert.Equal("grain", started.Job!.Item);
+        Assert.Equal(grainHours, started.Job.CompletesHour - started.Job.StartedHour);
+        Assert.Contains(started.Batches, batch => batch.Item == "grain" && batch.FinishedHour is null);
+
+        await using var reloaded = environment.CreateFactory();
+        using var reloadedClient = reloaded.CreateClient();
+        await SignIn(reloadedClient, "/sessions");
+        var afterReload = (await reloadedClient.GetFromJsonAsync<LivingView>("/living"))!;
+        Assert.Equal("grain", afterReload.Job!.Item);
+        Assert.Equal(grainHours, afterReload.Job.CompletesHour - afterReload.Job.StartedHour);
+        Assert.Contains(afterReload.Batches, batch => batch.Item == "grain" && batch.FinishedHour is null);
     }
 
     [PostgresFact]

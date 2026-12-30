@@ -26,6 +26,7 @@ export default defineConfig(() => {
 
   return {
     plugins: [vue()],
+    cacheDir: path.join(repositoryRoot, '.vite-cache', 'webui'),
     envDir: repositoryRoot,
     resolve: {
       alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },

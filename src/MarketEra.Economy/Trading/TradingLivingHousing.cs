@@ -38,7 +38,7 @@ public sealed partial class TradingWorld
             ?? [("wood", materials.Wood), ("iron", materials.Iron), ("cloth", materials.Cloth)];
         if (inputs.Any(input => AvailableUnits(payer, input.Item) < input.Quantity)) return false;
         foreach (var input in inputs)
-            if (input.Quantity > 0) UseUnits(payer, input.Item, input.Quantity);
+            if (input.Quantity > 0) DeductHolding(payer, input.Item, input.Quantity);
         payer.Cash -= settlement.CashFen;
         if (payee is not null) payee.Cash += settlement.CashFen;
         return true;

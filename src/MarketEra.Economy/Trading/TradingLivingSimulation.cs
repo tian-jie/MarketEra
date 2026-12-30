@@ -18,29 +18,6 @@ public sealed partial class TradingWorld
 
     partial void AdvanceHousingHour();
 
-    private void ExpireLuxuries()
-    {
-        foreach (var account in LivingAccounts())
-        {
-            var life = account.Living!;
-            foreach (var (item, batches) in life.Batches.ToArray())
-            {
-                if (_livingItems[item].Kind != LivingItemKind.Luxury) continue;
-                var expired = batches.Where(batch => (Int128)batch.ProducedHour +
-                    (batch.DurabilityHours > 0 ? batch.DurabilityHours : LivingRules.DefaultLuxuryDurabilityHours) <= Hour).ToArray();
-                if (expired.Length == 0) continue;
-                foreach (var order in account.Orders.Values.Where(order => !order.Buy && order.Market.Category == item).ToArray())
-                    Cancel(order);
-                var (held, basis) = account.Holdings[item];
-                var remaining = held - expired.Sum(batch => batch.Quantity);
-                if (remaining == 0) account.Holdings.Remove(item);
-                else account.Holdings[item] = (remaining, basis is { } cost ? ProportionalCost(cost, remaining, held) : null);
-                foreach (var batch in expired) batches.Remove(batch);
-                if (batches.Count == 0) life.Batches.Remove(item);
-            }
-        }
-    }
-
     private LivingRecipe? NextBotBatch(Account bot, string item, out bool needsCash)
     {
         needsCash = false;
@@ -56,7 +33,9 @@ public sealed partial class TradingWorld
         if (rejection == "insufficient_inventory")
         {
             foreach (var input in recipe.Inputs)
-                if (AvailableUnits(bot, input.Item) < input.Quantity)
+                if ((IsClothingHourInput(input.Item)
+                        ? UnfrozenDurabilityHours(bot, input.Item)
+                        : AvailableUnits(bot, input.Item)) < input.Quantity)
                 {
                     if (NextBotBatch(bot, input.Item, out var inputNeedsCash) is { } next) return next;
                     needsCash |= inputNeedsCash;
@@ -127,7 +106,9 @@ public sealed partial class TradingWorld
         foreach (var input in recipe.Inputs)
         {
             var required = input.Quantity * batches;
-            var have = AvailableUnits(bot, input.Item) + PendingOutput(bot, input.Item);
+            var have = IsClothingHourInput(input.Item)
+                ? checked((int)Math.Min(UnfrozenDurabilityHours(bot, input.Item), int.MaxValue))
+                : AvailableUnits(bot, input.Item) + PendingOutput(bot, input.Item);
             var shortfall = Math.Max(0, required - have);
             if (shortfall <= 0) continue;
             needs[input.Item] = needs.GetValueOrDefault(input.Item) + shortfall;
@@ -167,6 +148,13 @@ public sealed partial class TradingWorld
         {
             var item = market.Category;
             if (_livingItems[item].Kind == LivingItemKind.Housing) continue;
+            if (TracksDurability(item))
+            {
+                var life = bot.Living!;
+                var tradableFull = AvailableUnits(bot, item) + life.Assets.Values.Count(asset =>
+                    asset.Item == item && asset.RemainingHours >= asset.DesignHours && asset.AskingPrice is null);
+                if (tradableFull == 0) continue;
+            }
             var surplus = BotSellableSurplus(bot, item, needs);
             if (surplus <= 0) continue;
             var externalBid = market.Bids.FirstOrDefault(order => order.Owner != bot);
@@ -251,8 +239,7 @@ public sealed partial class TradingWorld
 
     private static int TotalHoldings(Account bot) => bot.Holdings.Values.Sum(holding => holding.Quantity);
 
-    private int BotJobConsumptionThisHour(Account bot) => bot.Living?.Job is { StartedHour: var started } job && started == Hour
-        ? job.Inputs.Sum(input => input.Quantity) : 0;
+    private int BotJobConsumptionThisHour(Account bot) => 0;
 
     private void AdvanceFundingIdle(Account bot)
     {

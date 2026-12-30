@@ -272,6 +272,15 @@ public class TradingWorldTests
     }
 
     [Fact]
+    public void PortfolioIgnoresZeroQuantityHoldings()
+    {
+        var player = new TradingPlayerSnapshot(Guid.NewGuid(), new(100_000, [new("grain", 0, 1_000m)]));
+        var world = new TradingWorld(new TradingSnapshot(8, [new("grain", 10_000, 0, 0, 0, [])], [player], [],
+            Living: new(LivingRules.Default, [new(player.Id, new([], null, []))], [], 0, 0)));
+        Assert.Empty(world.Portfolio(player.Id).Holdings);
+    }
+
+    [Fact]
     public void RejectedOrdersLeaveSnapshotUnchanged()
     {
         var buyer = Player(cash: 10_050);
@@ -307,8 +316,8 @@ public class TradingWorldTests
         var world = new TradingWorld(snapshot with
         {
             Living = new(LivingRules.Default,
-                [new(player, new([new(1, "grain", 2, 0, player, null, "startup", [])], null, []))],
-                [new([new(2, "cloth", 3, 0, null, 0, "startup", [])], null, [])], 2, 0)
+                [new(player, new([LivingBatch.Legacy(1, "grain", 2, 0)], null, []))],
+                [new([LivingBatch.Legacy(2, "cloth", 3, 0)], null, [])], 2, 0)
         });
         Assert.Equal("continuous", world.Phase);
         Assert.Equal(10_001, Quote(world).PreviousClose);
@@ -697,7 +706,7 @@ public class TradingWorldTests
     {
         long lastBatchId = 0;
         var livingPlayers = players.Select(player => new LivingPlayerSnapshot(player.Id, new(
-            player.Portfolio.Holdings.Select(holding => new LivingBatch(++lastBatchId, holding.Category,
+            player.Portfolio.Holdings.Select(holding => LivingBatch.Legacy(++lastBatchId, holding.Category,
                 holding.Quantity, 0, player.Id, null, "startup", [])).ToArray(), null, []))).ToArray();
         return new(new TradingSnapshot(0, [new("grain", 10_000, 0, 0, 0, [new(0, 10_000)])], players, [],
             Living: new(LivingRules.Default, livingPlayers, [], lastBatchId, 0)));

@@ -39,4 +39,4 @@ public sealed record TradingMarketSnapshot(
     TradingTurnover? Turnover = null);
 
 public sealed record TradingPlayerSnapshot(Guid Id, TradingPortfolio Portfolio, TradingFill[]? Trades = null);
-public sealed record TradingOrderSnapshot(TradingOrder Order, Guid? PlayerId, int? BotIndex, long FilledNotional);
+public sealed record TradingOrderSnapshot(TradingOrder Order, Guid PlayerId, long FilledNotional);

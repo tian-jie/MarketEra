@@ -37,7 +37,7 @@ internal sealed class TradingApiTestEnvironment : IAsyncDisposable
         var account = new TradingAccount(id, seller, new PasswordHasher<string>().HashPassword(seller, password));
         var sellerPortfolio = new TradingPortfolio(1_000_000, [new TradingHolding("grain", 3, 27_000)]);
         var living = snapshot.Living!;
-        var batch = new LivingBatch(living.LastBatchId + 1, "grain", 3, 0, id, null, "startup", []);
+        var batch = LivingBatch.Legacy(living.LastBatchId + 1, "grain", 3, 0, id, null, "startup", []);
         var seed = snapshot with
         {
             Hour = 5,
@@ -64,11 +64,12 @@ internal sealed class TradingApiTestEnvironment : IAsyncDisposable
         await _postgres.ExecuteAsync("""
             TRUNCATE TABLE ONLY trading_worlds, ONLY trading_markets, ONLY trading_price_history,
                 ONLY trading_intraday_points, ONLY trading_daily_candles, ONLY trading_players,
-                ONLY trading_accounts, ONLY trading_bots, ONLY trading_bot_work_days, ONLY trading_player_holdings,
+                ONLY trading_accounts, ONLY trading_holders, ONLY trading_fills, ONLY trading_orders,
                 ONLY trading_city_warehouse_days, ONLY trading_city_stock_adjustments,
-                ONLY trading_bot_holdings, ONLY trading_fills, ONLY trading_orders,
                 ONLY living_settings, ONLY living_catalog, ONLY living_recipes, ONLY living_recipe_inputs,
-                ONLY living_housing_settings, ONLY living_housing_plans
+                ONLY living_housing_settings, ONLY living_housing_plans,
+                ONLY living_world, ONLY living_floating_goods, ONLY living_human_meta, ONLY living_batches,
+                ONLY living_assets, ONLY living_work_queue, ONLY living_work_failures, ONLY living_skills
             CONTINUE IDENTITY RESTRICT
             """);
         await _postgres.CreatePersistence().SaveAsync(save, previous: null);
