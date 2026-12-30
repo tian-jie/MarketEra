@@ -10,17 +10,23 @@ const connectMarket = createMarketStream(apiBase)
 const TOKEN_KEY = 'marketera-webui-session'
 
 interface Item { id: string; name: string; kind: number }
-interface Work { id: number; item: string; remainingBatches: number }
+interface ProductionBatch {
+  id: number
+  item: string
+  quantity: number
+  status: number
+  workId?: number
+  queuePosition?: number | null
+}
 interface Living {
   availableCash: number
   catalog: Item[]
   recipes: { item: string; quantity: number; hours: number; fee: number; inputs: { item: string; quantity: number }[]; tool: string | null; toolHours: number | null }[]
   inventory: { item: string; quantity: number; availableQuantity: number }[]
   assets: { id: number; item: string; remainingHours: number; designHours: number }[]
-  job: { item: string } | null
-  activeWork: Work | null
-  workQueue: Work[]
-  workFailures: (Work & { reason: string })[]
+  batches: ProductionBatch[]
+  job: { item: string; quantity?: number } | null
+  workFailures: { id: number; item: string; remainingBatches: number; reason: string }[]
   omittedWorkFailures: number
   serverTime: number
   workCompletesAt: number | null
@@ -102,7 +108,7 @@ function livingSnapshot(value: unknown): Living {
   const data = value as Partial<Living>
   if (!data || !Number.isFinite(data.availableCash) || !Number.isFinite(data.serverTime)
     || !Array.isArray(data.catalog) || !Array.isArray(data.recipes) || !Array.isArray(data.inventory)
-    || !Array.isArray(data.assets) || !Array.isArray(data.workQueue) || !Array.isArray(data.workFailures)
+    || !Array.isArray(data.assets) || !Array.isArray(data.batches) || !Array.isArray(data.workFailures)
     || (data.workCompletesAt !== null && !Number.isFinite(data.workCompletesAt))) {
     throw new ApiError(200, 'request_failed')
   }
@@ -150,8 +156,10 @@ export const recipes = computed<RecipeItem[]>(() => world.living?.recipes.flatMa
     ],
   }]
 }) ?? [])
-export const queuedBatches = computed(() => (world.living?.activeWork?.remainingBatches ?? 0)
-  + (world.living?.workQueue.reduce((sum, work) => sum + work.remainingBatches, 0) ?? 0))
+const queuedRows = () => world.living?.batches.filter((batch) => batch.status === 1) ?? []
+export const productionQueue = computed(() =>
+  [...queuedRows()].sort((left, right) => (left.queuePosition ?? 0) - (right.queuePosition ?? 0)))
+export const queuedBatches = computed(() => queuedRows().length)
 export const batchLimit = computed(() => Math.max(0, maxWaitingBatches - queuedBatches.value + (world.living?.job ? 0 : 1)))
 export const remainingSeconds = computed(() => world.workDeadline == null ? null
   : Math.max(0, Math.ceil((world.workDeadline - world.now) / 1000)))

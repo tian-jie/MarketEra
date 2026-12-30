@@ -58,7 +58,7 @@ public sealed partial class TradingWorld
         bot.Living.BotFunding = false;
         bot.Living.BotFundingIdleHours = 0;
         bot.Living.BotFundingStockMark = null;
-        StartLivingJob(bot, batch, 1);
+        StartBotProductionBatch(bot, batch, batch.Quantity);
     }
 
     private long BotReferencePrice(Market market) => market.PreviousClose > 0
@@ -137,7 +137,7 @@ public sealed partial class TradingWorld
                 JobRejection(bot, recipe, 1) is null)
             .MaxBy(recipe => (GetMarket(recipe.Item).Bids.FirstOrDefault(order => order.Owner != bot) is not null,
                 (Int128)BotReferencePrice(GetMarket(recipe.Item)) * recipe.Quantity / recipe.Hours));
-        if (recipe is not null) StartLivingJob(bot, recipe, 1);
+        if (recipe is not null) StartBotProductionBatch(bot, recipe, recipe.Quantity);
     }
 
     private BotOrderIntent? DesiredBotSell(Account bot)

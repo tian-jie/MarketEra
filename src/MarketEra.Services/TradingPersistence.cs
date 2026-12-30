@@ -54,7 +54,9 @@ public sealed class TradingPersistence(IServiceScopeFactory scopes)
     {
         var save = await TradingParticipantRows.ReadAsync(db, world);
         var rules = await LivingRuleRows.ReadAsync(db, world.Id);
-        var runtime = await LivingRuntimeRows.ReadAsync(db, world.Id);
+        var botCount = save.World.Bots.Length;
+        var botIds = Enumerable.Range(0, botCount).Select(TradingParticipantIds.BotPlayerId).ToArray();
+        var runtime = await LivingRuntimeRows.ReadAsync(db, world.Id, botIds);
         if (runtime is null)
         {
             if (rules is not null)
@@ -62,21 +64,17 @@ public sealed class TradingPersistence(IServiceScopeFactory scopes)
                     "Living rules exist without living economy state. Reset the database with --reset-living-world.");
             return save;
         }
-
-        var bots = BuildBotLivingSnapshots(save.World.Bots.Length, save.BotDormant);
+        var loaded = runtime.Value;
+        var bots = loaded.BotSnapshots;
+        for (var i = 0; i < botCount; i++)
+        {
+            if (save.BotDormant is { } flags && i < flags.Length && flags[i] && bots[i].Dormant != flags[i])
+                bots[i] = bots[i] with { Dormant = flags[i] };
+        }
         var living = new LivingSnapshot(rules ?? throw new InvalidDataException("Living rules are missing."),
-            runtime.Value.Players, bots, runtime.Value.LastBatchId, runtime.Value.LastAssetId, runtime.Value.Housing,
-            runtime.Value.City, runtime.Value.CityOpening, runtime.Value.BotTarget, runtime.Value.ResidentRatioTenThousandths);
+            loaded.Players, bots, loaded.LastBatchId, loaded.LastAssetId, loaded.Housing,
+            loaded.City, loaded.CityOpening, loaded.BotTarget, loaded.ResidentRatioTenThousandths);
         return save with { World = save.World with { Living = living } };
-    }
-
-    private static LivingAccountSnapshot[] BuildBotLivingSnapshots(int count, bool[]? dormant)
-    {
-        var snapshots = new LivingAccountSnapshot[count];
-        for (var i = 0; i < count; i++)
-            snapshots[i] = new([], null, [], null, null, null, 0, null, 0, null, false, null, 0, null,
-                dormant is { } flags && i < flags.Length && flags[i]);
-        return snapshots;
     }
 
     private static async Task WriteWorldAsync(WorldDbContext db, TradingSave next, TradingSave? previous)

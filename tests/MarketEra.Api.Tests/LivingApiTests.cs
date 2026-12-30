@@ -21,17 +21,17 @@ public sealed class LivingApiTests
         var rules = (await host.GetLivingRulesAsync())!;
         await host.UpdateLivingRulesAsync(rules with { Recipes = rules.Recipes.Select(recipe => recipe.Item == "clothes"
             ? new LivingRecipe("clothes", 1, 1, 1_000, [new("cloth", 2)]) : recipe).ToArray() });
-        await Act(client, new { action = "produce", item = "cloth" });
+        await Act(client, new { action = "produce", item = "cloth", quantity = 4 });
         var queued = await Act(client, new { action = "craft", item = "clothes", quantity = 1 });
-        Assert.Equal("clothes", Assert.Single(queued.WorkQueue!).Item);
+        Assert.Equal("clothes", Assert.Single(queued.QueuedBatches()).Item);
         await host.AdvanceHourAsync();
         var manufacturing = (await client.GetFromJsonAsync<LivingView>("/living"))!;
         Assert.Equal("clothes", manufacturing.Job!.Item);
         await Act(client, new { action = "craft", item = "ration", quantity = 3 });
         await Act(client, new { action = "craft", item = "clothes", quantity = 2 });
-        var appended = await Act(client, new { action = "produce", item = "cloth", quantity = 1 });
-        Assert.Equal(new[] { "ration", "clothes", "cloth" }, appended.WorkQueue!.Select(work => work.Item));
-        Assert.Equal(new[] { 3, 2, 1 }, appended.WorkQueue!.Select(work => work.RemainingBatches));
+        var appended = await Act(client, new { action = "produce", item = "cloth", quantity = 4 });
+        Assert.Equal(new[] { "ration", "clothes", "cloth" }, appended.QueuedBatches().Select(work => work.Item));
+        Assert.Equal(new[] { 3, 2, 4 }, appended.QueuedBatches().Select(work => work.Quantity));
         await host.AdvanceHourAsync();
         var next = (await client.GetFromJsonAsync<LivingView>("/living"))!;
         Assert.Equal("clothes", next.Job!.Item);
@@ -52,23 +52,18 @@ public sealed class LivingApiTests
         await SignIn(client, "/accounts");
         var host = factory.Services.GetRequiredService<TradingHost>();
 
-        var started = await Act(client, new { action = "produce", item = "cloth", quantity = 3 });
+        var started = await Act(client, new { action = "produce", item = "cloth", quantity = 12 });
         Assert.Equal(factory.Time.GetUtcNow().ToUnixTimeMilliseconds(), started.ServerTime);
         Assert.Equal(factory.Time.GetUtcNow().AddMinutes(3).ToUnixTimeMilliseconds(), started.WorkCompletesAt);
-        Assert.Equal(2, started.ActiveWork!.RemainingBatches);
+        Assert.Equal(12, started.RunningBatch()!.Quantity);
 
         var refreshed = (await client.GetFromJsonAsync<LivingView>("/living"))!;
         Assert.Equal(started.WorkCompletesAt, refreshed.WorkCompletesAt);
 
         await host.AdvanceHourAsync();
         var continued = (await client.GetFromJsonAsync<LivingView>("/living"))!;
-        Assert.Equal(factory.Time.GetUtcNow().AddMinutes(2).ToUnixTimeMilliseconds(), continued.WorkCompletesAt);
-        Assert.Equal(1, continued.ActiveWork!.RemainingBatches);
-
-        await host.AdvanceHourAsync();
-        var nearlyDone = (await client.GetFromJsonAsync<LivingView>("/living"))!;
-        Assert.Equal(factory.Time.GetUtcNow().AddMinutes(1).ToUnixTimeMilliseconds(), nearlyDone.WorkCompletesAt);
-        Assert.Equal(0, nearlyDone.ActiveWork!.RemainingBatches);
+        Assert.Null(continued.Job);
+        Assert.Equal(12, continued.Batches.Single(batch => batch.Status == LivingProductionStatus.Done && batch.Item == "cloth").Quantity);
     }
 
     [PostgresFact]
@@ -89,10 +84,10 @@ public sealed class LivingApiTests
             Assert.NotEqual(Guid.Empty, view.PlayerId);
             Assert.Empty(view.Houses);
             Assert.DoesNotContain(view.Catalog, item => item.Kind == LivingItemKind.Housing);
-            var working = await Act(client, new { action = "produce", item = "grain" });
+            var working = await Act(client, new { action = "produce", item = "grain", quantity = 5 });
             Assert.Equal("grain", working.Job!.Item);
-            var queued = await Act(client, new { action = "produce", item = "wood", quantity = 2 });
-            Assert.Equal(2, Assert.Single(queued.WorkQueue!).RemainingBatches);
+            var queued = await Act(client, new { action = "produce", item = "wood", quantity = 8 });
+            Assert.Equal(8, Assert.Single(queued.QueuedBatches()).Quantity);
         }
         await using (var factory = environment.CreateFactory())
         using (var client = factory.CreateClient())
@@ -100,7 +95,7 @@ public sealed class LivingApiTests
             await SignIn(client, "/sessions");
             var restored = (await client.GetFromJsonAsync<LivingView>("/living"))!;
             Assert.Equal("grain", restored.Job!.Item);
-            Assert.Equal(2, Assert.Single(restored.WorkQueue!).RemainingBatches);
+            Assert.Equal(8, Assert.Single(restored.QueuedBatches()).Quantity);
             Assert.Empty(restored.Houses);
             var host = factory.Services.GetRequiredService<TradingHost>();
             await host.AdvanceHourAsync();
@@ -127,7 +122,7 @@ public sealed class LivingApiTests
         var host = factory.Services.GetRequiredService<TradingHost>();
         var grainHours = (await host.GetLivingRulesAsync())!.Recipes.Single(recipe => recipe.Item == "grain").Hours;
 
-        var started = await Act(client, new { action = "produce", item = "grain", quantity = 1 });
+        var started = await Act(client, new { action = "produce", item = "grain", quantity = 5 });
         Assert.Equal("grain", started.Job!.Item);
         Assert.Equal(grainHours, started.Job.CompletesHour - started.Job.StartedHour);
         Assert.Contains(started.Batches, batch => batch.Item == "grain" && batch.FinishedHour is null);
@@ -139,6 +134,17 @@ public sealed class LivingApiTests
         Assert.Equal("grain", afterReload.Job!.Item);
         Assert.Equal(grainHours, afterReload.Job.CompletesHour - afterReload.Job.StartedHour);
         Assert.Contains(afterReload.Batches, batch => batch.Item == "grain" && batch.FinishedHour is null);
+    }
+
+    [PostgresFact]
+    public async Task OneActionCreatesOneProductionBatchRow()
+    {
+        await using var environment = await TradingApiTestEnvironment.CreateAsync();
+        await using var factory = environment.CreateFactory();
+        using var client = factory.CreateClient();
+        await SignIn(client, "/accounts");
+        var view = await Act(client, new { action = "craft", item = "ration", quantity = 2 });
+        Assert.Equal(2, Assert.Single(view.Batches.Where(batch => batch.Status is LivingProductionStatus.Running or LivingProductionStatus.Queued)).Quantity);
     }
 
     [PostgresFact]

@@ -158,9 +158,6 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
         var now = time.GetUtcNow();
         var zone = TimeZoneInfo.FindSystemTimeZoneById(configuration["Trading:TimeZone"] ?? "Asia/Shanghai");
         var remainingHours = view.Job is { } job ? Math.Max(0, job.CompletesHour - view.Hour) : 0;
-        if (view.Job is { } current && view.ActiveWork is { } active && active.Item == current.Item &&
-            view.Recipes.FirstOrDefault(recipe => recipe.Item == active.Item) is { } recipe)
-            remainingHours += (long)active.RemainingBatches * recipe.Hours;
         var completion = remainingHours > 0 ? TradingClock.EstimateCompletion(now, zone, remainingHours) : null;
         return view with { ServerTime = now.ToUnixTimeMilliseconds(), WorkCompletesAt = completion?.ToUnixTimeMilliseconds() };
     }

@@ -26,12 +26,20 @@ const visible = computed({
 })
 
 const batchCount = computed(() => parseQuantity(batchInput.value))
-const batchInvalid = computed(() => batchCount.value === undefined || batchCount.value > batchLimit.value)
+const maxBatchesPerAction = computed(() => Math.max(0, Math.floor(100 / (props.item?.output ?? 1))))
+const allowedBatches = computed(() => Math.min(batchLimit.value, maxBatchesPerAction.value))
+const outputQuantity = computed(() => {
+  const batches = batchCount.value
+  const item = props.item
+  if (batches === undefined || !item) return undefined
+  return batches * item.output
+})
+const batchInvalid = computed(() => batchCount.value === undefined || batchCount.value > allowedBatches.value)
 const totalCost = computed(() => batchInvalid.value ? null : (props.item?.cost ?? 0) * (batchCount.value ?? 0))
 const startDisabled = computed(() => !world.username || world.busy || !props.item || batchInvalid.value)
 
 function changeBatch(delta: number): void {
-  batchInput.value = String(Math.max(1, Math.min(batchLimit.value, (batchCount.value ?? 1) + delta)))
+  batchInput.value = String(Math.max(1, Math.min(allowedBatches.value, (batchCount.value ?? 1) + delta)))
 }
 
 function ingredientNote(ing: RecipeItem['ingredients'][number]): string {
@@ -40,7 +48,7 @@ function ingredientNote(ing: RecipeItem['ingredients'][number]): string {
 
 async function confirmStart(): Promise<void> {
   const item = props.item
-  const quantity = batchCount.value
+  const quantity = outputQuantity.value
   if (!item || quantity === undefined || startDisabled.value) return
   submitError.value = ''
   if (!await performWork({ action: item.category === 'raw' ? 'produce' : 'craft', item: item.id, quantity })) {
@@ -48,7 +56,7 @@ async function confirmStart(): Promise<void> {
     return
   }
   emit('update:open', false)
-  MessagePlugin.success(`${item.name} × ${quantity} 批已加入生产队列`)
+  MessagePlugin.success(`${item.name} × ${quantity} 件已加入生产队列`)
 }
 </script>
 
@@ -91,7 +99,7 @@ async function confirmStart(): Promise<void> {
       </div>
 
       <div class="batch-row">
-        <div><b>生产批数</b><small>当前最多可追加 {{ batchLimit }} 批</small></div>
+        <div><b>生产批数</b><small>当前最多可追加 {{ allowedBatches }} 批（单次产出不超过 100 件）</small></div>
         <div class="stepper">
           <t-button variant="outline" aria-label="减少 10 批" @click="changeBatch(-10)">−10</t-button>
           <t-button variant="outline" aria-label="减少批数" @click="changeBatch(-1)">−</t-button>
@@ -102,7 +110,7 @@ async function confirmStart(): Promise<void> {
       </div>
 
       <t-alert v-if="batchInvalid" theme="error" role="alert"
-        :message="batchLimit ? `请输入 1 至 ${batchLimit} 的整数批数。` : '队列已满，请等待或取消排队任务。'" />
+        :message="allowedBatches ? `请输入 1 至 ${allowedBatches} 的整数批数。` : '队列已满，请等待或取消排队任务。'" />
       <div class="modal-total"><span>预计总金币成本</span><strong>{{ totalCost === null ? '—' : `${money(totalCost)} G` }}</strong></div>
       <t-alert v-if="submitError" theme="error" role="alert" :message="submitError" />
       <t-button class="modal-start" theme="primary" block :loading="world.busy" :disabled="startDisabled" @click="confirmStart">

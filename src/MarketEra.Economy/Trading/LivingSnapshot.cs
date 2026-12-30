@@ -1,14 +1,37 @@
 namespace MarketEra.Economy.Trading;
 
-public sealed record LivingBatch(long Id, string Item, int Quantity, long CreatedHour, long? StartedHour, long? FinishedHour)
+public enum LivingProductionStatus
 {
-    public static LivingBatch Completed(long id, string item, int quantity, long hour) => new(id, item, quantity, hour, hour, hour);
-    public static LivingBatch InProgress(long id, string item, int quantity, long startedHour) =>
-        new(id, item, quantity, startedHour, startedHour, null);
+    Done = 0,
+    Queued = 1,
+    Running = 2,
+    Failed = 3,
+}
+
+public sealed record LivingBatch(
+    long Id, string Item, int Quantity, long CreatedHour, long? StartedHour, long? FinishedHour,
+    LivingProductionStatus Status = LivingProductionStatus.Done,
+    int? QueuePosition = null,
+    long? PlannedEndHour = null,
+    int WorkId = 0,
+    string? FailureReason = null)
+{
+    public static LivingBatch Completed(long id, string item, int quantity, long hour) =>
+        new(id, item, quantity, hour, hour, hour, LivingProductionStatus.Done);
+
+    public static LivingBatch InProgress(long id, string item, int quantity, long startedHour, long plannedEndHour) =>
+        new(id, item, quantity, startedHour, startedHour, null, LivingProductionStatus.Running,
+            null, plannedEndHour);
+
+    public static LivingBatch Queued(long id, string item, int outputQuantity, long createdHour, int queuePosition, int workId) =>
+        new(id, item, outputQuantity, createdHour, null, null, LivingProductionStatus.Queued, queuePosition, null, workId);
 
     public static LivingBatch Legacy(long id, string item, int quantity, long producedHour, Guid? producerId = null,
         int? producerBotIndex = null, string? origin = null, LivingBatchInput[]? inputs = null, int durabilityHours = 0) =>
         Completed(id, item, quantity, producedHour);
+
+    public bool IsActiveProduction => Status is LivingProductionStatus.Running
+        || (StartedHour is not null && FinishedHour is null && Status is not LivingProductionStatus.Failed);
 }
 
 public sealed record LivingJob(string Item, int Quantity, long StartedHour, long CompletesHour, long Fee,
@@ -26,14 +49,14 @@ public sealed record LivingView(long Hour, long Cash, long AvailableCash, Living
     LivingInventory[] Inventory, LivingBatch[] Batches, LivingJob? Job, LivingAsset[] Assets,
     LivingListing[] Listings, LivingHouseView[] Houses,
     LivingHousePlan[] HouseRules, Guid PlayerId = default,
-    LivingWork? ActiveWork = null, LivingWork[]? WorkQueue = null, LivingWorkFailure[]? WorkFailures = null,
+    LivingWorkFailure[]? WorkFailures = null,
     long OmittedWorkFailures = 0, long? ServerTime = null, long? WorkCompletesAt = null);
 public sealed record LivingHouseView(HousingUnit Unit, HousingRentQuote? Rent, HousingRepairQuote? Repair);
 public sealed record LivingHousePlan(HousingKind Kind, HousingPlan Plan, int DaysPerMonth, string? Item = null, string? Name = null);
 
 public sealed record LivingAccountSnapshot(LivingBatch[] Batches, LivingJob? Job, LivingAsset[] Assets,
     LivingSkill[]? Skills = null,
-    LivingWork? ActiveWork = null, LivingWork[]? WorkQueue = null, int LastWorkId = 0,
+    int LastWorkId = 0,
     LivingWorkFailure[]? WorkFailures = null, long OmittedWorkFailures = 0, string? BotProductionTarget = null,
     bool BotFunding = false, BotQuoteStreak[]? BotQuoteStreaks = null, int BotFundingIdleHours = 0,
     int? BotFundingStockMark = null, bool Dormant = false);

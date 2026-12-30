@@ -107,7 +107,7 @@ public sealed partial class TradingWorld
             LivingAccounts().SelectMany(owner => owner.Living!.Assets.Values.Where(asset => asset.AskingPrice is not null)
                 .Select(asset => new LivingListing(asset, owner.PlayerId, owner.BotIndex))).OrderBy(listing => listing.Asset.Id).ToArray(),
             HousesFor(playerId), HousingPlans(rules), playerId,
-            life.ActiveWork, life.WorkQueue.ToArray(), life.WorkFailures.ToArray(), life.OmittedWorkFailures);
+            life.WorkFailures.ToArray(), life.OmittedWorkFailures);
     }
 
     private int TotalInventoryQuantity(Account account, string item)
@@ -236,9 +236,8 @@ public sealed partial class TradingWorld
 
     private static LivingAccountSnapshot CaptureLivingAccount(LivingAccount life) => new(
         life.Ledger.ToArray(), CopyJob(life.Job),
-        life.Assets.Values.ToArray(), life.LegacySkills?.ToArray(), life.ActiveWork,
-        life.WorkQueue.ToArray(), life.LastWorkId, life.WorkFailures.ToArray(), life.OmittedWorkFailures,
-        life.BotProductionTarget, life.BotFunding,
+        life.Assets.Values.ToArray(), life.LegacySkills?.ToArray(), life.LastWorkId,
+        life.WorkFailures.ToArray(), life.OmittedWorkFailures, life.BotProductionTarget, life.BotFunding,
         life.BotQuoteStreaks.Select(entry => new BotQuoteStreak(entry.Key, entry.Value)).ToArray(),
         life.BotFundingIdleHours, life.BotFundingStockMark, life.Dormant);
 
@@ -246,23 +245,21 @@ public sealed partial class TradingWorld
     {
         var life = new LivingAccount
         {
-            LegacySkills = snapshot.Skills?.ToArray(), ActiveWork = snapshot.ActiveWork,
-            LastWorkId = snapshot.LastWorkId, OmittedWorkFailures = snapshot.OmittedWorkFailures,
-            BotProductionTarget = snapshot.BotProductionTarget, BotFunding = snapshot.BotFunding,
-            BotFundingIdleHours = snapshot.BotFundingIdleHours, BotFundingStockMark = snapshot.BotFundingStockMark,
-            Dormant = snapshot.Dormant
+            LegacySkills = snapshot.Skills?.ToArray(), LastWorkId = snapshot.LastWorkId,
+            OmittedWorkFailures = snapshot.OmittedWorkFailures, BotProductionTarget = snapshot.BotProductionTarget,
+            BotFunding = snapshot.BotFunding, BotFundingIdleHours = snapshot.BotFundingIdleHours,
+            BotFundingStockMark = snapshot.BotFundingStockMark, Dormant = snapshot.Dormant
         };
         account.Living = life;
-        life.WorkQueue.AddRange(snapshot.WorkQueue ?? []);
         life.WorkFailures.AddRange(snapshot.WorkFailures ?? []);
         foreach (var streak in snapshot.BotQuoteStreaks ?? []) life.BotQuoteStreaks.Add(streak.Item, streak.Hours);
         foreach (var batch in snapshot.Batches)
-            life.Ledger.Add(batch);
+            life.Ledger.Add(NormalizeLoadedBatch(batch));
         life.Job = snapshot.Job is not null ? CopyJob(snapshot.Job) : DeriveJobFromLedger(life);
         if (life.Job is { LedgerBatchId: { } ledgerId } job &&
             life.Ledger.All(batch => batch.Id != ledgerId))
         {
-            life.Ledger.Add(new(ledgerId, job.Item, job.Quantity, job.StartedHour, job.StartedHour, null));
+            life.Ledger.Add(LivingBatch.InProgress(ledgerId, job.Item, job.Quantity, job.StartedHour, job.CompletesHour));
         }
         foreach (var asset in snapshot.Assets) life.Assets.Add(asset.Id, asset with { AskingPrice = null });
         if (life.Job is { } activeJob)
@@ -274,13 +271,27 @@ public sealed partial class TradingWorld
         ClearLegacyListings(life);
     }
 
+    private static LivingBatch NormalizeLoadedBatch(LivingBatch batch)
+    {
+        if (batch.Status is LivingProductionStatus.Queued or LivingProductionStatus.Running or LivingProductionStatus.Failed)
+            return batch;
+        if (batch.FinishedHour is not null) return batch with { Status = LivingProductionStatus.Done };
+        if (batch.StartedHour is not null) return batch with { Status = LivingProductionStatus.Running };
+        if (batch.QueuePosition is not null) return batch with { Status = LivingProductionStatus.Queued };
+        return batch with { Status = LivingProductionStatus.Done };
+    }
+
     private LivingJob? DeriveJobFromLedger(LivingAccount life)
     {
-        var open = life.Ledger.FirstOrDefault(batch => batch.StartedHour is not null && batch.FinishedHour is null);
+        var open = life.Ledger.FirstOrDefault(batch => batch is { FinishedHour: null, Status: LivingProductionStatus.Running }
+            or { FinishedHour: null, StartedHour: not null, Status: LivingProductionStatus.Done });
+        open ??= life.Ledger.FirstOrDefault(batch => batch.StartedHour is not null && batch.FinishedHour is null);
         if (open is null) return null;
         if (!_livingRecipes.TryGetValue(open.Item, out var recipe)) return null;
         var started = open.StartedHour!.Value;
-        return new(open.Item, open.Quantity, started, checked(started + recipe.Hours), recipe.Fee, null,
+        var runs = Math.Max(1, open.Quantity / recipe.Quantity);
+        var completes = open.PlannedEndHour ?? checked(started + (long)recipe.Hours * runs);
+        return new(open.Item, open.Quantity, started, completes, recipe.Fee * runs, null,
             recipe.ToolHours ?? 0, null, null, open.Id);
     }
 

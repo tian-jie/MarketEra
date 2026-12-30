@@ -17,9 +17,11 @@ export const snapshot = {
   ],
   inventory: [{ item: 'grain', quantity: 88, availableQuantity: 67 }],
   assets: [{ id: 17, item: 'farm-tool', remainingHours: 24, designHours: 100 }],
-  job: { item: 'grain', startedHour: 49, completesHour: 50 },
-  activeWork: { id: 1, item: 'grain', remainingBatches: 1 },
-  workQueue: [{ id: 2, item: 'grain', remainingBatches: 2 }],
+  job: { item: 'grain', quantity: 9, startedHour: 49, completesHour: 50 },
+  batches: [
+    { id: 101, item: 'grain', quantity: 9, status: 2, workId: 1, queuePosition: null, createdHour: 49 },
+    { id: 102, item: 'grain', quantity: 18, status: 1, workId: 2, queuePosition: 0, createdHour: 49 },
+  ],
   workFailures: [],
   omittedWorkFailures: 0,
 }
@@ -80,9 +82,20 @@ export function installApi() {
       case '/api/living/actions': {
         const body = JSON.parse(String(options?.body))
         if (body.quantity === 7) return Response.json({ error: 'insufficient_inventory' }, { status: 400 })
-        living = { ...living, workQueue: body.action === 'cancel-work'
-          ? living.workQueue.filter(({ id }) => String(id) !== body.reference)
-          : [...living.workQueue, { id: 3, item: body.item, remainingBatches: body.quantity }] }
+        living = body.action === 'cancel-work'
+          ? { ...living, batches: living.batches.filter((batch) => String(batch.workId) !== body.reference) }
+          : {
+              ...living,
+              batches: [...living.batches, {
+                id: 103,
+                item: body.item,
+                quantity: body.quantity,
+                status: 1,
+                workId: 3,
+                queuePosition: living.batches.filter((batch) => batch.status === 1).length,
+                createdHour: 49,
+              }],
+            }
         return Response.json(living)
       }
       default: throw new Error(`Unexpected API request: ${path}`)

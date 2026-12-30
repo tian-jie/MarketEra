@@ -69,7 +69,6 @@ internal static class LivingRuntimeRows
         db.Sync(HumanMeta(next), HumanMeta(previous), row => (row.WorldId, row.PlayerId));
         await SyncBatchesAsync(db, Batches(next));
         db.Sync(Assets(next), Assets(previous), row => (row.WorldId, row.PlayerId, row.Position));
-        db.Sync(Queue(next), Queue(previous), row => (row.WorldId, row.PlayerId, row.Position));
         db.Sync(Failures(next), Failures(previous), row => (row.WorldId, row.PlayerId, row.Position));
         db.Sync(Skills(next), Skills(previous), row => (row.WorldId, row.PlayerId, row.Item));
     }
@@ -107,7 +106,7 @@ internal static class LivingRuntimeRows
         }
     }
 
-    internal static async Task<LivingRuntime?> ReadAsync(WorldDbContext db, int worldId)
+    internal static async Task<LivingRuntime?> ReadAsync(WorldDbContext db, int worldId, IReadOnlyList<Guid> botPlayerIds)
     {
         var world = await db.Set<LivingWorldRow>().AsNoTracking().SingleOrDefaultAsync(row => row.WorldId == worldId);
         if (world is null) return null;
@@ -119,15 +118,12 @@ internal static class LivingRuntimeRows
             .OrderBy(row => row.Position).ToArrayAsync()).ToLookup(row => row.PlayerId);
         var assets = (await db.Set<LivingAssetRow>().AsNoTracking().Where(row => row.WorldId == worldId)
             .OrderBy(row => row.Position).ToArrayAsync()).ToLookup(row => row.PlayerId);
-        var queue = await db.Set<LivingWorkQueueRow>().AsNoTracking().Where(row => row.WorldId == worldId)
-            .OrderBy(row => row.Position).ToArrayAsync();
-        var queueLookup = queue.ToLookup(row => row.PlayerId);
         var failures = (await db.Set<LivingWorkFailureRow>().AsNoTracking().Where(row => row.WorldId == worldId)
             .OrderBy(row => row.Position).ToArrayAsync()).ToLookup(row => row.PlayerId);
         var skills = (await db.Set<LivingSkillRow>().AsNoTracking().Where(row => row.WorldId == worldId)
             .OrderBy(row => row.Position).ToArrayAsync()).ToLookup(row => row.PlayerId);
 
-        LivingAccountSnapshot Account(Guid playerId)
+        LivingAccountSnapshot Account(Guid playerId, bool isHuman)
         {
             metaLookup.TryGetValue(playerId, out var actor);
             var batchArray = batches[playerId].Select(ToLivingBatch).ToArray();
@@ -136,16 +132,17 @@ internal static class LivingRuntimeRows
                 null,
                 assets[playerId].Select(row => new LivingAsset(row.AssetId, row.Item, row.RemainingHours, row.DesignHours,
                     row.AskingPrice)).ToArray(),
-                skills[playerId].Count() == 0 ? null : skills[playerId].Select(row => new LivingSkill(row.Item, row.Level)).ToArray(),
-                null,
-                actor?.KeepWorkQueue == true ? queueLookup[playerId].Select(row => new LivingWork(row.WorkId, row.Item, row.RemainingBatches)).ToArray() : null,
+                isHuman && skills[playerId].Any() ? skills[playerId].Select(row => new LivingSkill(row.Item, row.Level)).ToArray() : null,
                 actor?.LastWorkId ?? 0,
-                actor?.KeepWorkFailures == true ? failures[playerId].Select(row => new LivingWorkFailure(row.WorkId, row.Item, row.RemainingBatches, row.Reason)).ToArray() : null,
+                isHuman && actor?.KeepWorkFailures == true
+                    ? failures[playerId].Select(row => new LivingWorkFailure(row.WorkId, row.Item, row.RemainingBatches, row.Reason)).ToArray()
+                    : null,
                 actor?.OmittedWorkFailures ?? 0,
                 null, false, null, 0, null, false);
         }
 
-        var players = meta.OrderBy(row => row.Position).Select(row => new LivingPlayerSnapshot(row.PlayerId, Account(row.PlayerId))).ToArray();
+        var players = meta.OrderBy(row => row.Position).Select(row => new LivingPlayerSnapshot(row.PlayerId, Account(row.PlayerId, true))).ToArray();
+        var botSnapshots = botPlayerIds.Select(id => Account(id, false)).ToArray();
         var city = world.HasCity ? new CityConsumptionSnapshot(world.CityPopulation, world.CityRationsNeeded, world.CityClothesNeeded,
             world.CityRationsConsumed, world.CityClothesConsumed, world.ClothesCycleAnchorHour, world.FloatingDemandAnchorHour,
             floating.Length == 0 ? null : floating.Select(row => new CityFloatingDemandState(row.Item, row.Needed, row.Consumed, row.RemainderMilli)).ToArray()) : null;
@@ -154,12 +151,13 @@ internal static class LivingRuntimeRows
             world.OpenFineFurnishing, world.OpenFineRationConsumed, world.OpenFineClothesConsumed, world.OpenJewelryConsumed,
             world.OpenDecorationConsumed, world.OpenFineFurnishingConsumed) : null;
         var housing = world.HousingJson is null ? null : JsonSerializer.Deserialize<HousingSnapshot>(world.HousingJson, Json);
-        return new(players, [], world.LastBatchId, world.LastAssetId, housing, city, opening, world.BotTarget,
+        return new(players, botSnapshots, world.LastBatchId, world.LastAssetId, housing, city, opening, world.BotTarget,
             world.ResidentRatioTenThousandths);
     }
 
-    private static LivingBatch ToLivingBatch(LivingBatchRow row) =>
-        new(row.BatchId, row.Item, row.Quantity, row.CreatedHour, row.StartedHour, row.FinishedHour);
+    private static LivingBatch ToLivingBatch(LivingBatchRow row) => new(row.BatchId, row.Item, row.Quantity,
+        row.CreatedHour, row.StartedHour, row.FinishedHour, (LivingProductionStatus)row.Status, row.QueuePosition,
+        row.PlannedEndHour, row.WorkId, row.FailureReason);
 
     private static LivingWorldRow[] World(LivingSnapshot? living)
     {
@@ -188,24 +186,38 @@ internal static class LivingRuntimeRows
             var player = living.Players[i];
             var state = player.State;
             yield return new(TradingWorldRow.SingletonId, player.PlayerId, i, state.LastWorkId, state.OmittedWorkFailures,
-                state.WorkQueue is not null, state.WorkFailures is not null);
+                false, state.WorkFailures is not null);
         }
     }
 
-    private static IEnumerable<LivingBatchRow> Batches(LivingSnapshot? living) =>
-        (living?.Players ?? []).SelectMany(player =>
-            player.State.Batches.Select((batch, position) => new LivingBatchRow(TradingWorldRow.SingletonId, player.PlayerId,
-                batch.Id, position, batch.Item, batch.Quantity, batch.CreatedHour, batch.StartedHour, batch.FinishedHour)));
+    private static IEnumerable<LivingBatchRow> Batches(LivingSnapshot? living)
+    {
+        if (living is null) yield break;
+        foreach (var player in living.Players)
+        foreach (var (batch, position) in player.State.Batches.Select((batch, position) => (batch, position)))
+            yield return ToBatchRow(player.PlayerId, batch, position);
+        for (var index = 0; index < living.Bots.Length; index++)
+        foreach (var (batch, position) in living.Bots[index].Batches.Select((batch, position) => (batch, position)))
+            yield return ToBatchRow(TradingParticipantIds.BotPlayerId(index), batch, position);
+    }
 
-    private static IEnumerable<LivingAssetRow> Assets(LivingSnapshot? living) =>
-        (living?.Players ?? []).SelectMany(player =>
-            player.State.Assets.Select((asset, position) => new LivingAssetRow(TradingWorldRow.SingletonId, player.PlayerId,
-                asset.Id, position, asset.Item, asset.Id, asset.RemainingHours, asset.DesignHours, asset.AskingPrice)));
+    private static LivingBatchRow ToBatchRow(Guid playerId, LivingBatch batch, int position) => new(
+        TradingWorldRow.SingletonId, playerId, batch.Id, position, batch.Item, batch.Quantity, batch.CreatedHour,
+        batch.StartedHour, batch.FinishedHour, (int)batch.Status, batch.QueuePosition, batch.PlannedEndHour, batch.WorkId,
+        batch.FailureReason);
 
-    private static IEnumerable<LivingWorkQueueRow> Queue(LivingSnapshot? living) =>
-        (living?.Players ?? []).SelectMany(player =>
-            (player.State.WorkQueue ?? []).Select((work, position) => new LivingWorkQueueRow(TradingWorldRow.SingletonId,
-                player.PlayerId, position, work.Id, work.Item, work.RemainingBatches)));
+    private static IEnumerable<LivingAssetRow> Assets(LivingSnapshot? living)
+    {
+        if (living is null) yield break;
+        foreach (var player in living.Players)
+        foreach (var (asset, position) in player.State.Assets.Select((asset, position) => (asset, position)))
+            yield return new LivingAssetRow(TradingWorldRow.SingletonId, player.PlayerId, asset.Id, position, asset.Item,
+                asset.Id, asset.RemainingHours, asset.DesignHours, asset.AskingPrice);
+        for (var index = 0; index < living.Bots.Length; index++)
+        foreach (var (asset, position) in living.Bots[index].Assets.Select((asset, position) => (asset, position)))
+            yield return new LivingAssetRow(TradingWorldRow.SingletonId, TradingParticipantIds.BotPlayerId(index),
+                asset.Id, position, asset.Item, asset.Id, asset.RemainingHours, asset.DesignHours, asset.AskingPrice);
+    }
 
     private static IEnumerable<LivingWorkFailureRow> Failures(LivingSnapshot? living) =>
         (living?.Players ?? []).SelectMany(player =>
@@ -218,7 +230,7 @@ internal static class LivingRuntimeRows
                 player.PlayerId, skill.Item, skill.Level, position)));
 }
 
-internal readonly record struct LivingRuntime(LivingPlayerSnapshot[] Players, LivingAccountSnapshot[] Bots,
+internal readonly record struct LivingRuntime(LivingPlayerSnapshot[] Players, LivingAccountSnapshot[] BotSnapshots,
     long LastBatchId, long LastAssetId, HousingSnapshot? Housing, CityConsumptionSnapshot? City,
     CityWarehouseOpening? CityOpening, int BotTarget, int ResidentRatioTenThousandths);
 
@@ -235,7 +247,8 @@ internal sealed record LivingHumanMetaRow(int WorldId, Guid PlayerId, int Positi
     bool KeepWorkQueue, bool KeepWorkFailures);
 
 internal sealed record LivingBatchRow(int WorldId, Guid PlayerId, long BatchId, int Position, string Item, int Quantity,
-    long CreatedHour, long? StartedHour, long? FinishedHour);
+    long CreatedHour, long? StartedHour, long? FinishedHour, int Status, int? QueuePosition, long? PlannedEndHour,
+    int WorkId, string? FailureReason);
 
 internal sealed record LivingAssetRow(int WorldId, Guid PlayerId, long AssetId, int Position, string Item, long BatchId,
     int RemainingHours, int DesignHours, long? AskingPrice);

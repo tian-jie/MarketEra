@@ -165,7 +165,7 @@ describe('production page', () => {
     expect(text).toContain('生产队列')
     expect(text).toContain('常用库存')
     expect(text).toContain('88')
-    expect(text).toContain('2 批排队中')
+    expect(text).toContain('18 件排队中')
     expect(text).not.toContain('木屋')
   })
 
@@ -213,16 +213,16 @@ describe('production page', () => {
     await confirm.trigger('click')
     await flushRender()
     expect(api.fetch).toHaveBeenCalledWith('/api/living/actions', expect.objectContaining({
-      body: '{"action":"craft","item":"ration","quantity":2}',
+      body: '{"action":"craft","item":"ration","quantity":6}',
       headers: { Authorization: 'Bearer test-token', 'Content-Type': 'application/json' },
     }))
-    expect(wrapper.text()).toContain('服务器口粮 · 2 批排队中')
+    expect(wrapper.text()).toContain('服务器口粮 · 6 件排队中')
     await wrapper.findAll('.queue-job button')[1].trigger('click')
     await flushPromises()
     expect(api.fetch).toHaveBeenCalledWith('/api/living/actions', expect.objectContaining({
       body: '{"action":"cancel-work","reference":"3"}',
     }))
-    expect(wrapper.text()).not.toContain('服务器口粮 · 2 批排队中')
+    expect(wrapper.text()).not.toContain('服务器口粮 · 6 件排队中')
   })
 
   it('adjusts production batches by one or ten without going below one or above the queue limit', async () => {
@@ -243,9 +243,9 @@ describe('production page', () => {
     expect(count.element.value).toBe('1')
     await click('减少 10 批')
     expect(count.element.value).toBe('1')
-    await count.setValue('995')
+    await count.setValue('30')
     await click('增加 10 批')
-    expect(count.element.value).toBe('997')
+    expect(count.element.value).toBe('33')
   })
 
   it('submits resource gathering as produce, not craft', async () => {
@@ -255,12 +255,12 @@ describe('production page', () => {
     await wrapper.get('button.recipe-start').trigger('click')
     await flushRender()
     const count = wrapper.get('input[aria-label="生产批数"]')
-    await count.setValue('998')
+    await count.setValue('12')
     expect(wrapper.get('.modal-start').attributes('disabled')).toBeDefined()
-    await count.setValue('997')
+    await count.setValue('11')
     await wrapper.get('.modal-start').trigger('click')
     expect(api.fetch).toHaveBeenCalledWith('/api/living/actions', expect.objectContaining({
-      body: '{"action":"produce","item":"grain","quantity":997}',
+      body: '{"action":"produce","item":"grain","quantity":99}',
     }))
   })
 })

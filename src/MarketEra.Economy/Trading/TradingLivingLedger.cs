@@ -43,7 +43,7 @@ public sealed partial class TradingWorld
         var index = life.Ledger.FindIndex(batch => batch.Id == ledgerBatchId);
         if (index < 0) return;
         var batch = life.Ledger[index];
-        life.Ledger[index] = batch with { FinishedHour = finishedHour };
+        life.Ledger[index] = batch with { FinishedHour = finishedHour, Status = LivingProductionStatus.Done };
     }
 
     private void CreditHolding(Account owner, string item, int quantity)
@@ -135,7 +135,7 @@ public sealed partial class TradingWorld
     {
         if (job.LedgerBatchId is not null) return;
         var id = checked(++_lastBatchId);
-        account.Living!.Ledger.Add(new(id, job.Item, job.Quantity, job.StartedHour, job.StartedHour, null));
+        account.Living!.Ledger.Add(LivingBatch.InProgress(id, job.Item, job.Quantity, job.StartedHour, job.CompletesHour));
         account.Living.Job = job with { LedgerBatchId = id };
     }
 
@@ -151,8 +151,6 @@ public sealed partial class TradingWorld
         public int? BotFundingStockMark { get; set; }
         public bool Dormant { get; set; }
         public Dictionary<string, int> BotQuoteStreaks { get; } = new(StringComparer.Ordinal);
-        public LivingWork? ActiveWork { get; set; }
-        public List<LivingWork> WorkQueue { get; } = [];
         public List<LivingWorkFailure> WorkFailures { get; } = [];
         public int LastWorkId { get; set; }
         public long OmittedWorkFailures { get; set; }

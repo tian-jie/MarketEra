@@ -21,7 +21,7 @@
 - **THEN** 游戏 API 使用完整连接串，而不是分散字段
 
 ### Requirement: Trading rows use the named tables
-世界状态 MUST 在 `trading_worlds`。经营运行状态 MUST 只对人类玩家（`trading_players.IsBot = false`）使用 `living_world`、`living_floating_goods`、`living_batches`、`living_assets`、`living_work_queue`、`living_work_failures`、`living_skills` 读写；MUST NOT 使用 `living_actors`、`living_quote_streaks`、`living_batch_inputs` 或 `living_job_inputs`。启动与保存 MUST NOT 读取或写入 `trading_worlds.LivingState`。已有库在 `trading_worlds` 存在时 MUST 在每次启动执行上述人类 living 运行表的 `CREATE TABLE IF NOT EXISTS`。机器人（`IsBot = true`）MUST NOT 写入任何 living 子表。`living_batches` MUST 保存标识、账号、创建游戏小时、开工游戏小时、商品、数量和可空完工游戏小时，MUST NOT 保存投料、来源、墙钟时间或 Job 快照字段。耐久已不满的农具、工具、普通衣服和华丽衣服 MUST 写入 `living_assets` 的剩余小时，MUST NOT 带有可成交的挂牌价。账号与参与者 MUST 使用 `trading_accounts` 与 `trading_players`（含 `IsBot`）；持仓 MUST 使用 `trading_holders`。MUST NOT 使用 `trading_bots`、`trading_player_holdings`、`trading_bot_holdings`。成交和订单 MUST 使用 `trading_fills`、`trading_orders`，订单与成交 MUST 只绑定 `PlayerId`。市场与价格历史 MUST 使用 `trading_markets`、`trading_price_history`、`trading_intraday_points`、`trading_daily_candles`；这三张历史表 MUST NOT 含 `Occurrence` 列，每个逻辑时间键 MUST 最多一行。分时主键 MUST 含游戏日（或等价的累计游戏小时），以避免跨日小时号冲突。一次保存里，成交、价格历史、分时和日 K 与上次已提交内容相同时 MUST NOT 把这些行放进本次提交；内容变化时 MUST 按变化行增量写入，同键更新 MUST 合并同小时 turnover 与价。人类玩家的工单队列与失败记录 MUST 区分「没有」和「空列表」。整点保存 MUST 只对人类玩家（及非 bot 的 living 脏数据）同步 living 子表，MUST NOT 对全体机器人做全量 living 行对账。
+世界状态 MUST 在 `trading_worlds`。经营运行状态 MUST 使用 `living_world`、`living_floating_goods`、`living_batches`、`living_assets`、`living_work_failures`、`living_skills` 读写；人类与机器人的生产批与耐久资产 MUST 写入对应账号的 `living_batches` 与 `living_assets`。MUST NOT 读写 `living_work_queue`。MUST NOT 使用 `living_actors`、`living_quote_streaks`、`living_batch_inputs` 或 `living_job_inputs`。启动与保存 MUST NOT 读取或写入 `trading_worlds.LivingState`。已有库在 `trading_worlds` 存在时 MUST 在每次启动执行上述 living 运行表的 `CREATE TABLE IF NOT EXISTS`。`living_batches` MUST 保存标识、账号、商品、目标产出件数、队列序、状态、创建游戏小时、开工游戏小时、计划结束游戏小时与完工游戏小时，MUST NOT 保存投料、来源、墙钟时间或 Job 快照字段。耐久已不满的农具、工具、普通衣服和华丽衣服 MUST 写入 `living_assets` 的剩余小时，MUST NOT 带有可成交的挂牌价。账号与参与者 MUST 使用 `trading_accounts` 与 `trading_players`（含 `IsBot`）；持仓 MUST 使用 `trading_holders`。成交和订单 MUST 使用 `trading_fills`、`trading_orders`。市场与价格历史规则不变。人类玩家的失败记录 MUST 区分「没有」和「空列表」。整点保存 MUST 同步有脏数据的 living 子表（含机器人执行中批），MUST NOT 依赖把机器人 living 内存快照整包丢弃。
 
 #### Scenario: Fills and orders stay on their tables
 - **WHEN** 一笔成交被持久化
@@ -36,12 +36,12 @@
 - **THEN** 启动加载失败并提示执行清档命令，MUST NOT 提供 `--migrate-living-runtime`
 
 #### Scenario: An empty work queue stays empty
-- **WHEN** 一名人类玩家的工单队列是空列表并成功保存，然后重新读取
-- **THEN** 工单队列仍是空列表，而不是缺失
+- **WHEN** 一名人类玩家没有任何排队生产批并成功保存，然后重新读取
+- **THEN** 排队生产批列表仍为空列表，而不是缺失
 
 #### Scenario: Batch row has no inputs
 - **WHEN** 一批生产完工并成功保存，然后重新读取
-- **THEN** 该批次仍有商品、数量和完工时间，且没有投料行
+- **THEN** 该批次仍有商品、产出件数和完工时间，且没有投料行
 
 #### Scenario: Batch save matches rows by batch id
 - **WHEN** `living_batches` 中某行的 `Position` 与当前内存顺序不一致，但 `BatchId` 仍对应该账号的批次
@@ -52,8 +52,8 @@
 - **THEN** 读取世界时 MUST NOT 把它载入可用持仓
 
 #### Scenario: Bot living rows are not written
-- **WHEN** 整点推进结束且若干机器人仍在内存中模拟生产
-- **THEN** 本次提交不包含这些机器人的 `living_batches` 或 `living_work_queue` 行
+- **WHEN** 整点推进结束且若干机器人仍在执行中生产
+- **THEN** 本次提交包含这些机器人对应的执行中 `living_batches` 行（不再省略机器人 living 生产行）
 
 #### Scenario: Intraday is one row per hour key
 - **WHEN** 同一游戏日同一商品小时内有两次价格或 turnover 更新

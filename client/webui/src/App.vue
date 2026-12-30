@@ -42,7 +42,9 @@ function isMobileActive(item: (typeof mobileNavItems)[number]): boolean {
 }
 
 const pageTitle = computed(() => String(route.meta.title ?? '世界首页'))
-const jobCount = computed(() => world.living ? Number(Boolean(world.living.job)) + world.living.workQueue.length : 0)
+const jobCount = computed(() => world.living
+  ? Number(Boolean(world.living.job)) + world.living.batches.filter((batch) => batch.status === 1).length
+  : 0)
 
 async function submitAccount(): Promise<void> {
   const success = await authenticate({ username: username.value.trim(), password: password.value }, registering.value)

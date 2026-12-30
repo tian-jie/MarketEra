@@ -5,7 +5,7 @@ import { useRoute } from 'vue-router'
 import RouteButton from '@/components/RouteButton.vue'
 import RecipeCard from '@/components/RecipeCard.vue'
 import RecipeModal from '@/components/RecipeModal.vue'
-import { errorMessage, itemEmoji, itemName, maxWaitingBatches, money, performWork, queuedBatches, recipes, refreshAccount, remainingSeconds, world, type RecipeItem } from '@/store/world'
+import { errorMessage, itemEmoji, itemName, maxWaitingBatches, money, performWork, productionQueue, queuedBatches, recipes, refreshAccount, remainingSeconds, world, type RecipeItem } from '@/store/world'
 
 type ProductionMode = 'gather' | 'craft' | 'life' | 'secondhand'
 const route = useRoute()
@@ -149,23 +149,23 @@ async function cancel(id: number): Promise<void> {
           </div>
           <div class="queue-list">
             <p v-if="!world.living" class="muted">{{ world.username ? '暂无队列数据' : '登录后查看生产队列' }}</p>
-            <t-empty v-else-if="!world.living.job && !world.living.workQueue.length" class="empty-state" description="队列暂时空闲" />
+            <t-empty v-else-if="!world.living.job && !productionQueue.length" class="empty-state" description="队列暂时空闲" />
             <div v-if="world.living?.job" class="queue-job">
               <div class="queue-job-top">
                 <span class="queue-job-emoji">{{ itemEmoji(world.living.job.item) }}</span>
-                <div class="queue-job-copy"><b>{{ itemName(world.living.job.item) }}</b><small>{{ (world.living.activeWork?.remainingBatches ?? 0) + 1 }} 批未完成</small></div>
+                <div class="queue-job-copy"><b>{{ itemName(world.living.job.item) }}</b><small>{{ world.living.job.quantity ?? '—' }} 件产出</small></div>
               </div>
               <div class="queue-remaining">
                 <span>本任务预计剩余</span>
                 <b>{{ remainingSeconds === null ? '—' : `${remainingSeconds} 秒` }}</b>
               </div>
             </div>
-            <div v-for="work in world.living?.workQueue" :key="work.id" class="queue-job queue-remaining">
-              <span>{{ itemName(work.item) }} · {{ work.remainingBatches }} 批排队中</span>
-              <t-button variant="outline" :disabled="world.busy" @click="cancel(work.id)">取消排队</t-button>
+            <div v-for="work in productionQueue" :key="work.workId ?? work.id" class="queue-job queue-remaining">
+              <span>{{ itemName(work.item) }} · {{ work.quantity }} 件排队中</span>
+              <t-button variant="outline" :disabled="world.busy" @click="cancel(work.workId ?? work.id)">取消排队</t-button>
             </div>
             <div v-for="failure in world.living?.workFailures" :key="failure.id" class="queue-job">
-              {{ itemName(failure.item) }} · 已跳过 {{ failure.remainingBatches }} 批：{{ errorMessage(failure.reason) }}
+              {{ itemName(failure.item) }} · 已跳过 {{ failure.remainingBatches }} 件：{{ errorMessage(failure.reason) }}
             </div>
             <small v-if="world.living?.omittedWorkFailures">还有 {{ world.living.omittedWorkFailures }} 条更早的跳过记录。</small>
           </div>
