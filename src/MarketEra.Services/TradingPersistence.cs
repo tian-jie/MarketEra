@@ -1,6 +1,4 @@
 using System.Data;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using MarketEra.Api.Data;
 using MarketEra.Economy.Trading;
 using Microsoft.EntityFrameworkCore;
@@ -9,8 +7,6 @@ namespace MarketEra.Api.Services;
 
 public sealed class TradingPersistence(IServiceScopeFactory scopes)
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-
     public async Task<TradingSave?> LoadAsync()
     {
         await using var scope = scopes.CreateAsyncScope();
@@ -45,6 +41,8 @@ public sealed class TradingPersistence(IServiceScopeFactory scopes)
         return await CityWarehouseDays.ReadPageAsync(db, page);
     }
 
+    internal Task<BotWorkDay[]> ReadBotWorkHistoryAsync(int page) => Task.FromResult(Array.Empty<BotWorkDay>());
+
     internal async Task<CityStockAdjustmentRow[]> ReadCityStockAdjustmentsAsync(int page)
     {
         await using var scope = scopes.CreateAsyncScope();
@@ -52,49 +50,58 @@ public sealed class TradingPersistence(IServiceScopeFactory scopes)
         return await CityStockAdjustments.ReadPageAsync(db, page);
     }
 
-    internal async Task<BotWorkDay[]> ReadBotWorkHistoryAsync(int page)
-    {
-        await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<WorldDbContext>();
-        return await BotWorkDays.ReadPageAsync(db, page);
-    }
-
     private static async Task<TradingSave> ReadWorldAsync(WorldDbContext db, TradingWorldRow world)
     {
         var save = await TradingParticipantRows.ReadAsync(db, world);
         var rules = await LivingRuleRows.ReadAsync(db, world.Id);
-        if (world.LivingState is not { } payload)
+        var runtime = await LivingRuntimeRows.ReadAsync(db, world.Id);
+        if (runtime is null)
         {
-            if (rules is not null) throw new InvalidDataException("Living rules exist without living economy state.");
+            if (rules is not null)
+                throw new InvalidDataException(
+                    "Living rules exist without living economy state. Reset the database with --reset-living-world.");
             return save;
         }
 
-        var state = JsonSerializer.Deserialize<PostgresLivingState>(payload, Json)
-            ?? throw new InvalidDataException("Living economy state is empty.");
+        var bots = BuildBotLivingSnapshots(save.World.Bots.Length, save.BotDormant);
         var living = new LivingSnapshot(rules ?? throw new InvalidDataException("Living rules are missing."),
-            state.Players, state.Bots, state.LastBatchId, state.LastAssetId, state.Housing, state.City, state.CityOpening,
-            state.BotTarget, state.ResidentRatioTenThousandths);
+            runtime.Value.Players, bots, runtime.Value.LastBatchId, runtime.Value.LastAssetId, runtime.Value.Housing,
+            runtime.Value.City, runtime.Value.CityOpening, runtime.Value.BotTarget, runtime.Value.ResidentRatioTenThousandths);
         return save with { World = save.World with { Living = living } };
+    }
+
+    private static LivingAccountSnapshot[] BuildBotLivingSnapshots(int count, bool[]? dormant)
+    {
+        var snapshots = new LivingAccountSnapshot[count];
+        for (var i = 0; i < count; i++)
+            snapshots[i] = new([], null, [], null, null, null, 0, null, 0, null, false, null, 0, null,
+                dormant is { } flags && i < flags.Length && flags[i]);
+        return snapshots;
     }
 
     private static async Task WriteWorldAsync(WorldDbContext db, TradingSave next, TradingSave? previous)
     {
         db.Sync([ToWorldRow(next.World)], previous is null ? [] : [ToWorldRow(previous.World)], row => row.Id);
-        TradingMarketRows.Apply(db, next.World.Markets, previous?.World.Markets ?? []);
+        if (next.World.Living is not null)
+            next = next with
+            {
+                World = next.World with
+                {
+                    Living = next.World.Living with
+                    {
+                        Players = HumanLivingPlayersOnly(next.World.Living)
+                    }
+                }
+            };
+        await LivingRuntimeRows.ApplyAsync(db, next.World.Living, previous?.World.Living);
+        TradingMarketRows.Apply(db, next.World.Markets, previous?.World.Markets ?? [], next.World.Hour);
         TradingParticipantRows.Apply(db, next, previous);
         LivingRuleRows.Apply(db, next.World.Living?.Rules, previous?.World.Living?.Rules);
-        if (previous?.World.Living is { } living && previous.World.Hour == next.World.Hour - 1)
-            await BotWorkDays.RecordHourAsync(db, previous.World.Hour, living.Bots);
         await db.SaveChangesAsync();
     }
 
-    private static TradingWorldRow ToWorldRow(TradingSnapshot world) => new(TradingWorldRow.SingletonId,
-        world.Hour, world.LastOrderId, world.Orders is not null,
-        world.Living is not { } living ? null : JsonSerializer.Serialize(new PostgresLivingState(
-            living.Players, living.Bots, living.LastBatchId, living.LastAssetId, living.Housing, living.City, living.CityOpening,
-            living.BotTarget, living.ResidentRatioTenThousandths), Json));
+    private static LivingPlayerSnapshot[] HumanLivingPlayersOnly(LivingSnapshot living) => living.Players;
 
-    private sealed record PostgresLivingState(LivingPlayerSnapshot[] Players, LivingAccountSnapshot[] Bots,
-        long LastBatchId, long LastAssetId, HousingSnapshot? Housing, CityConsumptionSnapshot? City = null,
-        CityWarehouseOpening? CityOpening = null, int BotTarget = 160, int ResidentRatioTenThousandths = 10_000);
+    private static TradingWorldRow ToWorldRow(TradingSnapshot world) =>
+        new(TradingWorldRow.SingletonId, world.Hour, world.LastOrderId, world.Orders is not null);
 }

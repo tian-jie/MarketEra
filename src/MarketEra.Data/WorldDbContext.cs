@@ -1,5 +1,6 @@
 using System.Numerics;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace MarketEra.Api.Data;
@@ -16,11 +17,12 @@ public sealed class WorldDbContext(DbContextOptions<WorldDbContext> options) : D
             e.ToTable("trading_worlds", table => table.HasCheckConstraint("ck_trading_world_singleton", "\"Id\" = 1"));
             e.HasKey(x => x.Id);
             e.Property(x => x.Id).ValueGeneratedNever();
+            e.Property(x => x.LivingState).Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
         });
         TradingMarketRows.Configure(modelBuilder);
         TradingParticipantRows.Configure(modelBuilder);
         LivingRuleRows.Configure(modelBuilder);
-        BotWorkDays.Configure(modelBuilder);
+        LivingRuntimeRows.Configure(modelBuilder);
         CityWarehouseDays.Configure(modelBuilder);
         CityStockAdjustments.Configure(modelBuilder);
     }

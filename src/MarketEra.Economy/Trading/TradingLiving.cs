@@ -51,13 +51,22 @@ public sealed partial class TradingWorld
 
     private Account CreateLivingBot(int index, bool cityLaunch)
     {
-        var bot = new Account(cityLaunch ? 300_000 : 10_000 + index % 10 * 2_000) { BotIndex = index };
+        var bot = new Account(cityLaunch ? 300_000 : 10_000 + index % 10 * 2_000)
+        {
+            BotIndex = index,
+            PlayerId = TradingParticipantIds.BotPlayerId(index)
+        };
         InitializeLiving(bot);
         foreach (var raw in _livingRules.Catalog.Where(item => item.Kind == LivingItemKind.Raw))
-            if ((index + raw.Id.Length) % 3 == 0) CreditBatch(bot, raw.Id, 2, "startup", [], 0);
-        if (index % 5 == 0)
-            CreditBatch(bot, "farm-tool", 1, "startup", [], _livingItems["farm-tool"].DurabilityHours);
+            if ((index + raw.Id.Length) % 3 == 0) SeedHolding(bot, raw.Id, 2);
+        if (index % 5 == 0) SeedHolding(bot, "farm-tool", 1);
         return bot;
+    }
+
+    private void SeedHolding(Account owner, string item, int quantity)
+    {
+        CreditHolding(owner, item, quantity);
+        RecordLedgerBatch(owner, item, quantity, 0, 0, 0);
     }
 
     public LivingRules LivingRules => _livingRules.Copy();
@@ -91,13 +100,23 @@ public sealed partial class TradingWorld
         var rules = _livingRules.Copy();
         return new(Hour, account.Cash, account.AvailableCash, rules.Catalog, rules.Recipes,
             rules.Catalog.Select(item => new LivingInventory(item.Id,
-                account.Holdings.GetValueOrDefault(item.Id).Quantity, AvailableUnits(account, item.Id))).ToArray(),
-            life.Batches.Values.SelectMany(batches => batches).Select(CopyBatch).OrderBy(batch => batch.Id).ToArray(),
+                TotalInventoryQuantity(account, item.Id), AvailableUnits(account, item.Id),
+                InventoryRemainingHours(account, item.Id))).ToArray(),
+            life.Ledger.OrderBy(batch => batch.Id).ToArray(),
             CopyJob(life.Job), life.Assets.Values.OrderBy(asset => asset.Id).ToArray(),
             LivingAccounts().SelectMany(owner => owner.Living!.Assets.Values.Where(asset => asset.AskingPrice is not null)
                 .Select(asset => new LivingListing(asset, owner.PlayerId, owner.BotIndex))).OrderBy(listing => listing.Asset.Id).ToArray(),
             HousesFor(playerId), HousingPlans(rules), playerId,
             life.ActiveWork, life.WorkQueue.ToArray(), life.WorkFailures.ToArray(), life.OmittedWorkFailures);
+    }
+
+    private int TotalInventoryQuantity(Account account, string item)
+    {
+        if (!TracksDurability(item))
+            return account.Holdings.GetValueOrDefault(item).Quantity;
+        var fullAssets = account.Living!.Assets.Values.Count(asset =>
+            asset.Item == item && asset.RemainingHours >= asset.DesignHours);
+        return checked(TradableUnits(account, item) + fullAssets);
     }
 
     public LivingView ActLiving(Guid playerId, string action, string? item, string? reference, int quantity, long? limitPrice)
@@ -207,19 +226,27 @@ public sealed partial class TradingWorld
         for (var i = 0; i < _bots.Length; i++) RestoreLivingAccount(_bots[i], snapshot.Bots[i]);
     }
 
+    public void ReplaceLivingBots(LivingAccountSnapshot[] bots)
+    {
+        if (bots.Length != _bots.Length)
+            throw new ArgumentException("Bot count mismatch.", nameof(bots));
+        for (var i = 0; i < _bots.Length; i++)
+            RestoreLivingAccount(_bots[i], bots[i]);
+    }
+
     private static LivingAccountSnapshot CaptureLivingAccount(LivingAccount life) => new(
-        life.Batches.Values.SelectMany(batches => batches).Select(CopyBatch).ToArray(), CopyJob(life.Job),
+        life.Ledger.ToArray(), CopyJob(life.Job),
         life.Assets.Values.ToArray(), life.LegacySkills?.ToArray(), life.ActiveWork,
         life.WorkQueue.ToArray(), life.LastWorkId, life.WorkFailures.ToArray(), life.OmittedWorkFailures,
         life.BotProductionTarget, life.BotFunding,
         life.BotQuoteStreaks.Select(entry => new BotQuoteStreak(entry.Key, entry.Value)).ToArray(),
         life.BotFundingIdleHours, life.BotFundingStockMark, life.Dormant);
 
-    private static void RestoreLivingAccount(Account account, LivingAccountSnapshot snapshot)
+    private void RestoreLivingAccount(Account account, LivingAccountSnapshot snapshot)
     {
         var life = new LivingAccount
         {
-            Job = CopyJob(snapshot.Job), LegacySkills = snapshot.Skills?.ToArray(), ActiveWork = snapshot.ActiveWork,
+            LegacySkills = snapshot.Skills?.ToArray(), ActiveWork = snapshot.ActiveWork,
             LastWorkId = snapshot.LastWorkId, OmittedWorkFailures = snapshot.OmittedWorkFailures,
             BotProductionTarget = snapshot.BotProductionTarget, BotFunding = snapshot.BotFunding,
             BotFundingIdleHours = snapshot.BotFundingIdleHours, BotFundingStockMark = snapshot.BotFundingStockMark,
@@ -229,92 +256,41 @@ public sealed partial class TradingWorld
         life.WorkQueue.AddRange(snapshot.WorkQueue ?? []);
         life.WorkFailures.AddRange(snapshot.WorkFailures ?? []);
         foreach (var streak in snapshot.BotQuoteStreaks ?? []) life.BotQuoteStreaks.Add(streak.Item, streak.Hours);
-        foreach (var batch in snapshot.Batches) AddBatch(account, CopyBatch(batch));
-        foreach (var asset in snapshot.Assets) life.Assets.Add(asset.Id, asset);
+        foreach (var batch in snapshot.Batches)
+            life.Ledger.Add(batch);
+        life.Job = snapshot.Job is not null ? CopyJob(snapshot.Job) : DeriveJobFromLedger(life);
+        if (life.Job is { LedgerBatchId: { } ledgerId } job &&
+            life.Ledger.All(batch => batch.Id != ledgerId))
+        {
+            life.Ledger.Add(new(ledgerId, job.Item, job.Quantity, job.StartedHour, job.StartedHour, null));
+        }
+        foreach (var asset in snapshot.Assets) life.Assets.Add(asset.Id, asset with { AskingPrice = null });
+        if (life.Job is { } activeJob)
+        {
+            EnsureJobLedger(account, activeJob);
+            if (life.Job is { LedgerBatchId: null })
+                EnsureJobLedger(account, life.Job);
+        }
+        ClearLegacyListings(life);
     }
 
-    private static LivingBatch CopyBatch(LivingBatch batch) => batch with { Inputs = (LivingBatchInput[])batch.Inputs.Clone() };
+    private LivingJob? DeriveJobFromLedger(LivingAccount life)
+    {
+        var open = life.Ledger.FirstOrDefault(batch => batch.StartedHour is not null && batch.FinishedHour is null);
+        if (open is null) return null;
+        if (!_livingRecipes.TryGetValue(open.Item, out var recipe)) return null;
+        var started = open.StartedHour!.Value;
+        return new(open.Item, open.Quantity, started, checked(started + recipe.Hours), recipe.Fee, null,
+            recipe.ToolHours ?? 0, null, null, open.Id);
+    }
+
     private static LivingJob? CopyJob(LivingJob? job) => job is null ? null : job with
     {
-        Inputs = (LivingBatchInput[])job.Inputs.Clone(),
         HousingRecipe = job.HousingRecipe is { } recipe ? recipe with { Inputs = (LivingIngredient[])recipe.Inputs.Clone() } : null,
     };
-    private static TradingFill CopyFill(TradingFill fill) => fill.Batches is null ? fill : fill with { Batches = (LivingBatchInput[])fill.Batches.Clone() };
 
-    private static int AvailableUnits(Account account, string item) =>
-        account.Holdings.GetValueOrDefault(item).Quantity - account.ReservedSells.GetValueOrDefault(item);
+    private static TradingFill CopyFill(TradingFill fill) => fill;
 
     private static int PendingOutput(Account account, string item) =>
         account.Living?.Job is { } job && job.Item == item ? job.Quantity : 0;
-
-    private void CreditBatch(Account owner, string item, int quantity, string origin, LivingBatchInput[] inputs, int durability)
-    {
-        var held = owner.Holdings.GetValueOrDefault(item).Quantity;
-        // Production inputs are tracked as batches, not valued as an estimated acquisition cost.
-        owner.Holdings[item] = (checked(held + quantity), null);
-        AddBatch(owner, new(checked(++_lastBatchId), item, quantity, Hour,
-            origin == "production" ? owner.PlayerId : null, origin == "production" ? owner.BotIndex : null,
-            origin, inputs, durability));
-    }
-
-    private static void AddBatch(Account owner, LivingBatch batch)
-    {
-        var inventory = owner.Living!.Batches;
-        if (!inventory.TryGetValue(batch.Item, out var batches)) inventory.Add(batch.Item, batches = new());
-        // Adjacent slices of the same production batch can be recombined without changing FIFO order.
-        if (batches.Last is { } last && last.Value.Id == batch.Id)
-            last.Value = last.Value with { Quantity = checked(last.Value.Quantity + batch.Quantity) };
-        else batches.AddLast(batch);
-    }
-
-    private static LivingBatch[] TakeBatches(Account owner, string item, int quantity)
-    {
-        var inventory = owner.Living!.Batches;
-        var batches = inventory[item];
-        var taken = new List<LivingBatch>();
-        while (quantity != 0)
-        {
-            var node = batches.First!;
-            var measured = Math.Min(quantity, node.Value.Quantity);
-            taken.Add(node.Value with { Quantity = measured });
-            if (measured == node.Value.Quantity) batches.Remove(node);
-            else node.Value = node.Value with { Quantity = node.Value.Quantity - measured };
-            quantity -= measured;
-        }
-        if (batches.Count == 0) inventory.Remove(item);
-        return taken.ToArray();
-    }
-
-    private static LivingBatchInput[] BatchInputs(IEnumerable<LivingBatch> batches) => batches.Select(BatchInput).ToArray();
-
-    private static LivingBatchInput BatchInput(LivingBatch batch) => new(batch.Id, batch.Item, batch.Quantity,
-        batch.ProducerId, batch.ProducerBotIndex, batch.ProducedHour, batch.Origin);
-
-    private static LivingBatch[] UseUnits(Account account, string item, int quantity)
-    {
-        var (held, basis) = account.Holdings[item];
-        var remaining = held - quantity;
-        if (remaining == 0) account.Holdings.Remove(item);
-        else account.Holdings[item] = (remaining, basis is { } cost ? ProportionalCost(cost, remaining, held) : null);
-        return TakeBatches(account, item, quantity);
-    }
-
-    private sealed class LivingAccount
-    {
-        public Dictionary<string, LinkedList<LivingBatch>> Batches { get; } = new(StringComparer.Ordinal);
-        public Dictionary<long, LivingAsset> Assets { get; } = new();
-        public LivingSkill[]? LegacySkills { get; init; }
-        public LivingJob? Job { get; set; }
-        public string? BotProductionTarget { get; set; }
-        public bool BotFunding { get; set; }
-        public int BotFundingIdleHours { get; set; }
-        public int? BotFundingStockMark { get; set; }
-        public bool Dormant { get; set; }
-        public Dictionary<string, int> BotQuoteStreaks { get; } = new(StringComparer.Ordinal);
-        public LivingWork? ActiveWork { get; set; }
-        public List<LivingWork> WorkQueue { get; } = [];
-        public List<LivingWorkFailure> WorkFailures { get; } = [];
-        public int LastWorkId { get; set; }
-        public long OmittedWorkFailures { get; set; }
-    }
 }

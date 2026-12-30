@@ -24,6 +24,12 @@ public static class WorldDatabase
 
         if (await TableExistsAsync(db, "trading_worlds"))
         {
+            if (await TableExistsAsync(db, "trading_bots") || await TableExistsAsync(db, "living_actors"))
+                throw new InvalidOperationException(
+                    "The database uses the legacy trading schema. Run --reset-living-world with Living__ResetConfirmation=DELETE-MARKETERA-DATA.");
+            if (!await TableExistsAsync(db, "trading_holders"))
+                throw new InvalidOperationException(
+                    "The database schema is out of date. Run --reset-living-world with Living__ResetConfirmation=DELETE-MARKETERA-DATA.");
             if (!await ColumnExistsAsync(db, "trading_accounts", "LastAuthenticatedAt"))
                 await db.Database.ExecuteSqlRawAsync("""
                     ALTER TABLE trading_accounts ADD COLUMN IF NOT EXISTS "LastAuthenticatedAt" timestamp with time zone
@@ -32,15 +38,6 @@ public static class WorldDatabase
                 await db.Database.ExecuteSqlRawAsync("""ALTER TABLE living_recipes ADD COLUMN IF NOT EXISTS "ToolHours" integer""");
             if (!await ColumnExistsAsync(db, "trading_daily_candles", "Volume"))
                 await db.Database.ExecuteSqlRawAsync("""ALTER TABLE trading_daily_candles ADD COLUMN IF NOT EXISTS "Volume" bigint""");
-            if (!await TableExistsAsync(db, "trading_bot_work_days"))
-                await db.Database.ExecuteSqlRawAsync("""
-                    CREATE TABLE IF NOT EXISTS trading_bot_work_days (
-                        "Day" bigint CONSTRAINT "PK_trading_bot_work_days" PRIMARY KEY,
-                        "HoursObserved" integer NOT NULL,
-                        "IdleHours" integer NOT NULL,
-                        "WorkHours" text NOT NULL
-                    )
-                    """);
             if (!await TableExistsAsync(db, "trading_city_warehouse_days"))
                 await db.Database.ExecuteSqlRawAsync("""
                     CREATE TABLE IF NOT EXISTS trading_city_warehouse_days (

@@ -34,6 +34,13 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
         }
     }
 
+    internal Task ReplaceLivingBotsAsync(LivingAccountSnapshot[] bots) =>
+        Locked(() =>
+        {
+            _world.ReplaceLivingBots(bots);
+            return Task.FromResult(true);
+        });
+
     public Task<LivingRules> GetLivingRulesAsync() => Read(() => _world.LivingRules);
 
     public Task<TradingCityOverview?> GetCityOverviewAsync() => Read(() => _world.CityOverview());
@@ -43,9 +50,8 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
 
     public Task<BotWorkNow> GetBotWorkNowAsync() => Read(() =>
     {
-        var snapshot = _saved?.World ?? throw new InvalidOperationException("The trading world is not initialized.");
-        var living = snapshot.Living ?? throw new InvalidOperationException("The living economy is not initialized.");
-        return new BotWorkNow(snapshot.Hour, living.Rules, living.Bots.Select((bot, index) =>
+        var living = _world.Capture().Living ?? throw new InvalidOperationException("The living economy is not initialized.");
+        return new BotWorkNow(_world.Hour, living.Rules, living.Bots.Select((bot, index) =>
             new BotWorkStatus(index, bot.Job, bot.BotProductionTarget, bot.BotFunding, bot.Dormant)).ToArray());
     });
 
@@ -245,7 +251,7 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
 
     private async Task SaveAsync(bool recordCityDay = false, IReadOnlyList<CityStockAdjustmentRow>? adjustments = null)
     {
-        var next = new TradingSave(_world.Capture(), _accounts.Values.ToArray());
+        var next = new TradingSave(_world.Capture(), _accounts.Values.ToArray(), _world.BotDormantFlags());
         try
         {
             CityWarehouseDay? cityDay = null;

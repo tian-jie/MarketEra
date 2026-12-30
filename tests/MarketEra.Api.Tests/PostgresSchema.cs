@@ -43,6 +43,9 @@ internal sealed class PostgresSchema(string schema, string connectionString, Ser
 
     public Task ResetLivingAsync(IConfiguration configuration) => LivingWorldReset.RunAsync(services, configuration);
 
+    public Task MigrateLivingRuntimeAsync(IConfiguration configuration) =>
+        LivingRuntimeMigrate.RunAsync(services, configuration);
+
     public async Task ExecuteAsync(string sql, params NpgsqlParameter[] parameters)
     {
         await using var connection = new NpgsqlConnection(connectionString);
@@ -50,6 +53,16 @@ internal sealed class PostgresSchema(string schema, string connectionString, Ser
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddRange(parameters);
         await command.ExecuteNonQueryAsync();
+    }
+
+    public async Task<T?> ScalarAsync<T>(string sql, params NpgsqlParameter[] parameters)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        command.Parameters.AddRange(parameters);
+        var value = await command.ExecuteScalarAsync();
+        return value is DBNull or null ? default : (T)value;
     }
 
     public async Task<long> CountAsync(string table, string predicate = "")
@@ -88,8 +101,9 @@ public sealed class PostgresFactAttribute : FactAttribute
 {
     internal const string EnvironmentVariable = "MARKETERA_TEST_POSTGRES";
 
-    public PostgresFactAttribute()
+    public PostgresFactAttribute(int timeoutMilliseconds = 0)
     {
+        if (timeoutMilliseconds > 0) Timeout = timeoutMilliseconds;
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(EnvironmentVariable)))
             Skip = $"Set {EnvironmentVariable} to a PostgreSQL connection string to run this test.";
     }

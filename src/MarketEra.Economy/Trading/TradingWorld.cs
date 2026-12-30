@@ -24,13 +24,17 @@ public sealed partial class TradingWorld
         foreach (var player in snapshot.Players)
             _players.Add(player.Id, new Account(player.Portfolio) { PlayerId = player.Id,
                 Trades = player.Id == CityBuyerId ? null : (player.Trades ?? []).Select(CopyFill).ToList() });
-        _bots = snapshot.Bots.Select((bot, index) => new Account(bot) { BotIndex = index }).ToArray();
+        _bots = snapshot.Bots.Select((bot, index) => new Account(bot)
+        {
+            BotIndex = index,
+            PlayerId = TradingParticipantIds.BotPlayerId(index)
+        }).ToArray();
         RestoreLiving(living);
         _markets = [.. _markets, .. _livingItems.Values.Where(item => !markets.Contains(item.Id)).Select(NewLivingMarket)];
         foreach (var saved in snapshot.Orders ?? [])
         {
             var order = saved.Order;
-            var account = saved.PlayerId is { } playerId ? _players[playerId] : _bots[saved.BotIndex!.Value];
+            var account = AccountFor(saved.PlayerId);
             var live = new BookOrder(order.Id, GetMarket(order.Category), account, order.Side == "buy",
                 order.Quantity, order.LimitPrice, order.Hour)
             {
@@ -44,7 +48,8 @@ public sealed partial class TradingWorld
         }
         UpgradeCityClothingRules();
         UpgradeCityFloatingDemands();
-        ExpireLuxuries();
+        foreach (var account in LivingAccounts())
+            if (account.Living is { } life) ClearLegacyListings(life);
     }
 
     public long Hour { get; private set; }
@@ -54,6 +59,8 @@ public sealed partial class TradingWorld
     };
     public int BotPopulation => _bots.Length;
 
+    public bool[] BotDormantFlags() => _bots.Select(bot => bot.Living!.Dormant).ToArray();
+
     public TradingSnapshot Capture() => new(
         Hour,
         _markets.Select(market => market.Capture()).ToArray(),
@@ -61,7 +68,8 @@ public sealed partial class TradingWorld
             player.Value.Trades?.Select(CopyFill).ToArray())).ToArray(),
         _bots.Select(bot => bot.Capture()).ToArray(),
         _markets.SelectMany(market => market.Bids.Concat(market.Asks)).OrderBy(order => order.Id)
-            .Select(order => new TradingOrderSnapshot(View(order), order.Owner.PlayerId, order.Owner.BotIndex, order.FilledNotional)).ToArray(),
+            .Select(order => new TradingOrderSnapshot(View(order), order.Owner.PlayerId
+                ?? TradingParticipantIds.BotPlayerId(order.Owner.BotIndex!.Value), order.FilledNotional)).ToArray(),
         _lastOrderId, Living: CaptureLiving());
 
     public IReadOnlyList<TradingQuote> Quotes() => _markets.Select(market => market.Quote()).ToArray();
@@ -85,7 +93,7 @@ public sealed partial class TradingWorld
         var positions = new List<TradingPosition>(_markets.Length);
         foreach (var market in _markets)
         {
-            if (!account.Holdings.TryGetValue(market.Category, out var holding)) continue;
+            if (!account.Holdings.TryGetValue(market.Category, out var holding) || holding.Quantity <= 0) continue;
             var bestBid = market.Bids.Min?.LimitPrice;
             var valuationPrice = bestBid ?? market.Price;
             var marketValue = (Int128)valuationPrice * holding.Quantity;
@@ -145,7 +153,6 @@ public sealed partial class TradingWorld
     {
         if (Hour % 24 == 0) _cityOpening = ReadCityWarehouseTotals();
         Hour = checked(Hour + 1);
-        ExpireLuxuries();
         switch (Hour % 24)
         {
             case 0:
@@ -183,6 +190,16 @@ public sealed partial class TradingWorld
     private Account GetPlayer(Guid id) => id != CityBuyerId && _players.TryGetValue(id, out var player)
         ? player
         : throw new TradingException("player_not_found", "Unknown trading player.");
+
+    private Account AccountFor(Guid playerId)
+    {
+        if (_players.TryGetValue(playerId, out var player)) return player;
+        foreach (var bot in _bots)
+            if (bot.PlayerId == playerId) return bot;
+        throw new InvalidDataException($"Unknown trading participant {playerId}.");
+    }
+
+    private static bool PersistsTradeLedger(Account account) => account.BotIndex is null;
 
     private static Int128 RoundFen(decimal value) => (Int128)decimal.Round(value, 0, MidpointRounding.AwayFromZero);
 

@@ -17,18 +17,17 @@ public static class LivingWorldReset
         await WorldDatabase.EnsureSchemaAsync(db);
 
         await using var transaction = await db.Database.BeginTransactionAsync();
-        // Keep this allowlist aligned with the EF trading mappings. RESTRICT refuses external FK dependencies.
         await db.Database.ExecuteSqlRawAsync("""
             TRUNCATE TABLE ONLY trading_worlds, ONLY trading_markets, ONLY trading_price_history,
                 ONLY trading_intraday_points, ONLY trading_daily_candles, ONLY trading_players,
-                ONLY trading_accounts, ONLY trading_bots, ONLY trading_bot_work_days, ONLY trading_player_holdings,
+                ONLY trading_accounts, ONLY trading_holders, ONLY trading_fills, ONLY trading_orders,
                 ONLY trading_city_warehouse_days, ONLY trading_city_stock_adjustments,
-                ONLY trading_bot_holdings, ONLY trading_fills, ONLY trading_orders,
                 ONLY living_settings, ONLY living_catalog, ONLY living_recipes, ONLY living_recipe_inputs,
-                ONLY living_housing_settings, ONLY living_housing_plans
+                ONLY living_housing_settings, ONLY living_housing_plans,
+                ONLY living_world, ONLY living_floating_goods, ONLY living_human_meta, ONLY living_batches,
+                ONLY living_assets, ONLY living_work_queue, ONLY living_work_failures, ONLY living_skills
             CONTINUE IDENTITY RESTRICT
             """);
-        // Old MarketEra snapshot rows are cleared with the world; the table itself is never read.
         if (await db.Database.SqlQueryRaw<bool>("""
             SELECT to_regclass('world_snapshots') IS NOT NULL AS "Value"
             """).SingleAsync())

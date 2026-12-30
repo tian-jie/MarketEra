@@ -332,16 +332,14 @@ public sealed partial class TradingWorld
     private void ReplaceCityBuyerStock(Account buyer, string item, int quantity, string origin = "population-rescale")
     {
         var life = buyer.Living!;
+        life.Ledger.RemoveAll(batch => batch.Item == item);
         if (quantity <= 0)
         {
             buyer.Holdings.Remove(item);
-            life.Batches.Remove(item);
             return;
         }
         buyer.Holdings[item] = (quantity, null);
-        life.Batches[item] = new LinkedList<LivingBatch>();
-        life.Batches[item].AddLast(new LivingBatch(checked(++_lastBatchId), item, quantity, Hour, null, null,
-            origin, [], 0));
+        life.Ledger.Add(new(checked(++_lastBatchId), item, quantity, Hour, Hour, Hour));
     }
 
     private int CityBidQuantity(string item, int stock)
@@ -403,7 +401,7 @@ public sealed partial class TradingWorld
         var needed = PendingDemand(city, item);
         var consumed = Math.Min(needed, available);
         if (consumed == 0) return;
-        UseUnits(buyer, item, consumed);
+        DeductHolding(buyer, item, consumed);
         _city = item switch
         {
             "ration" => city with { RationsNeeded = needed - consumed, RationsConsumed = city.RationsConsumed + consumed },

@@ -29,7 +29,7 @@
 - **THEN** 该机器人采用高买一，而不是低卖一
 
 ### Requirement: One batch is reserved
-机器人MUST为已选定目标的下一批展开还缺的直接和间接耗材，间接耗材只按缺口所需的批数相乘。仓库里已有的数量和正在产出的数量都算已备。正在生产的批次已经投入的材料不得再次要求。预留以外的库存MUST可以出售，包括目标商品本身。没有选定目标时，不得为了可能的下游目标锁住整类库存。
+机器人MUST为已选定目标的下一批展开还缺的直接和间接耗材，间接耗材只按缺口所需的批数相乘。仓库里已有的数量和正在产出的数量都算已备。普通衣服耗材的已备量 MUST 是未冻结的剩余耐久小时，MUST NOT 用持仓件数直接对比配方里的小时数。正在生产的批次已经投入的材料不得再次要求。预留以外的库存MUST可以出售，包括目标商品本身。耐久低于设计值的农具、工具、普通衣服和华丽衣服除外，机器人 MUST NOT 为它们挂卖单。没有选定目标时，不得为了可能的下游目标锁住整类库存。
 
 #### Scenario: Clothes reserve grain for both rations
 - **WHEN** 机器人的目标是一批普通衣服，且尚未持有所需口粮和粮食
@@ -42,6 +42,18 @@
 #### Scenario: Finished surplus can be sold
 - **WHEN** 机器人持有的口粮多于下一批目标所需，且市场上有外部买一
 - **THEN** 机器人可以卖出多出的口粮
+
+#### Scenario: Clothing hours cover a jewelry batch
+- **WHEN** 机器人的目标是一批首饰，且未冻结的普通衣服剩余耐久至少 24 小时
+- **THEN** 不再为这 24 小时去生产普通衣服
+
+#### Scenario: Worn clothing is not offered for sale
+- **WHEN** 机器人只有一件剩余耐久低于 240 小时的普通衣服，且市场上有外部买一
+- **THEN** 机器人不为这件衣服挂卖单
+
+#### Scenario: Worn tool is not offered for sale
+- **WHEN** 机器人只有一件剩余耐久低于 100 小时的农具，且市场上有外部买一
+- **THEN** 机器人不为这件农具挂卖单
 
 ### Requirement: Orders follow the market
 有多笔可卖库存时，MUST先卖有外部买一的商品，并按买一价格乘以本笔可卖数量从高到低选择。卖出限价MUST等于该买一。没有任何外部买一时，MUST按昨收挂余量最大的一种，限价夹在当日涨跌停内。已承诺目标所缺的材料，MUST可以吃掉不高于可接受买价的外部卖单；可接受买价是昨收，已承诺目标的缺口可以上浮到该机器人自己的信号百分比。没有外部卖单时，买单限价MUST是夹在涨跌停内的昨收。单个机器人在每个未闭市小时最多保留一笔买单和一笔卖单。限价、方向、商品和数量仍然符合当前意愿时，不得撤销重挂。闭市小时不得新挂机器人订单。
@@ -82,7 +94,7 @@
 - **THEN** 当前批次继续完成，口粮不会在本小时被改成新目标
 
 ### Requirement: Funding expires without a sale
-缺工费时，机器人MUST保留原目标，并出售任何预留以外的库存，不限原料。连续 6 个交易小时没有卖出任何商品后，MUST清除该目标和筹款状态，以便重新选产。进入筹款的当小时MUST先尝试出售，不得立即放弃。旧经营快照没有筹款计时字段时，MUST从 0 开始。
+缺工费时，机器人MUST保留原目标，并出售任何预留以外的库存，不限原料。连续 6 个交易小时没有卖出任何商品后，MUST清除该目标和筹款状态，以便重新选产。进入筹款的当小时MUST先尝试出售，不得立即放弃。筹款计时只存在于内存，重启后 MUST 从 0 开始。
 
 #### Scenario: Funding sells surplus rations to the city
 - **WHEN** 机器人正在为原目标筹款，持有的口粮多于预留，且城市有口粮买一
@@ -113,3 +125,14 @@
 #### Scenario: The current batch finishes and does not queue another
 - **WHEN** 机器人进入休眠时已有进行中的生产批次
 - **THEN** 该批次仍可完成，完成后没有新的工单
+
+### Requirement: Bot strategy state is memory-only
+机器人的报价连续小时、生产目标、筹款计时和当前工单展示所需的内存状态 MUST NOT 写入 PostgreSQL。API 重启后这些状态 MUST 丢失；机器人 MUST 仅依据恢复后的 `trading_holders`、订单簿和规则重新选产与报价。MUST NOT 要求 `living_quote_streaks` 或 `trading_bot_work_days`。
+
+#### Scenario: Restart clears funding hours
+- **WHEN** 某机器人在重启前处于筹款状态且已连续 3 个交易小时未卖出商品，随后 API 重启并成功加载世界
+- **THEN** 该机器人的筹款计时从 0 开始，不继承重启前的 3 小时
+
+#### Scenario: Quote streak restarts after reboot
+- **WHEN** 激进型机器人在重启前已连续 1 个游戏小时满足高买一阈值，随后 API 重启
+- **THEN** 重启后 MUST 再满足连续 2 小时规则才产生高买一信号，不继承重启前的 1 小时

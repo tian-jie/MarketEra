@@ -7,10 +7,8 @@ using MarketEra.Economy.Trading;
 using Microsoft.EntityFrameworkCore;
 
 const string resetArgument = "--reset-living-world";
-const string migrateLivingRuntimeArgument = "--migrate-living-runtime";
 var resetWorld = args.Contains(resetArgument, StringComparer.Ordinal);
-var migrateLivingRuntime = args.Contains(migrateLivingRuntimeArgument, StringComparer.Ordinal);
-var builder = WebApplication.CreateBuilder(args.Where(arg => arg is not resetArgument and not migrateLivingRuntimeArgument).ToArray());
+var builder = WebApplication.CreateBuilder(args.Where(arg => arg is not resetArgument).ToArray());
 builder.UseMarketEraSerilog((config, contentRoot) =>
 {
     try { return [PostgresConfiguration.GetConnectionString(config, contentRoot)]; }
@@ -55,11 +53,6 @@ var app = builder.Build();
 if (resetWorld)
 {
     await LivingWorldReset.RunAsync(app.Services, app.Configuration);
-    return;
-}
-if (migrateLivingRuntime)
-{
-    await LivingRuntimeMigrate.RunAsync(app.Services, app.Configuration);
     return;
 }
 await WorldDatabase.InitializeAsync(app.Services);

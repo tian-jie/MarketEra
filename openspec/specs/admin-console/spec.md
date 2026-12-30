@@ -106,26 +106,8 @@ Vue 城市概况（`/admin/city`）在城市已启用时，仓库表已列出商
 - **WHEN** 当前世界未启用城市
 - **THEN** 页面显示「当前世界未启用城市」，没有库存输入，也没有保存库存
 
-### Requirement: Bot history uses recorded hours
-「机器人现况」MUST 只读展示每台机器人的编号、在岗或休眠、当前工单、目标、筹款状态和剩余工时，以及在岗和休眠台数。「机器人历史」MUST 按游戏日分页，展示各商品工时、忙碌率和空闲工时。堆叠柱状图 MUST 比较采粮、做口粮、做衣服、其他生产和空闲的工时占比，纵轴固定 0%–100%。分母 MUST 是该日已记录时段的平均在岗机器人数量乘 24 小时，MUST NOT 使用固定台数、当前总台数或把休眠机器人计入分母。未记录满 24 小时的日期 MUST 用星号标注，未记录时段 MUST 留白，MUST NOT 计为空闲。休眠小时 MUST NOT 记为空闲。
-
-#### Scenario: Partial day is not treated as idle
-- **WHEN** 某游戏日只记录了部分小时
-- **THEN** 未记录时段在图上留白，不计入空闲工时，该日带有未满 24 小时标记
-
-#### Scenario: Dormant hours stay out of the capacity
-- **WHEN** 某游戏小时有机器人处于休眠
-- **THEN** 这些机器人不进入该小时的工时容量，也不计为空闲
-
-### Requirement: Bot chart tooltip matches the bars
-明细表忙碌率 MUST 以已记录的全部在岗机器人工时为分母。一台在岗机器人执行工单或空闲满一游戏小时各计一个工时。休眠机器人 MUST NOT 计入该分母。统计 MUST 从新版启动后的首个推进小时起算，MUST NOT 回填旧档。图表按钮 MUST 可用键盘聚焦；悬停或聚焦时 MUST 显示该日五类占比、含零的原始工时、已记录小时数和全天容量，并与柱状图使用同一分母。
-
-#### Scenario: Tooltip uses the chart denominator
-- **WHEN** 管理员聚焦某一游戏日的工时柱
-- **THEN** 提示中的占比与柱状图使用同一个分母，并包含零工时类别
-
 ### Requirement: Admin UI routes and packaging
-管理站 MUST 位于 `client/adminui`，使用 Vue 3、TDesign 和 `/admin/` History 路由。至少 MUST 提供会话、防伪、登录登出、规则读取与单记录编辑、城市和机器人现况及历史。`npm run dev:all` MUST 同时启动游戏 API、管理 API、游戏 Vue 和管理 Vue。游戏页面默认是 `http://127.0.0.1:5173`，管理页面默认是 `http://127.0.0.1:5174/admin/`，管理 API 默认是 `http://127.0.0.1:5444`。管理 Vite MUST 只代理 `/admin/api`，并且 MUST 为该上游设置 `X-Forwarded-Proto: https`。仓库 MUST NOT 再提供单独的 `dev:admin` 命令。
+管理站 MUST 位于 `client/adminui`，使用 Vue 3、TDesign 和 `/admin/` History 路由。至少 MUST 提供会话、防伪、登录登出、规则读取与单记录编辑、城市和机器人现况（不含基于数据库的机器人历史分页）。`npm run dev:all` MUST 同时启动游戏 API、管理 API、游戏 Vue 和管理 Vue。游戏页面默认是 `http://127.0.0.1:5173`，管理页面默认是 `http://127.0.0.1:5174/admin/`，管理 API 默认是 `http://127.0.0.1:5444`。管理 Vite MUST 只代理 `/admin/api`，并且 MUST 为该上游设置 `X-Forwarded-Proto: https`。仓库 MUST NOT 再提供单独的 `dev:admin` 命令。
 
 #### Scenario: Dev-all opens the game and admin
 - **WHEN** 从仓库根目录运行 `npm run dev:all`

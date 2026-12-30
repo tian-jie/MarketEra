@@ -63,3 +63,10 @@
 #### Scenario: Api prefix is removed
 - **WHEN** 浏览器请求开发服务器的 `/api/market`
 - **THEN** 游戏 API 收到的路径是 `/market`
+
+### Requirement: Browser end-to-end verification
+活跃网页客户端 MUST 在 `client/webui` 提供基于真实浏览器的端到端（E2E）自动化测试，覆盖游客浏览、注册登录、生产排队、资产页、限价单核对与活动订单、生活说明页，以及退出登录。E2E MUST 通过 Vite 开发服务器与游戏 API 联动（与本地开发相同的 `/api` 代理和目标 `MARKETERA_*` 地址），MUST NOT 使用 jsdom 或演示存档代替真实后端。运行仓库根目录 `npm run test:e2e`（`e2e-web` 包中的 Playwright 配置、Vite 入口与用例）时，若未已有监听进程，MUST 自动启动游戏 API 与游戏 Vite（经 `e2e-web/vite.game.config.ts` 代理 `client/webui`）；已手动运行 `npm run dev:all` 或等价服务时 MAY 复用现有进程。首次使用前 MUST 在 `e2e-web` 执行 `npm install` 与 `npx playwright install chromium`。E2E 需要可连接的 PostgreSQL（与 API 启动要求相同）；无数据库时 API 无法就绪，测试失败并视为环境未满足，而不是产品行为回归。
+
+#### Scenario: E2E exercises the public market and a signed-in trade flow
+- **WHEN** 开发者在配置好 `.env` 与 PostgreSQL 后执行 `npm run test:e2e`
+- **THEN** Playwright 打开游戏站点，游客可进入交易市场与商品详情且不能下单，注册登录后可安排生产、查看资产、核对并提交限价单、在活动订单页看到委托，并可退出登录

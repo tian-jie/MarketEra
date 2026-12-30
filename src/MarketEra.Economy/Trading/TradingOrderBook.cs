@@ -23,7 +23,7 @@ public sealed partial class TradingWorld
         }
         else
         {
-            if (quantity > held - account.ReservedSells.GetValueOrDefault(category))
+            if (quantity > AvailableUnits(account, category))
                 return ("insufficient_inventory", "Not enough available inventory for the order.");
             if (FirstSellFeeShortfall(price, 0) > account.AvailableCash)
                 return ("insufficient_cash", "Not enough available cash to cover commission if proceeds fall short.");
@@ -84,16 +84,15 @@ public sealed partial class TradingWorld
     {
         var quantity = Math.Min(bid.Remaining, ask.Remaining);
         var total = checked(price * quantity);
-        var batches = TakeBatches(ask.Owner, ask.Market.Category, quantity);
-        foreach (var batch in batches) AddBatch(bid.Owner, batch);
-        var origins = BatchInputs(batches);
-        ApplyFill(bid, quantity, price, total, origins);
-        ApplyFill(ask, quantity, price, total, origins);
+        if (PersistsTradeLedger(bid.Owner)) RecordTradeLedger(bid.Owner, ask.Market.Category, quantity, Hour);
+        if (PersistsTradeLedger(ask.Owner)) RecordTradeLedger(ask.Owner, ask.Market.Category, quantity, Hour);
+        ApplyFill(bid, quantity, price, total);
+        ApplyFill(ask, quantity, price, total);
         ConsumeCityPurchase(bid.Owner, bid.Market.Category, quantity);
         bid.Market.Print(Hour, price, total, kind, quantity);
     }
 
-    private void ApplyFill(BookOrder order, int quantity, long price, long total, LivingBatchInput[]? origins)
+    private void ApplyFill(BookOrder order, int quantity, long price, long total)
     {
         var account = order.Owner;
         var category = order.Market.Category;
@@ -125,7 +124,7 @@ public sealed partial class TradingWorld
         }
         if (remaining == 0) account.Holdings.Remove(category);
         else account.Holdings[category] = (remaining, remainingCost);
-        account.Trades?.Add(new(Hour, category, order.Buy ? "buy" : "sell", quantity, price, total, account.Cash, realizedPnl, fee, origins));
+        account.Trades?.Add(new(Hour, category, order.Buy ? "buy" : "sell", quantity, price, total, account.Cash, realizedPnl, fee));
         if (order.Remaining == 0) Remove(order);
         else Reserve(order);
     }

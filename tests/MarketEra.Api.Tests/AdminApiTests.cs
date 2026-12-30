@@ -156,16 +156,17 @@ public sealed class AdminApiTests
         var living = seed.Living!;
         living.Bots[0] = living.Bots[0] with
         {
-            Job = new("grain", 5, 22, 24, 0, [], null, 0),
+            Job = new("grain", 5, 22, 24, 0, null, 0),
             BotProductionTarget = "ration",
             BotFunding = true,
         };
-        living.Bots[1] = living.Bots[1] with { Job = new("ration", 1, 22, 24, 0, [], null, 0) };
-        living.Bots[2] = living.Bots[2] with { Job = new("clothes", 1, 12, 24, 0, [], null, 240) };
-        living.Bots[3] = living.Bots[3] with { Job = new("wood", 4, 23, 24, 0, [], null, 0) };
+        living.Bots[1] = living.Bots[1] with { Job = new("ration", 1, 22, 24, 0, null, 0) };
+        living.Bots[2] = living.Bots[2] with { Job = new("clothes", 1, 12, 24, 0, null, 240) };
+        living.Bots[3] = living.Bots[3] with { Job = new("wood", 4, 23, 24, 0, null, 0) };
         await environment.SaveWorldAsync(new TradingSave(seed with { Hour = 23 }, []));
         await using var baseFactory = environment.CreateFactory();
         await using var factory = Configure(baseFactory);
+        await factory.Services.GetRequiredService<TradingHost>().ReplaceLivingBotsAsync(living.Bots);
         using var client = CreateClient(factory);
         foreach (var path in new[] { "/admin/bots", "/admin/bots/history" })
         {
@@ -184,20 +185,10 @@ public sealed class AdminApiTests
 
         await factory.Services.GetRequiredService<TradingHost>().AdvanceHourAsync();
 
-        var history = WebUtility.HtmlDecode(await client.GetStringAsync("/admin/bots/history"));
-        Assert.Contains("<th scope=\"row\">第 1 天</th><td>1 / 24</td><td>4</td><td>156</td>", history);
-        Assert.Contains("普通衣服 1；粮食 1；基础口粮 1；木料 1", history);
-        Assert.Contains("<span>100%</span>", history);
-        Assert.Contains("<span>0%</span>", history);
-        Assert.Contains("共 160/3840 工时", history);
-        Assert.Contains("""aria-label="第 1 天的工时占比" aria-describedby="bot-chart-day-0"></button>""", history);
-        Assert.Contains("""id="bot-chart-day-0" role="tooltip">""", history);
-        Assert.Contains("""采粮</dt><dd><strong>0.03%</strong> <small>1 工时</small></dd>""", history);
-        Assert.Contains("""空闲</dt><dd><strong>4.06%</strong> <small>156 工时</small></dd>""", history);
-        Assert.Contains(">1*</span>", history);
-        Assert.Matches("""<rect class="bot-chart-idle" x="[^"]+" y="95\.833" width=""", history);
-        foreach (var category in new[] { "grain", "ration", "clothes", "other", "idle" })
-            Assert.Contains($"<rect class=\"bot-chart-{category}\"", history);
+        var historyAfterAdvance = WebUtility.HtmlDecode(await client.GetStringAsync("/admin/bots/history"));
+        Assert.Contains("机器人每日工时不再落库", historyAfterAdvance);
+        Assert.Contains("此页暂无已记录的机器人工作", historyAfterAdvance);
+        Assert.DoesNotContain("<svg", historyAfterAdvance);
     }
 
     [PostgresFact]
@@ -228,9 +219,7 @@ public sealed class AdminApiTests
             saved.Warehouse.Single(stock => stock.Item == "ration").Quantity));
 
         await host.AdvanceHourAsync();
-        var (_, days) = await host.GetBotWorkHistoryAsync(1);
-        var day = Assert.Single(days, item => item.HoursObserved > 0);
-        Assert.Equal(80, day.IdleHours + day.WorkHours.Values.Sum());
+        Assert.Empty((await host.GetBotWorkHistoryAsync(1)).Days);
     }
 
     [PostgresFact]
@@ -427,9 +416,17 @@ public sealed class AdminApiTests
         using var invalid = await client.GetAsync("/admin/city/history?page=0");
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
 
-        await factory.Services.GetRequiredService<TradingHost>().AdvanceHourAsync();
+        var host = factory.Services.GetRequiredService<TradingHost>();
+        await host.AdvanceHourAsync();
+        var day = Assert.Single((await host.GetCityHistoryAsync(1)).Days);
+        Assert.Equal(2, day.Day);
+        Assert.Equal(160, day.Population);
+        Assert.Equal(3200, day.Rations);
+        Assert.Equal(240, day.Clothes);
         var history = WebUtility.HtmlDecode(await client.GetStringAsync("/admin/city/history"));
-        Assert.Matches("""<th scope="row">第 3 天</th><td>160</td>\s*<td>—</td><td>—</td><td>3200</td>\s*<td>—</td><td>—</td><td>240</td>""", history);
+        Assert.Contains(">第 3 天</th>", history);
+        Assert.Contains(">3200</td>", history);
+        Assert.Contains(">240</td>", history);
     }
 
     [Fact]
@@ -682,15 +679,15 @@ public sealed class AdminApiTests
         await host.ActLivingAsync(player.Token, "produce", "cloth", null, 1, null);
         await host.AdvanceHourAsync();
         var started = await host.ActLivingAsync(player.Token, "craft", "clothes", null, 1, null);
-        Assert.Equal("cloth", Assert.Single(started.Job!.Inputs).Item);
+        Assert.Equal("clothes", started.Job!.Item);
         var token = ExtractToken(await client.GetStringAsync("/admin?table=inputs"));
         using var delete = await PostAsync(client, "/admin/economy?table=inputs&key=cloth&parent=clothes&delete=1", token);
         AssertRedirect(delete, "/admin?table=inputs&saved=1");
         Assert.Empty((await host.GetLivingRulesAsync())!.Recipes.Single(r => r.Item == "clothes").Inputs);
-        Assert.Equal("cloth", Assert.Single((await host.GetLivingAsync(player.Token)).Job!.Inputs).Item);
+        Assert.Equal("clothes", (await host.GetLivingAsync(player.Token)).Job!.Item);
         await host.AdvanceHourAsync();
         Assert.Contains((await host.GetLivingAsync(player.Token)).Batches,
-            batch => batch.Item == "clothes" && batch.Inputs.Any(input => input.Item == "cloth"));
+            batch => batch.Item == "clothes" && batch.FinishedHour is not null);
     }
 
     [PostgresFact]
@@ -724,9 +721,12 @@ public sealed class AdminApiTests
             Assert.Equal(8, started.Job!.Quantity);
             Assert.Equal(started.Hour + 2, started.Job.CompletesHour);
             await host.AdvanceHourAsync();
-            Assert.DoesNotContain((await host.GetLivingAsync(player.Token)).Batches, batch => batch.Item == "grain");
+            var mid = await host.GetLivingAsync(player.Token);
+            Assert.Equal("grain", mid.Job!.Item);
+            Assert.Contains(mid.Batches, batch => batch.Item == "grain" && batch.FinishedHour is null);
             await host.AdvanceHourAsync();
-            Assert.Contains((await host.GetLivingAsync(player.Token)).Batches, batch => batch.Item == "grain" && batch.Quantity == 8);
+            Assert.Contains((await host.GetLivingAsync(player.Token)).Batches,
+                batch => batch.Item == "grain" && batch.Quantity == 8 && batch.FinishedHour is not null);
         }
         await using var restartedBase = environment.CreateFactory();
         await using var restarted = Configure(restartedBase);

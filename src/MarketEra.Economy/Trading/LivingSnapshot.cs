@@ -1,18 +1,27 @@
 namespace MarketEra.Economy.Trading;
 
-public sealed record LivingBatch(long Id, string Item, int Quantity, long ProducedHour,
-    Guid? ProducerId, int? ProducerBotIndex, string Origin, LivingBatchInput[] Inputs, int DurabilityHours = 0);
-public sealed record LivingBatchInput(long BatchId, string Item, int Quantity, Guid? ProducerId = null,
-    int? ProducerBotIndex = null, long? ProducedHour = null, string? Origin = null);
+public sealed record LivingBatch(long Id, string Item, int Quantity, long CreatedHour, long? StartedHour, long? FinishedHour)
+{
+    public static LivingBatch Completed(long id, string item, int quantity, long hour) => new(id, item, quantity, hour, hour, hour);
+    public static LivingBatch InProgress(long id, string item, int quantity, long startedHour) =>
+        new(id, item, quantity, startedHour, startedHour, null);
+
+    public static LivingBatch Legacy(long id, string item, int quantity, long producedHour, Guid? producerId = null,
+        int? producerBotIndex = null, string? origin = null, LivingBatchInput[]? inputs = null, int durabilityHours = 0) =>
+        Completed(id, item, quantity, producedHour);
+}
+
 public sealed record LivingJob(string Item, int Quantity, long StartedHour, long CompletesHour, long Fee,
-    LivingBatchInput[] Inputs, long? ToolId, int DurabilityHours, LivingRecipe? HousingRecipe = null, LivingItem? HousingItem = null);
+    long? ToolId, int DurabilityHours, LivingRecipe? HousingRecipe = null, LivingItem? HousingItem = null,
+    long? LedgerBatchId = null);
+
 public sealed record LivingWork(int Id, string Item, int RemainingBatches);
 public sealed record LivingWorkFailure(int Id, string Item, int RemainingBatches, string Reason);
-public sealed record LivingAsset(long Id, string Item, long BatchId, int RemainingHours, int DesignHours,
-    long? AskingPrice = null, LivingBatchInput? Source = null);
+public sealed record LivingAsset(long Id, string Item, int RemainingHours, int DesignHours,
+    long? AskingPrice = null);
 public sealed record LivingListing(LivingAsset Asset, Guid? SellerId, int? SellerBotIndex);
 public sealed record LivingSkill(string Item, int Level);
-public sealed record LivingInventory(string Item, int Quantity, int AvailableQuantity);
+public sealed record LivingInventory(string Item, int Quantity, int AvailableQuantity, int? RemainingDurabilityHours = null);
 public sealed record LivingView(long Hour, long Cash, long AvailableCash, LivingItem[] Catalog, LivingRecipe[] Recipes,
     LivingInventory[] Inventory, LivingBatch[] Batches, LivingJob? Job, LivingAsset[] Assets,
     LivingListing[] Listings, LivingHouseView[] Houses,
@@ -28,6 +37,7 @@ public sealed record LivingAccountSnapshot(LivingBatch[] Batches, LivingJob? Job
     LivingWorkFailure[]? WorkFailures = null, long OmittedWorkFailures = 0, string? BotProductionTarget = null,
     bool BotFunding = false, BotQuoteStreak[]? BotQuoteStreaks = null, int BotFundingIdleHours = 0,
     int? BotFundingStockMark = null, bool Dormant = false);
+
 public sealed record BotQuoteStreak(string Item, int Hours);
 public sealed record LivingPlayerSnapshot(Guid PlayerId, LivingAccountSnapshot State);
 public sealed record CityFloatingDemandState(string Item, int Needed, long Consumed, int RemainderMilli);

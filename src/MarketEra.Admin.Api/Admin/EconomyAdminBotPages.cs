@@ -57,7 +57,7 @@ internal static partial class EconomyAdminPages
             {Navigation("bot-history", rules)}
             <section class="card">
               <h2>每日工作统计</h2>
-              <p class="hint">每台机器人每经过 1 个游戏小时计 1 机器人工时，按该小时执行的工单归类；没有工单计为空闲。表格中的忙碌率只按已记录工时计算。旧版本的工时不回填。</p>
+              <p class="hint">自统一持久化变更起，机器人每日工时不再落库；此页仅保留空态与导航。现况请查看「机器人现况」。</p>
               {BotWorkChart(visibleDays)}
               <div class="scroll" tabindex="0" role="region" aria-label="机器人每日工作统计">
                 <table><thead><tr><th scope="col">游戏日</th><th scope="col">已记录小时</th><th scope="col">忙碌工时</th><th scope="col">空闲工时</th><th scope="col">忙碌率</th><th scope="col">按生产商品统计工时</th></tr></thead>

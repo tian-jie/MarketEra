@@ -1,9 +1,11 @@
 .DS_Store
 bin/
 obj/
-/logs/
+logs/
 /artifacts/
 /.npm-cache/
+/.vite-cache/
+/e2e-web/node_modules/
 node_modules/
 TestResults/
 .env
@@ -23,3 +25,4 @@ appsettings.Development.json
 /.playwright-cli/
 /cocos/
 **/~$*
+e2e-web/test-results/

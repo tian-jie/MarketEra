@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using MarketEra.Api.Services;
 using MarketEra.Economy.Trading;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace MarketEra.Api.Tests;
 
@@ -454,18 +455,26 @@ public class TradingApiTests
     public async Task OrderMutationsAreStaleOnlyWhenMoreThanOneSecondLateAndFromAPreviousGameDay()
     {
         await using var environment = await TradingApiTestEnvironment.CreateAsync();
-        await using var factory = environment.CreateFactory();
-        using var client = factory.CreateClient();
-        await AuthenticateAsync(client, "Trader", register: true);
-        await factory.Time.AdvanceToNextScheduledHourAsync();
-        var sameDay = await GetMarketAsync(client);
-        Assert.Equal(1L, sameDay.Hour);
-        var lateSameDay = sameDay with { ServerTime = sameDay.ServerTime - 1001 };
-        var sameDayOrder = await PlaceOrderAsync(client, lateSameDay, "buy", 1, Grain(sameDay).Price);
-        Assert.Equal("cancelled", (await CancelOrderAsync(client, lateSameDay, sameDayOrder.Id)).Status);
+        await using (var setupFactory = environment.CreateFactory())
+        {
+            using var setupClient = setupFactory.CreateClient();
+            await AuthenticateAsync(setupClient, "Trader", register: true);
+            await setupFactory.Time.AdvanceToNextScheduledHourAsync();
+            var sameDay = await GetMarketAsync(setupClient);
+            Assert.Equal(1L, sameDay.Hour);
+            var lateSameDay = sameDay with { ServerTime = sameDay.ServerTime - 1001 };
+            var sameDayOrder = await PlaceOrderAsync(setupClient, lateSameDay, "buy", 1, Grain(sameDay).Price);
+            Assert.Equal("cancelled", (await CancelOrderAsync(setupClient, lateSameDay, sameDayOrder.Id)).Status);
+            for (var hour = 2; hour <= 23; hour++)
+                await setupFactory.Time.AdvanceToNextScheduledHourAsync();
+        }
 
-        for (var hour = 2; hour <= 24; hour++)
-            await factory.Time.AdvanceToNextScheduledHourAsync();
+        var persisted = JsonSerializer.Deserialize<TradingSave>(
+            await environment.DumpWorldAsync(), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        await environment.SaveWorldAsync(persisted with { World = persisted.World with { Hour = 24 } });
+        await using var dayTwoFactory = environment.CreateFactory();
+        using var client = dayTwoFactory.CreateClient();
+        await AuthenticateAsync(client, "Trader", register: false);
         var current = await GetMarketAsync(client);
         Assert.Equal(24L, current.Hour);
         var previousDay = current with { Hour = current.Hour - 1, ServerTime = current.ServerTime - 1000 };
