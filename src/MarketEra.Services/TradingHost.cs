@@ -196,7 +196,6 @@ public sealed class TradingHost(TradingPersistence persistence, TimeProvider tim
 
     private TradingMarket MarketSnapshot() => new(_world.Hour, _world.Quotes(), time.GetUtcNow().ToUnixTimeMilliseconds(),
         _world.Phase, _marketRevision);
-    public Task<IReadOnlyList<TradingHistoryPoint>> GetHistoryAsync(string category) => Read(() => _world.History(category));
     public Task<TradingChart> GetChartAsync(string category) => Read(() => _world.Chart(category));
 
     public Task<IReadOnlyList<TradingOrder>> GetOrdersAsync(string token) => Read(() =>
