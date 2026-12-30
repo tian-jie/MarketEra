@@ -94,7 +94,8 @@ public sealed class TradingPersistence(IServiceScopeFactory scopes)
                 }
             };
         await LivingRuntimeRows.ApplyAsync(db, next.World.Living, previous?.World.Living);
-        TradingMarketRows.Apply(db, next.World.Markets, previous?.World.Markets ?? [], next.World.Hour);
+        TradingMarketRows.Apply(db, next.World.Markets, previous?.World.Markets ?? [], next.World.Hour,
+            previous?.World.Hour ?? next.World.Hour);
         TradingParticipantRows.Apply(db, next, previous);
         LivingRuleRows.Apply(db, next.World.Living?.Rules, previous?.World.Living?.Rules);
         await db.SaveChangesAsync();

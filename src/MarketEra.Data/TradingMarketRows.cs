@@ -35,17 +35,18 @@ internal static class TradingMarketRows
     }
 
     internal static void Apply(WorldDbContext db, TradingMarketSnapshot[] next, TradingMarketSnapshot[] previous,
-        long worldHour)
+        long worldHour, long previousHour)
     {
         db.Sync(next.Select((market, position) => ToMarketRow(market, position)).ToArray(),
             previous.Select((market, position) => ToMarketRow(market, position)).ToArray(), row => row.Category);
-        var day = worldHour / 24;
+        var nextDay = worldHour / 24;
+        var prevDay = previousHour / 24;
         if (!SameSeries(next, previous, market => market.History))
             db.Sync(next.SelectMany(ToHistoryRows).ToArray(), previous.SelectMany(ToHistoryRows).ToArray(),
                 row => (row.Category, row.Hour));
         if (!SameSeries(next, previous, market => market.Intraday))
-            db.Sync(next.SelectMany(market => ToIntradayRows(market, day)).ToArray(),
-                previous.SelectMany(market => ToIntradayRows(market, day)).ToArray(),
+            db.Sync(next.SelectMany(market => ToIntradayRows(market, nextDay)).ToArray(),
+                previous.SelectMany(market => ToIntradayRows(market, prevDay)).ToArray(),
                 row => (row.Category, row.Day, row.Hour));
         if (!SameSeries(next, previous, market => market.Candles))
             db.Sync(next.SelectMany(ToCandleRows).ToArray(), previous.SelectMany(ToCandleRows).ToArray(),

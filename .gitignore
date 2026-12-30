@@ -26,3 +26,4 @@ appsettings.Development.json
 /cocos/
 **/~$*
 e2e-web/test-results/
+.long-run-logs/
