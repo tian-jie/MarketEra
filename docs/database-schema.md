@@ -5,7 +5,8 @@
 - 全世界只有一行 `trading_worlds`（`Id = 1`）。
 - 不使用 EF 迁移历史表；空库由 `EnsureCreated` / `GenerateCreateScript` 建表，已有库由启动时检测与少量 `ALTER` 补丁演进。
 - **统一参与者模型**：人类与经营机器人共用 `trading_players` + `trading_holders`；订单只写 `PlayerId`（机器人使用确定性 UUID，见 `TradingParticipantIds.BotPlayerId`）。
-- **经营运行态**：仅**人类玩家**写入 `living_*` 关系表；机器人 living 在内存中运行，**不落库**。进行中工单**不持久化** `Job` 快照，读档与 `GET /living` 由未完工 `living_batches` + 配方推导。
+- **经营运行态**：人类与经营机器人都写入 **`living_batches`**（含排队 / 在产 / 历史）及 **`living_assets`**（磨损中的耐用品）；**不**再读写 `living_work_queue`，**不**持久化 `Job` 快照。读档与 `GET /living` 的 `job` 由 `status=running` 的批次 + `living_recipes` 推导。
+- **清库重启**：生产队列改版**不提供** `living_work_queue` → 批次的数据迁移；旧库请 `--reset-living-world` 后冷启动。
 - 清档（`--reset-living-world`，确认 `Living__ResetConfirmation=DELETE-MARKETERA-DATA`）会 `TRUNCATE` 下文「运行表」共 **29** 张表；另可能删除 `world_snapshots` 中 `Id ∈ {1,2}` 的旧行。
 - 库中若仍存在 `trading_bots` 或 `living_actors`，启动**拒绝**并提示清档；**不提供**旧 schema 在线迁移（`--migrate-living-runtime` / `--migrate-living-batches` 已移除）。
 
@@ -17,7 +18,8 @@
 | 经营机器人 | `true` | `BotPlayerId(index)` | `0 … N-1`（唯一） | 可 `true`（休眠） |
 
 `trading_accounts` 仅人类有行。`trading_holders`、`trading_fills` 按 `PlayerId` 关联（机器人与玩家同一套表）。  
-`living_batches`、`living_assets`、`living_work_queue` 等按 `(WorldId, PlayerId)` 关联，**仅人类** `PlayerId`。
+`living_batches`、`living_assets` 等按 `(WorldId, PlayerId)` 关联；`PlayerId` 为人类 UUID 或 `BotPlayerId(index)`。  
+`living_human_meta`、`living_work_failures`、`living_skills` 仍**仅人类**。
 
 机器人 UUID 编码：`0xB0, 0x07` 前缀 + 末 4 字节小端 `index`（见 `TradingParticipantIds`）。
 
@@ -40,9 +42,9 @@ erDiagram
     living_catalog ||--o| living_recipes : output_item
     living_recipes ||--o{ living_recipe_inputs : Recipe
     trading_worlds ||--o{ living_human_meta : WorldId
-    living_human_meta ||--o{ living_batches : PlayerId
-    living_human_meta ||--o{ living_assets : PlayerId
-    living_human_meta ||--o{ living_work_queue : PlayerId
+    trading_players ||--o{ living_batches : PlayerId
+    trading_players ||--o{ living_assets : PlayerId
+    living_human_meta ||--o{ living_work_failures : PlayerId
 ```
 
 ---
@@ -182,25 +184,47 @@ erDiagram
 | `WorldId`, `PlayerId` | 主键 |
 | `Position` | 排序 |
 | `LastWorkId`, `OmittedWorkFailures` | |
-| `KeepWorkQueue`, `KeepWorkFailures` | 子表是否有数据 |
+| `KeepWorkQueue` | **遗留布尔**；现行保存恒 `false`（队列表已废弃） |
+| `KeepWorkFailures` | 子表是否有失败记录 |
 
 机器人**无** `living_human_meta` 行；bot 投产/挂牌逻辑在内存。
 
 ### `living_batches`
 
-账本批次（人类）；主键 **`(WorldId, PlayerId, BatchId)`**；`Position` 为表内序。
+生产批与账本批次（**人类 + 机器人**）；主键 **`(WorldId, PlayerId, BatchId)`**；`Position` 为同一账号下的行序（保存时重排，非业务队列序）。
 
-| 列 | 说明 |
-|----|------|
-| `Item`, `Quantity` | |
-| `CreatedHour`, `StartedHour`, `FinishedHour` | 游戏小时；在产时 `FinishedHour` 为 `NULL` |
+| 列 | 类型 | 说明 |
+|----|------|------|
+| `Item` | `text` | 产出商品 id |
+| `Quantity` | `integer` | **产出件数**（一次提交的目标产量；完工时按此数记入 `trading_holders`） |
+| `CreatedHour` | `bigint` | 入队游戏小时 |
+| `StartedHour` | `bigint`，可空 | 开工游戏小时；`queued` 时为 `NULL` |
+| `PlannedEndHour` | `bigint`，可空 | 计划完工游戏小时；仅 `running` |
+| `FinishedHour` | `bigint`，可空 | 实际完工游戏小时；未完工为 `NULL` |
+| `Status` | `integer` | `LivingProductionStatus`：`0=Done`，`1=Queued`，`2=Running`，`3=Failed` |
+| `QueuePosition` | `integer`，可空 | 仅 `Queued` 时用于 FIFO；开工或失败后置 `NULL` |
+| `WorkId` | `integer` | 队列任务 id（`cancel-work` 的 `reference`）；历史完工批可为 `0` |
+| `FailureReason` | `text`，可空 | 可选；人类失败摘要仍主要落在 `living_work_failures` |
 
-读档后由未完工批次 + 配方推导 `CurrentJob`（内存 / API 的 `Job` 字段）。
+语义要点：
 
-### `living_assets` / `living_work_queue` / `living_work_failures` / `living_skills`
+- **一次** `produce` / `craft` **插入一行**；`queued` 不扣料，`running` 时一次性扣齐该批所需料、费、耐久。
+- API / 内存中的 **`Job`** 由 `Status=Running` 且 `FinishedHour IS NULL` 的批次 + 配方推导，**无**独立 Job 表或列。
+- 成交等产生的已完工批次仍为 `Status=Done`，`StartedHour`/`FinishedHour` 通常等于成交小时。
 
-键均为 **`(WorldId, PlayerId, …)`**（或 `(WorldId, PlayerId, Item)`）；列含义同 `LivingRuntimeRows`。  
-`living_assets` 仍含 `BatchId` 列（写入时常等于 `AssetId`）。
+空库建表与补丁见 `WorldDatabase.EnsureSchemaAsync`（`Status` 等列的 `ALTER` + `LivingProductionMigrate.ApplySchemaPatchesAsync` 仅用于同版本空列回填；**不**承接旧 `living_work_queue` 数据）。
+
+### `living_assets` / `living_work_failures` / `living_skills`
+
+| 表 | `PlayerId` | 说明 |
+|----|------------|------|
+| `living_assets` | 人类 + 机器人 | 磨损中的农具 / 工具 / 衣服等；`BatchId` 列写入时常等于 `AssetId` |
+| `living_work_failures` | 仅人类 | 队头开工失败摘要；`RemainingBatches` 存**跳过的产出件数** |
+| `living_skills` | 仅人类 | 遗留技能行（现行规则不增长） |
+
+### `living_work_queue`（废弃）
+
+表结构可能仍存在于旧库或 `GenerateCreateScript` 中，但 **`LivingRuntimeRows.ApplyAsync` 不再读写**。新部署清档后无需该表数据；可选在确认无回滚需求后 `DROP TABLE living_work_queue`。
 
 **已移除表 / 不再读写**：`living_actors`、`living_quote_streaks`、`living_batch_inputs`、`living_job_inputs`。
 
@@ -239,4 +263,4 @@ erDiagram
 | 清档表清单 | `LivingWorldReset.cs`（29 表） |
 | 机器人 PlayerId | `TradingParticipantIds.cs` |
 
-文档版本：**统一 trading/living 持久化**（`unify-trading-persistence`），与 `simplify-living-batches` 批次语义兼容。
+文档版本：**统一 trading/living 持久化** + **db-driven-production-batches**（单表队列、机器人共表、无 Job 快照）。清库重启见 §7。

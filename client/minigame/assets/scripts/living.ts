@@ -6,8 +6,7 @@ export type LivingView = {
   items: LivingRow[];
   recipes: LivingRow[];
   jobs: LivingRow[];
-  activeWork?: LivingRow;
-  workQueue: LivingRow[];
+  batches: LivingRow[];
   workFailures: LivingRow[];
   omittedWorkFailures: number;
   assets: LivingRow[];
@@ -48,8 +47,7 @@ export function readLiving(value: unknown, localSampleTime?: number): LivingView
     items: rows(view.catalog ?? rules?.items ?? rules?.catalog ?? view.items),
     recipes: rows(view.recipes ?? rules?.recipes),
     jobs: rows(view.jobs ?? [view.job]),
-    activeWork: record(view.activeWork),
-    workQueue: rows(view.workQueue),
+    batches: rows(view.batches),
     workFailures: rows(view.workFailures),
     omittedWorkFailures: amount(view.omittedWorkFailures) ?? 0,
     assets: rows(view.assets),
@@ -133,16 +131,19 @@ export function workCards(view: LivingView, raw: boolean, now = Date.now()): Liv
     const item = text(job.item);
     return item ? [`${livingName(view, item)} ×${value(job.quantity)} · 预计完成 ${time(job.completesHour)}`] : [];
   }) : ["没有进行中的生产任务"] };
-  const queue: LivingCard[] = view.workQueue.map((work, i) => {
-    const id = reference(work.id);
-    const item = text(work.item) ?? "—";
-    return { title: `排队 ${i + 1} · ${livingName(view, item)}`, lines: [`剩余 ${value(work.remainingBatches)} 批`],
+  const queuedBatches = view.batches
+    .filter((batch) => batch.status === 1)
+    .sort((left, right) => (amount(left.queuePosition) ?? 0) - (amount(right.queuePosition) ?? 0));
+  const queue: LivingCard[] = queuedBatches.map((batch, i) => {
+    const id = reference(batch.workId);
+    const item = text(batch.item) ?? "—";
+    return { title: `排队 ${i + 1} · ${livingName(view, item)}`, lines: [`产出 ${value(batch.quantity)} 件`],
       buttons: id ? [{ label: "取消排队", action: { action: "cancel-work", reference: id } }] : [] };
   });
   const failures: LivingCard[] = view.workFailures.length || view.omittedWorkFailures ? [{
     title: "已跳过的任务",
     lines: [
-      ...view.workFailures.map((failure) => `${livingName(view, text(failure.item) ?? "—")} · 剩余 ${value(failure.remainingBatches)} 批 · ${errorMessage(text(failure.reason) ?? "request_failed")}`),
+      ...view.workFailures.map((failure) => `${livingName(view, text(failure.item) ?? "—")} · 跳过 ${value(failure.remainingBatches)} 件 · ${errorMessage(text(failure.reason) ?? "request_failed")}`),
       ...(view.omittedWorkFailures ? [`另有 ${view.omittedWorkFailures} 条较早记录未显示`] : []),
     ],
     buttons: [{ label: "清除记录", action: { action: "clear-work-failures" } }],
@@ -170,22 +171,18 @@ export function workCards(view: LivingView, raw: boolean, now = Date.now()): Liv
       }],
     };
   });
-  if (view.activeWork) active.lines.push(`当前任务后续：${value(view.activeWork.remainingBatches)} 批`);
-  const pending = [...(view.activeWork ? [view.activeWork] : []), ...view.workQueue];
-  const waiting = pending.reduce<number | undefined>((total, work) => {
-    const count = amount(work.remainingBatches);
-    if (total === undefined || count === undefined || !Number.isSafeInteger(total + count)) return undefined;
-    return total + count;
-  }, 0);
-  if (pending.length) active.lines.push(`等待中：${waiting ?? "—"} / ${maxWaitingBatches} 批`);
-  const hours = pending.reduce<number | undefined>((total, work) => {
-    const count = amount(work.remainingBatches);
-    const duration = amount(view.recipes.find((recipe) => recipe.item === work.item)?.hours);
-    if (total === undefined || count === undefined || duration === undefined) return undefined;
-    const sum = total + count * duration;
+  const waiting = queuedBatches.length;
+  if (waiting) active.lines.push(`等待中：${waiting} / ${maxWaitingBatches} 批`);
+  const hours = queuedBatches.reduce<number | undefined>((total, batch) => {
+    const output = amount(batch.quantity);
+    const recipe = view.recipes.find((entry) => entry.item === batch.item);
+    const unit = amount(recipe?.quantity) ?? 1;
+    const duration = amount(recipe?.hours);
+    if (total === undefined || output === undefined || duration === undefined || output % unit !== 0) return undefined;
+    const sum = total + output / unit * duration;
     return Number.isSafeInteger(sum) ? sum : undefined;
   }, 0);
-  if (pending.length) {
+  if (waiting || view.jobs.length) {
     const completes = amount(view.jobs[0]?.completesHour);
     const currentHours = completes !== undefined && view.hour !== undefined ? Math.max(0, completes - view.hour) : undefined;
     const total = hours !== undefined && currentHours !== undefined ? hours + currentHours : undefined;

@@ -192,7 +192,7 @@ public sealed class TradingPersistenceTests
         static TradingSave NormalizeBots(TradingSave save) => new(
             new TradingWorld(save.World with
             {
-                Living = save.World.Living! with { Bots = save.World.Living.Bots.Select(_ => new LivingAccountSnapshot([], null, [], null, null, null, 0, null, 0, null, false, null, 0, null, false)).ToArray() },
+                Living = save.World.Living! with { Bots = save.World.Living.Bots.Select(_ => new LivingAccountSnapshot([], null, [], null, 0, null, 0, null, false, null, 0, null, false)).ToArray() },
             }).Capture(),
             save.Accounts,
             save.BotDormant);
@@ -499,8 +499,8 @@ public sealed class TradingPersistenceTests
         var host = new TradingHost(persistence, TimeProvider.System, settings);
         await host.InitializeAsync();
         var player = await host.RegisterAsync("EstateOwner", "test-password");
-        await host.ActLivingAsync(player.Token, "produce", "grain", null, 1, null);
-        await host.ActLivingAsync(player.Token, "produce", "wood", null, 3, null);
+        await host.ActLivingAsync(player.Token, "produce", "grain", null, 5, null);
+        await host.ActLivingAsync(player.Token, "produce", "wood", null, 12, null);
         var rules = (await host.GetLivingRulesAsync())!;
         await host.UpdateLivingRulesAsync(rules with
         {
@@ -522,8 +522,8 @@ public sealed class TradingPersistenceTests
         Assert.DoesNotContain(first.World.Living!.Rules.Catalog, item => item.Kind == LivingItemKind.Housing);
         var livingPlayer = first.World.Living.Players.Single(entry => entry.PlayerId == Assert.Single(first.Accounts).PlayerId).State;
         Assert.Equal("grain", livingPlayer.Job!.Item);
-        var queued = Assert.Single(livingPlayer.WorkQueue!);
-        Assert.Equal(("wood", 3), (queued.Item, queued.RemainingBatches));
+        var queued = Assert.Single(livingPlayer.Batches.Where(batch => batch.Status == LivingProductionStatus.Queued));
+        Assert.Equal(("wood", 12), (queued.Item, queued.Quantity));
         Assert.Empty(first.World.Living.Rules.Recipes.Single(recipe => recipe.Item == "clothes").Inputs);
         var reloadedSave = Assert.IsType<TradingSave>(await postgres.CreatePersistence().LoadAsync());
         AssertSave(first, new TradingSave(new TradingWorld(reloadedSave.World).Capture(), reloadedSave.Accounts, reloadedSave.BotDormant));

@@ -36,6 +36,18 @@ public static class WorldDatabase
                     """);
             if (!await ColumnExistsAsync(db, "living_recipes", "ToolHours"))
                 await db.Database.ExecuteSqlRawAsync("""ALTER TABLE living_recipes ADD COLUMN IF NOT EXISTS "ToolHours" integer""");
+            if (!await ColumnExistsAsync(db, "living_batches", "Status"))
+            {
+                await db.Database.ExecuteSqlRawAsync("""
+                    ALTER TABLE living_batches
+                        ADD COLUMN IF NOT EXISTS "Status" integer NOT NULL DEFAULT 0,
+                        ADD COLUMN IF NOT EXISTS "QueuePosition" integer,
+                        ADD COLUMN IF NOT EXISTS "PlannedEndHour" bigint,
+                        ADD COLUMN IF NOT EXISTS "WorkId" integer NOT NULL DEFAULT 0,
+                        ADD COLUMN IF NOT EXISTS "FailureReason" text
+                    """);
+                await LivingProductionMigrate.ApplySchemaPatchesAsync(db);
+            }
             if (!await ColumnExistsAsync(db, "trading_daily_candles", "Volume"))
                 await db.Database.ExecuteSqlRawAsync("""ALTER TABLE trading_daily_candles ADD COLUMN IF NOT EXISTS "Volume" bigint""");
             if (!await TableExistsAsync(db, "trading_city_warehouse_days"))

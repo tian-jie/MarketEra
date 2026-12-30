@@ -110,12 +110,16 @@ test("work buttons count down estimated real time while awaiting server settleme
 });
 
 test("work queue displays waiting tasks, skipped reasons and supports valid batch counts", () => {
-  const view = readLiving({ ...snapshot, hour: 24, job, activeWork: { id: 1, item: "wood", remainingBatches: 2 },
-    workQueue: [{ id: 2, item: "grain", remainingBatches: 3 }, { id: 3, item: "ration", remainingBatches: 4 }],
-    workFailures: [{ id: 4, item: "cloth", remainingBatches: 2, reason: "insufficient_inventory" }] });
+  const view = readLiving({ ...snapshot, hour: 24, job,
+    batches: [
+      { id: 1, item: "wood", quantity: 12, status: 2, workId: 1 },
+      { id: 2, item: "grain", quantity: 24, status: 1, workId: 2, queuePosition: 0 },
+      { id: 3, item: "ration", quantity: 12, status: 1, workId: 3, queuePosition: 1 },
+    ],
+    workFailures: [{ id: 4, item: "cloth", remainingBatches: 8, reason: "insufficient_inventory" }] });
   const cards = workCards(view, true);
-  assert.match(cards[0].lines.join(" "), /全部预计剩余 10 游戏小时/);
-  assert.match(cards[0].lines.join(" "), /等待中：9 \/ 1000 批/);
+  assert.match(cards[0].lines.join(" "), /全部预计剩余 19 游戏小时/);
+  assert.match(cards[0].lines.join(" "), /等待中：2 \/ 1000 批/);
   const failure = cards.find(({ title }) => title === "已跳过的任务");
   assert.match(failure.lines[0], /布匹.*库存不足/);
   assert.deepEqual(failure.buttons[0].action, { action: "clear-work-failures" });
@@ -129,8 +133,10 @@ test("work queue displays waiting tasks, skipped reasons and supports valid batc
 });
 
 test("manufacturing and the active job remain actionable ahead of long queues", () => {
-  const workQueue = Array.from({ length: 100 }, (_, i) => ({ id: i + 2, item: "wood", remainingBatches: 1 }));
-  const view = readLiving({ ...snapshot, hour: 32, job: { ...job, item: "ration", completesHour: 33 }, workQueue });
+  const batches = Array.from({ length: 100 }, (_, i) => ({
+    id: i + 2, item: "wood", quantity: 6, status: 1, workId: i + 2, queuePosition: i,
+  }));
+  const view = readLiving({ ...snapshot, hour: 32, job: { ...job, item: "ration", completesHour: 33 }, batches });
   const cards = workCards(view, false);
   const ration = cards.find(({ title }) => title === "基础口粮");
   const fine = cards.find(({ title }) => title === "高级口粮");

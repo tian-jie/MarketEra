@@ -34,7 +34,7 @@ test.describe('MarketEra web core journey', () => {
     await startRecipe.click()
     await expect(page.getByText('生产配方')).toBeVisible()
     await page.getByRole('button', { name: '加入生产队列' }).click()
-    await expect(page.locator('.queue-job').filter({ hasText: /批排队中|批未完成/ })).toBeVisible()
+    await expect(page.locator('.queue-job').filter({ hasText: /件排队中|件产出|生产中/ })).toBeVisible()
 
     await page.locator('.side-nav').getByRole('link', { name: '资产与仓库' }).click()
     await expect(page.getByRole('heading', { name: '资产与仓库' })).toBeVisible()

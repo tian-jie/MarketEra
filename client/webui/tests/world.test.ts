@@ -44,8 +44,8 @@ it('uses a pushed market snapshot after login and falls back to HTTP after disco
 it('counts waiting batches separately from the running batch and leaves checkout to the server', async () => {
   const { fetch } = installApi()
   await authenticate({ username: 'farmer', password: 'test-password' }, false)
-  expect(batchLimit.value).toBe(997)
-  world.living = { ...snapshot, job: null, activeWork: null, workQueue: [] }
+  expect(batchLimit.value).toBe(999)
+  world.living = { ...snapshot, job: null, batches: [] }
   expect(batchLimit.value).toBe(1001)
   expect(await performWork({ action: 'craft', item: 'ration', quantity: 7 })).toBe(false)
   expect(fetch).toHaveBeenCalledWith('/api/living/actions', expect.objectContaining({
