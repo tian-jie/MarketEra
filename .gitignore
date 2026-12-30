@@ -27,3 +27,6 @@ appsettings.Development.json
 **/~$*
 e2e-web/test-results/
 .long-run-logs/
+# OpenSpec 进行中的变更目录（已归档在 archive/ 内，仍纳入版本库）
+/openspec/changes/*
+!/openspec/changes/archive/
